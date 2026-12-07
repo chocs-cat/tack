@@ -124,9 +124,9 @@ the code site and in the doc that carries the rule.
   tests cheaper first.
 - **CI:** `.github/workflows/ci.yml` runs the gate on pull requests, including
   drafts, on Linux and macOS across Python 3.11–3.14, and smoke-tests the
-  built wheel and sdist; pushes to `master` run it too. A pull request that
-  touches only paths nothing in the checks or the build reads (the `SKIP`
-  pattern in `ci.yml`) skips the checks and passes. `pr-title.yml` checks
+  built wheel and sdist; pushes to `master` run it too. A pull request or push
+  that touches only docs and repository settings (the `SKIP` pattern in
+  `ci.yml`) skips the checks and passes. `pr-title.yml` checks
   that the pull request title is a Conventional Commit. Branch protection on
   `master` requires both (`CI passed`, `conventional commit title`).
 - **Releases:** release-please, as *Releases* describes: a chunk pull
