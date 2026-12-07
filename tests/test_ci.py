@@ -1,5 +1,5 @@
-"""The `CI passed` script from `.github/workflows/ci.yml`, run as GitHub runs
-it: `bash --noprofile --norc -eo pipefail` (#84)."""
+"""The `CI passed` and `changes` scripts from `.github/workflows/ci.yml`, run as
+GitHub runs them: `bash --noprofile --norc -eo pipefail` (#84)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ JQ_DIR = _jq_dir()
 
 # GitHub's runners have jq, so CI can't skip these; there a missing jq fails.
 pytestmark = pytest.mark.skipif(
-    JQ_DIR is None and "CI" not in os.environ, reason="the gate's script needs jq"
+    JQ_DIR is None and "CI" not in os.environ, reason="the scripts need jq"
 )
 
 
@@ -39,12 +39,12 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _job() -> list[str]:
-    """The lines of the job named `CI passed`, from its `name:` line to the
-    next job or the end of the file."""
+def _job(name: str) -> list[str]:
+    """The lines of the job with that name, from its `name:` line to the next
+    job or the end of the file."""
     lines = WORKFLOW.read_text().splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == "name: CI passed"), None)
-    assert start is not None, "no job named `CI passed`"
+    start = next((i for i, line in enumerate(lines) if line.strip() == f"name: {name}"), None)
+    assert start is not None, f"no job named `{name}`"
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].strip() and _indent(lines[i]) <= 2),
         len(lines),
@@ -52,11 +52,11 @@ def _job() -> list[str]:
     return lines[start:end]
 
 
-def _script() -> str:
+def _script(name: str) -> str:
     """The job's `run: |` block, dedented."""
-    job = _job()
+    job = _job(name)
     at = next((i for i, line in enumerate(job) if line.strip() == "run: |"), None)
-    assert at is not None, "the `CI passed` job has no `run: |` block"
+    assert at is not None, f"the `{name}` job has no `run: |` block"
     depth = _indent(job[at])
     block = []
     for line in job[at + 1 :]:
@@ -77,7 +77,7 @@ def _run(code: str | None, **results: str) -> int:
     needs = {"changes": {"result": "success", "outputs": outputs}}
     needs |= {name: {"result": results.get(name, "success"), "outputs": {}} for name in CHECKS}
     done = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", _script()],
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", _script("CI passed")],
         env={"PATH": f"{JQ_DIR}{os.pathsep}{os.environ['PATH']}", "NEEDS": json.dumps(needs)},
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -115,7 +115,7 @@ def test_fails_when_a_check_failed_on_a_docs_only_change(check: str) -> None:
 
 
 def test_the_script_reads_the_results_the_workflow_passes() -> None:
-    job = _job()
+    job = _job("CI passed")
     needs = next(line for line in job if line.strip().startswith("needs:"))
     assert {n.strip() for n in needs.split("[", 1)[1].rstrip("] ").split(",")} == {
         "changes",
@@ -125,3 +125,69 @@ def test_the_script_reads_the_results_the_workflow_passes() -> None:
     }
     env = dict(re.findall(r"^\s+([A-Z]+): \$\{\{ (.+?) \}\}$", "\n".join(job), re.M))
     assert env == {"NEEDS": "toJSON(needs)"}
+
+
+# --- which changes skip the checks ---------------------------------------------------
+
+# A stand-in `gh api <path> … --jq <filter>`: filters $REPLY when asked for $EXPECT.
+GH = """#!/bin/bash
+[ "$2" = "$EXPECT" ] || exit 1
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" <<<"$REPLY"
+"""
+
+
+def _code(tmp_path: Path, event: str, *files: str | dict[str, str]) -> str:
+    """What `changes` decides for a pull request or push changing these files."""
+    gh = tmp_path / "gh"
+    gh.write_text(GH)
+    gh.chmod(0o755)
+    listed = [f if isinstance(f, dict) else {"filename": f} for f in files]
+    pr = event == "pull_request"
+    skip = re.search(r"^ +SKIP: '(.+)'$", "\n".join(_job("changes")), re.M)
+    assert skip
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", _script("changes")],
+        env={
+            "PATH": os.pathsep.join([str(tmp_path), str(JQ_DIR), os.environ["PATH"]]),
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": "new",
+            "GITHUB_OUTPUT": str(output),
+            "BEFORE": "" if pr else "old",
+            "PR": "7" if pr else "",
+            "SKIP": skip.group(1),
+            "EXPECT": "repos/o/r/pulls/7/files" if pr else "repos/o/r/compare/old...new",
+            "REPLY": json.dumps(listed if pr else {"files": listed}),
+        },
+        stdin=subprocess.DEVNULL,
+        check=True,
+    )
+    return output.read_text().strip()
+
+
+EVENTS = pytest.mark.parametrize("event", ["pull_request", "push"])
+
+
+@EVENTS
+def test_a_docs_only_change_skips_the_checks(tmp_path: Path, event: str) -> None:
+    docs = ("docs/design.md", "docs/new/guide.md", "README.md", "AGENTS.md", ".agents/relay.toml")
+    assert _code(tmp_path, event, *docs) == "code=false"
+
+
+@EVENTS
+@pytest.mark.parametrize(
+    "path", ["src/tack/cli.py", "skills/tack/SKILL.md", ".github/workflows/ci.yml", "uv.lock"]
+)
+def test_any_other_file_runs_the_checks(tmp_path: Path, event: str, path: str) -> None:
+    assert _code(tmp_path, event, "docs/design.md", path) == "code=true"
+
+
+@EVENTS
+def test_moving_code_into_docs_runs_the_checks(tmp_path: Path, event: str) -> None:
+    moved = {"filename": "docs/x.md", "previous_filename": "src/tack/x.py"}
+    assert _code(tmp_path, event, moved) == "code=true"
+
+
+def test_a_push_too_long_to_list_runs_the_checks(tmp_path: Path) -> None:
+    assert _code(tmp_path, "push", *(f"docs/{n}.md" for n in range(300))) == "code=true"
