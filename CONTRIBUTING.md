@@ -10,7 +10,7 @@ uv run ruff format --check .
 uv run ty check
 ```
 
-[docs/design.md](docs/design.md) is the spec: change it first when a decision
+[docs/design.md](docs/design.md) holds the contracts: change it first when one
 changes.
 
 ## Commits
