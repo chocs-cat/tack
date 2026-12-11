@@ -3,10 +3,10 @@
 Instructions for coding agents. Claude Code reads this through `CLAUDE.md`'s
 `@AGENTS.md` import.
 
-[docs/design.md](docs/design.md) is the spec and the source of truth: read it
-before any change, and change it first when a decision changes. tack was
-built in ten phases, all done; new features are planned as projects through
-the [relay workflow](#relay-workflow). Don't write implementation code for a
+[docs/design.md](docs/design.md) holds tack's contracts and the reasons behind
+them, and is the source of truth: read it before any change, and change it
+first when a contract changes. Features are planned as projects through the
+[relay workflow](#relay-workflow). Don't write implementation code for a
 project until the maintainer has approved its design and it is active.
 
 Checks, all of which must pass: `uv run pytest`, `uv run ruff check .`,
@@ -72,8 +72,11 @@ plugin's skills (`/relay:<skill>` in Claude Code, `$relay:<skill>` in Codex):
 - `relay:project` shapes an idea into settled design and an ordered delivery
   plan, makes design changes, and closes the project when its work is
   accepted.
-- `relay:plan` cuts the next chunk brief from the active project, or from a
-  small, already-designed fix.
+- `relay:quick` makes a small change in one session: builds it, opens the pull
+  request, and merges it once CI is green, or hands it to `relay:review` when
+  it is risky (see *Risky changes*).
+- `relay:plan` cuts the next chunk brief from the active project, or from an
+  already-designed fix too big for one session.
 - `relay:execute` builds the chunk in flight unit by unit on its own branch
   and draft pull request, then hands it back for review.
 - `relay:review` reviews the chunk in flight, records the review, and either
@@ -81,10 +84,11 @@ plugin's skills (`/relay:<skill>` in Claude Code, `$relay:<skill>` in Codex):
 - `relay:release` cuts a version by reviewing and merging release-please's
   release pull request. It is only ever run on purpose, never by `relay:go`.
 
-Code reaches `master` only through a chunk pull request, so every change gets
-the executor's test discipline and a CI run; planning changes arrive through
-`plan/<slug>` pull requests. The status file is the handoff between sessions:
-run each step in a fresh session.
+Code reaches `master` only through a chunk or fix pull request, so every
+change gets tests and a CI run. The status file is the handoff between
+sessions: run each step in a fresh session. Every step ends with a few plain
+lines for the maintainer (what changed, what is worth trying, what is next),
+and questions to the maintainer are about outcomes, not internals.
 
 The process files (status, chunk briefs, projects, and the two checklists)
 live in `.relay/`, which git ignores: they are never committed, and there is
@@ -96,10 +100,17 @@ carry the review. Tracked files (code, docs, the decision log, the changelog,
 pull request titles) cite authority sections, decision IDs, issues, and pull
 requests, never a chunk ID, a review finding, or a checklist entry.
 
+Design docs hold contracts (what other code, stored data, and users rely on)
+and the choices that had real trade-offs, not specs: wording, layout, and
+internal structure are the executor's to decide and report in the pull
+request, and the code and its tests are their record. Tests sit at the
+boundaries (operations, output contracts, a few end-to-end flows), never
+sleep for a fixed time, and keep the gate within its budget.
+
 When code and an authority doc disagree, one of them is wrong: fix it and say
-which. A decided entry in the decision log is not re-litigated; where the docs
-genuinely do not cover something, add an entry, update the doc that should have
-said it, and cite the entry at the code site.
+which. A decided entry in the decision log is not re-litigated. An entry is
+only a choice with real alternatives that the maintainer ruled on; cite it at
+the code site and in the doc that carries the rule.
 
 ### Settings
 
@@ -109,11 +120,13 @@ said it, and cite the entry at the code site.
 - **Gate:** `uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run ty check`,
   which runs the tests, the linter, the format check and the type checker. It
   passes before every unit commit and push. CI runs these same targets.
+- **Gate budget:** 11 minutes. A change that pushes the gate past it makes its
+  tests cheaper first.
 - **CI:** `.github/workflows/ci.yml` runs the gate on pull requests, including
   drafts, on Linux and macOS across Python 3.11–3.14, and smoke-tests the
-  built wheel and sdist; pushes to `master` run it too. A pull request that
-  touches only paths nothing in the checks or the build reads (the `SKIP`
-  pattern in `ci.yml`) skips the checks and passes. `pr-title.yml` checks
+  built wheel and sdist; pushes to `master` run it too. A pull request or push
+  that touches only docs and repository settings (the `SKIP` pattern in
+  `ci.yml`) skips the checks and passes. `pr-title.yml` checks
   that the pull request title is a Conventional Commit. Branch protection on
   `master` requires both (`CI passed`, `conventional commit title`).
 - **Releases:** release-please, as *Releases* describes: a chunk pull
@@ -124,9 +137,15 @@ said it, and cite the entry at the code site.
 - **Issues:** GitHub Issues, as *Roadmap* describes: review follow-ups and
   ideas are filed as issues, a project or maintenance chunk may start from
   one, and the pull request that finishes it closes it.
-- **Authority:** `docs/design.md`, the spec; its contents list gives the
-  reading order. `README.md` and `skills/tack/SKILL.md` describe what it
-  specifies and follow it.
+- **Risky changes:** stored data, job handling, anything that could interrupt
+  or lose work in progress, security, and release machinery, plus deleting,
+  moving or overwriting a user's files (`sync`, `--adopt`, `remove`,
+  `scaffold`), auto-commit and push, and the agent commands that install,
+  uninstall or register plugins. A `relay:quick` that touches one goes to
+  `relay:review` instead of merging itself.
+- **Authority:** `docs/design.md`; its contents list gives the reading order.
+  `README.md` and `skills/tack/SKILL.md` describe what it specifies and follow
+  it.
 - **Status:** `.relay/status.md` (local)
 - **Chunks:** `.relay/chunks/<ID>.md` (local)
 - **Decision log:** `docs/decisions.md`, entries cited as `(DEC-n)`
