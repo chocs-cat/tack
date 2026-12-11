@@ -23,7 +23,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,7 +152,7 @@ def run(command: Command, paths: Paths) -> Outcome:
 
 
 @contextmanager
-def _workdir(paths: Paths) -> Iterator[Path]:
+def _workdir(paths: Paths) -> Generator[Path, None, None]:
     """tack's data directory, or an empty temporary one; never created here."""
     if paths.data_dir.is_dir():
         yield paths.data_dir
