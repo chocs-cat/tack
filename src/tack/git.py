@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +28,7 @@ _stops = threading.local()
 
 
 @contextmanager
-def stopping(stop: threading.Event) -> Iterator[None]:
+def stopping(stop: threading.Event) -> Generator[None, None, None]:
     """Run the block under `stop`: once it is set, `run` and `cat` on this
     thread start no git and end the one running, raising `Stopped`. Calls on
     other threads, and outside the block, run as ever (design.md *The TUI*,

@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -164,7 +164,7 @@ def test_command_arguments(paths: Paths) -> None:
 
 
 @contextmanager
-def stdin_pipe() -> Iterator[None]:
+def stdin_pipe() -> Generator[None, None, None]:
     """Our stdin an open pipe, as in a terminal, so a stand-in can tell
     whether tack closed it."""
     r, w = os.pipe()
