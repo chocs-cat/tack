@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/chocs-cat/tack/compare/v0.7.1...v0.7.2) (2026-12-18)
+
+
+### Performance
+
+* read each plugin clone's state once in doctor and the TUI ([#104](https://github.com/chocs-cat/tack/issues/104)) ([0e9f3f2](https://github.com/chocs-cat/tack/commit/0e9f3f282dcf5f61c5f2ada037db4d57bf91aed2)), refs [#56](https://github.com/chocs-cat/tack/issues/56)
+
 ## [0.7.1](https://github.com/chocs-cat/tack/compare/v0.7.0...v0.7.1) (2026-10-31)
 
 
