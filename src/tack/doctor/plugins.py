@@ -36,10 +36,14 @@ _STATES = {
 }
 
 
-def check(cfg: Config, inventories: status.Inventories | None = None) -> Iterator[Finding]:
+def check(
+    cfg: Config, inventories: status.Inventories | None = None, plan: Plan | None = None
+) -> Iterator[Finding]:
     """`inventories`, when given, holds every harness's inventory, read by the
-    caller (the TUI shares it with `status`); otherwise each is read here."""
-    plan = plugins.plan(cfg)
+    caller (the TUI shares it with `status`); otherwise each is read here.
+    `plan`, when given, is `plugins.plan(cfg)`, made by the caller."""
+    if plan is None:
+        plan = plugins.plan(cfg)
     record = deploy.load_record(cfg.paths)
     if inventories is None:
         inventories = agents.inventories(cfg.paths, config.PLUGIN_HARNESSES)
@@ -216,7 +220,7 @@ def _blocked(plan: Plan) -> dict[str, str]:
     way or having local changes, each with why, as `sync` gives it (DEC-19)."""
     out: dict[str, str] = {}
     for name, sel in plugins.brought(plan).items():
-        if (error := plugins.bring(sel, dry_run=True)[1]) is not None:
+        if (error := plugins.blocked(sel)) is not None:
             out[name] = error
     return out
 

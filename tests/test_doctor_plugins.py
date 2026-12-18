@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from tack import agents, cli, config, doctor, plugins, sources, status, sync
+from tack import agents, cli, config, deploy, doctor, plugins, sources, status, sync
 from tack.config import Config
 from tack.doctor import plugins as doctor_plugins
 from tack.doctor.findings import Finding
+from tack.tui import render
 from tests.helpers import configure, elsewhere, git, link, load, market, repo, skill, write
 from tests.standin import Standins
 from tests.test_status import BOTH, FIXTURES, NPM, WHEN, one, plugin_source, run_sync
@@ -1289,3 +1290,30 @@ def test_duplicate_plugin_skill_comes_last_in_a_harness(home: Path, standins: St
         ("duplicate-plugin-skill", "codex", ["plugin", "'y'"]),
         ("duplicate-plugin-skill", "codex", ["plugin", "'z'"]),
     ]
+
+
+def test_the_tui_reads_a_clones_state_once(
+    home: Path, standins: Standins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One plan serves `status`, the audit and each plugin's problems, each
+    reporting the clone's local changes from the one `git status` the plan
+    ran (#56)."""
+    cfg = _clone(home, "local changes")
+    clone = cfg.paths.clones_dir / "one" / "r"
+    read = Counter[Path]()
+    real = sources.local_changes
+
+    def counted(checkout: Path) -> bool:
+        read[checkout] += 1
+        return real(checkout)
+
+    monkeypatch.setattr(sources, "local_changes", counted)
+    plan = plugins.plan(cfg)
+    st = status.status(cfg, plugin_plan=plan)
+    audit = doctor.run(cfg, project_checks=False, plugin_plan=plan)
+    kept = plugins.kept(plan, deploy.load_record(cfg.paths))
+    abouts = render.plugin_abouts(plan, kept)
+    assert read[clone] == 1
+    assert [p.repository.state for p in st.plugins if p.repository] == ["local changes"]
+    assert any(f.path == clone and "local changes" in f.message for f in audit.findings)
+    assert any("local changes" in p for p in abouts["one", "r"].problems)

@@ -158,16 +158,22 @@ def _blocked(d: Path) -> Blocked | None:
     return "local changes" if local_changes(d) else None
 
 
+def refusal(d: Path, blocked: str | None) -> str | None:
+    """Why tack refuses to move its checkout at `d`, given what blocks it (a
+    `Blocked`, or a `CloneState` read earlier); None when nothing does."""
+    match blocked:
+        case "in the way":
+            return in_the_way(d)
+        case "local changes":
+            return f"tack's checkout at {tilde(d)} has local changes; discard or move them"
+    return None
+
+
 def _refuse(d: Path) -> bool:
     """Whether tack's checkout at `d` is there, refusing one it can't move
     (design.md *The lockfile*): the checkout is left as it is."""
-    match _blocked(d):
-        case "in the way":
-            raise SourceError(in_the_way(d))
-        case "local changes":
-            raise SourceError(
-                f"tack's checkout at {tilde(d)} has local changes; discard or move them"
-            )
+    if (why := refusal(d, _blocked(d))) is not None:
+        raise SourceError(why)
     return d.exists()
 
 
