@@ -493,7 +493,8 @@ def problems(sel: Selected, plan: Plan, kept: Collection[str]) -> list[str]:
     clone `sync` would bring is in the way or has local changes, and one
     whose files can't be read, so that its copy would fail (a `kept` plugin,
     a collided name among them, isn't copied). It reads the plugin's files
-    and its clone as they are now, as the states do (DEC-17)."""
+    as they are now, and its clone as the plan read it, as the states do
+    (DEC-17)."""
     out: list[str] = []
     if sel.name in plan.collisions:
         out.append(collision(sel.name, *plan.collisions[sel.name]))
