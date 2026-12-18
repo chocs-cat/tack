@@ -249,12 +249,13 @@ class TackApp(App[None]):
     @work(thread=True, exclusive=True, group="local")
     def _load_local(self, cfg: Config) -> None:
         try:
-            # Each agent's plugins are listed once, for the Plugins tab and
-            # the audit both (design.md *The TUI*).
+            # Each agent's plugins are listed once, and the plugin plan made
+            # once (it reads each plugin clone's state), for the Plugins tab
+            # and the audit both (design.md *The TUI*).
             inventories = agents.inventories(cfg.paths, config.PLUGIN_HARNESSES)
-            st = status.status(cfg, inventories)
-            audit = doctor.run(cfg, inventories=inventories)
             plan = plugins.plan(cfg)
+            st = status.status(cfg, inventories, plan)
+            audit = doctor.run(cfg, inventories=inventories, plugin_plan=plan)
             kept = plugins.kept(plan, deploy.load_record(cfg.paths))
             abouts = render.plugin_abouts(plan, kept)
         except ConfigError as e:

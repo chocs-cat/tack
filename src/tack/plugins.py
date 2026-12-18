@@ -493,13 +493,14 @@ def problems(sel: Selected, plan: Plan, kept: Collection[str]) -> list[str]:
     clone `sync` would bring is in the way or has local changes, and one
     whose files can't be read, so that its copy would fail (a `kept` plugin,
     a collided name among them, isn't copied). It reads the plugin's files
-    and its clone as they are now, as the states do (DEC-17)."""
+    as they are now, and its clone as the plan read it, as the states do
+    (DEC-17)."""
     out: list[str] = []
     if sel.name in plan.collisions:
         out.append(collision(sel.name, *plan.collisions[sel.name]))
     if why := undeployable(sel.plugin):
         out.append(f"plugin {sel.name!r} {why}")
-    elif brought(plan).get(sel.name) is sel and (error := bring(sel, dry_run=True)[1]):
+    elif brought(plan).get(sel.name) is sel and (error := blocked(sel)):
         out.append(f"plugin {sel.name!r}: {error}")
     elif sel.directory is not None and sel.name not in kept:
         digest = files_hash(sel.directory)
@@ -529,13 +530,24 @@ def bring(
     """Bring a plugin's clone to its commit (`sources.sync_clone`): the steps
     taken, or, in a dry run, which brings nothing, those it would take; and,
     when it can't, why, which `sync` reports as `plugin '<name>': <why>`. A
-    dry run can't only for a clone in the way or with local changes, so
-    `doctor` and the TUI give that problem from one (DEC-19)."""
+    dry run can't only for a clone in the way or with local changes, which
+    `blocked` gives from the plan's reading for `doctor` and the TUI
+    (DEC-19)."""
     assert sel.clone is not None
     try:
         return sources.sync_clone(sel.clone, dry_run=dry_run), None
     except sources.SourceError as e:
         return [], str(e)
+
+
+def blocked(sel: Selected) -> str | None:
+    """Why `sync` can't bring a plugin's clone, as `bring` says it, when the
+    plan found the clone in the way or with local changes: the only ways a
+    dry run fails (DEC-19). It uses the state the plan read, so `doctor` and
+    the TUI run no second `git status`."""
+    if sel.clone is None:
+        return None
+    return sources.refusal(sel.clone.path, sel.clone_state)
 
 
 def _source_state(src: Source, cfg: Config) -> SourceState:

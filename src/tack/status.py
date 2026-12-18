@@ -85,14 +85,21 @@ class Status:
     plugins: list[PluginStatus] = field(default_factory=list)
 
 
-def status(cfg: Config, inventories: Inventories | None = None) -> Status:
+def status(
+    cfg: Config,
+    inventories: Inventories | None = None,
+    plugin_plan: plugins.Plan | None = None,
+) -> Status:
     """`inventories`, when given, holds the agents' inventories the caller
     has read (the TUI reads each agent once for this and the audit, design.md
-    *The TUI*); a targeted harness it lacks is read here."""
+    *The TUI*); a targeted harness it lacks is read here. `plugin_plan`, when
+    given, is `plugins.plan(cfg)`, made by the caller (the TUI makes one for
+    this, the audit and its plugin details)."""
     lock = config.load_lock(cfg.paths)
     plan = deploy.plan(cfg)
     record = deploy.load_record(cfg.paths)
-    plugin_plan = plugins.plan(cfg)
+    if plugin_plan is None:
+        plugin_plan = plugins.plan(cfg)
     selects = {s.source.name: [sel.name for sel in s.selected] for s in plugin_plan.sources}
 
     out_sources: list[SourceStatus] = []
