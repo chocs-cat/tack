@@ -12,7 +12,10 @@ project until the maintainer has approved its design and it is active.
 Checks, all of which must pass: `uv run pytest`, `uv run ruff check .`,
 `uv run ruff format --check .`, `uv run ty check`. Tests build everything in a
 temporary directory with a scratch `HOME` (see `tests/conftest.py`); never
-let one touch the real home directory.
+let one touch the real home directory. CI runs them on Linux with Python 3.11
+and 3.14 (macOS is checked by local runs); change the matrix in
+`[repokit.ci]` in `.agents/repokit.toml`, and keep it small: a job needs a
+reason there.
 
 tack is meant to be publishable: nothing in it may assume the maintainer's
 setup (a dotfiles tool, a home-directory path, a particular agent beyond the
@@ -20,12 +23,8 @@ built-in harness defaults).
 
 ## Roadmap: GitHub Issues
 
-Ideas, bugs, and follow-ups are issues on `chocs-cat/tack`. The design and
-delivery plan for anything bigger than one chunk live in a local project file
-under `.relay/projects/`, and each chunk in its local brief; both link the
-issues they come from. Neither is in the repository, so issue comments
-summarize the plan rather than linking it. Check the issue list (`gh issue list`) before starting work, and keep it
-current:
+Ideas, bugs, and follow-ups are issues on `chocs-cat/tack`. Check the issue
+list (`gh issue list`) before starting work, and keep it current:
 
 - **File ideas as issues, don't just mention them.** When you or the user
   come up with a feature, a follow-up, a bug, or a loose end you won't handle
@@ -48,12 +47,9 @@ cut one, use repokit's release skill (`repokit:release`): it reviews the
 release pull request against its commits, merges it on the maintainer's
 go-ahead, and verifies what that publishes.
 
-- **Conventional Commits** for pull request titles (CI checks them): a squash
-  merge makes the title the commit release-please reads. Unit commits on a
-  chunk branch keep their relay titles (`P0002-C03-a: …`) and never reach
-  `master` on their own. The types: `feat:`, `fix:`, `perf:`, `docs:`,
-  `refactor:`, `test:`, `ci:`, `build:`, `chore:`, with a scope where useful
-  (`fix(tui): …`). The type decides the version bump and the changelog entry,
+- **Conventional Commits** for commit messages and pull request titles (CI
+  checks titles): `feat:`, `fix:`, `perf:`, `docs:`, `refactor:`, `test:`,
+  `ci:`, `build:`, `chore:`, with a scope where useful (`fix(tui): …`). The type decides the version bump and the changelog entry,
   so choose it for the user-visible effect: `feat` → minor, `fix` and `perf`
   → patch, `feat!` or a `BREAKING CHANGE:` footer → major (minor while below
   1.0). The other types release nothing on their own.
@@ -84,11 +80,39 @@ plugin's skills (`/relay:<skill>` in Claude Code, `$relay:<skill>` in Codex):
   and draft pull request, then hands it back for review.
 - `relay:review` reviews the chunk in flight, records the review, and either
   sends it back for rework or merges it.
-- `relay:release` cuts a version by reviewing and merging release-please's
-  release pull request. It is only ever run on purpose, never by `relay:go`.
 
-Code reaches `master` only through a chunk or fix pull request, so every
-change gets tests and a CI run. The status file is the handoff between
+Releases are not cut by the relay: the tool the *Releases* section names
+cuts them. relay tells the release system from the repository: a
+`release-please-config.json` at the root means release-please; otherwise a
+*Releases* section means hand-cut releases from the changelog; otherwise
+none. When something is releasable and no chunk is in flight, `relay:go`
+offers a release and, on a yes, follows the *Releases* section.
+
+When AGENTS.md has a *Roadmap: GitHub Issues* section, relay follows it, and
+issues are on: ideas, bugs, and follow-ups are issues. Follow-ups are
+collected at each hand-off and filed once the maintainer picks which, related
+ones grouped into one. The design and delivery plan for anything bigger than
+one chunk live in a project file, and each chunk in its brief, both linking
+the issues they come from; a project, fix, or maintenance chunk may start from
+an issue, and the pull request that finishes it closes it. Without that
+section, follow-ups live in the status file. Project files and briefs are not
+in the repository, so an issue comment summarizes a plan rather than linking
+it.
+
+When AGENTS.md has a *Workflow* section, its branch and pull request rules
+apply to relay's work as written. Either way, a chunk, a `relay:quick` change,
+and a planning change (doc fixes, decision-log entries) are each one change,
+on its own branch (`chunk/<id>`, `quick/<slug>`, `plan/<slug>`) and pull
+request into the integration branch.
+Pull requests squash-merge, so the pull request title becomes the one commit
+that reaches the integration branch, and it follows the repository's
+commit-message rules (Conventional Commits, where the *Releases* section asks
+for them). Unit commits on a chunk branch are exempt from those rules: they
+keep relay titles (`P0002-C03-a: …`) and never reach the integration branch
+on their own.
+
+Code reaches the integration branch only through a chunk or quick pull
+request, so every change gets tests and a CI run. The status file is the handoff between
 sessions: run each step in a fresh session. Every step ends with a few plain
 lines for the maintainer (what changed, what is worth trying, what is next),
 and questions to the maintainer are about outcomes, not internals.
@@ -120,28 +144,13 @@ the code site and in the doc that carries the rule.
 - **Integration branch:** `master`. Chunk and planning pull requests
   squash-merge here.
 - **Release branch:** same as the integration branch.
-- **Gate:** `uv run pytest && uv run ruff check . && uv run ruff format --check . && uv run ty check`,
-  which runs the tests, the linter, the format check and the type checker. It
-  passes before every unit commit and push. CI runs these same targets.
+- **Gate:** the command AGENTS.md's *Commands* section gives for running
+  every check, until it has one: `uv run pytest && uv run ruff check . && uv
+  run ruff format --check . && uv run ty check`, which runs the tests, the
+  linter, the format check and the type checker. It passes before every unit
+  commit and push.
 - **Gate budget:** 11 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
-- **CI:** `.github/workflows/ci.yml` runs the gate on pull requests, including
-  drafts, on Linux with Python 3.11 and 3.14, and smoke-tests the built
-  wheel and sdist; pushes to `master` run it too. macOS is checked by local
-  runs. Change the matrix in `[repokit.ci]` in `.agents/repokit.toml`, and
-  keep it small: a job needs a reason there. A pull request or push
-  that touches only docs and repository settings (the `SKIP` pattern in
-  `ci.yml`) skips the checks and passes. `pr-title.yml` checks
-  that the pull request title is a Conventional Commit. Branch protection on
-  `master` requires both (`CI passed`, `conventional commit title`).
-- **Releases:** release-please, as *Releases* describes: a chunk pull
-  request's title is a Conventional Commit for the chunk's user-visible
-  effect, and nobody edits the changelog by hand. Unit commits on a chunk
-  branch keep their relay titles; only the squash commit reaches `master`,
-  titled without the chunk ID.
-- **Issues:** GitHub Issues, as *Roadmap* describes: review follow-ups and
-  ideas are filed as issues, a project or maintenance chunk may start from
-  one, and the pull request that finishes it closes it.
 - **Risky changes:** stored data, job handling, anything that could interrupt
   or lose work in progress, security, and release machinery, plus deleting,
   moving or overwriting a user's files (`sync`, `--adopt`, `remove`,
@@ -172,3 +181,7 @@ the code site and in the doc that carries the rule.
     recorded in design.md's *Harness facts tack relies on*, with the versions
     it was verified against.
 - **Environment:** none; `uv run` syncs the environment from `uv.lock`.
+- **Repository settings:** relay needs squash merges and force-push blocked
+  on `chunk/**` (a ruleset enforces it). Keep them when changing the
+  repository's settings. Never force-push a chunk branch, whether or not
+  GitHub enforces it.
