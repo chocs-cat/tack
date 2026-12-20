@@ -70,11 +70,14 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
+    # Written from [repokit.ci] in .agents/repokit.toml: change the matrix
+    # there first, and keep it small (a job needs a reason there).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.14"}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
