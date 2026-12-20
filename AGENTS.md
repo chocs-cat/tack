@@ -43,7 +43,10 @@ current:
 ## Releases
 
 Releases are automated with release-please, from Conventional Commits;
-[CONTRIBUTING.md](CONTRIBUTING.md) has the process and the one-time setup.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the process and the one-time setup. To
+cut one, use repokit's release skill (`repokit:release`): it reviews the
+release pull request against its commits, merges it on the maintainer's
+go-ahead, and verifies what that publishes.
 
 - **Conventional Commits** for pull request titles (CI checks them): a squash
   merge makes the title the commit release-please reads. Unit commits on a
@@ -123,8 +126,10 @@ the code site and in the doc that carries the rule.
 - **Gate budget:** 11 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
 - **CI:** `.github/workflows/ci.yml` runs the gate on pull requests, including
-  drafts, on Linux and macOS across Python 3.11–3.14, and smoke-tests the
-  built wheel and sdist; pushes to `master` run it too. A pull request or push
+  drafts, on Linux with Python 3.11 and 3.14, and smoke-tests the built
+  wheel and sdist; pushes to `master` run it too. macOS is checked by local
+  runs. Change the matrix in `[repokit.ci]` in `.agents/repokit.toml`, and
+  keep it small: a job needs a reason there. A pull request or push
   that touches only docs and repository settings (the `SKIP` pattern in
   `ci.yml`) skips the checks and passes. `pr-title.yml` checks
   that the pull request title is a Conventional Commit. Branch protection on

@@ -927,8 +927,8 @@ tack is published to PyPI as `tack-agents` and to Homebrew as `tack`, from the
   with each runtime dependency at the version the release tag's `uv.lock`
   pins, so Homebrew installs what CI tested (`scripts/formula.py`). Other
   projects push to the same tap, so a rejected push rebases and retries.
-- The formula uses Homebrew's newest Python (`python@3.14`), so CI tests 3.11
-  through 3.14.
+- The formula uses Homebrew's newest Python (`python@3.14`), so CI tests the
+  oldest supported Python, 3.11, and the newest, 3.14.
 
 `CONTRIBUTING.md` lists the setup no file can do.
 
