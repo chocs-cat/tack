@@ -877,7 +877,8 @@ action first shows its dry run, auto-commit included, and does nothing until
 you confirm. Opening the app commits nothing. An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,
 which moves no checkout, but never cuts an action short; an action still
-waiting for the fetch doesn't start (DEC-29).
+waiting for the fetch doesn't start (DEC-29). Refreshing stops a running fetch
+the same way, so the new one need not wait for it.
 
 **Settings** edits the manifest: `after_save`, `[tui]`, `[projects]`, each
 harness's `ignore`, and each source's `ref`, `subdir`, `harnesses`,
