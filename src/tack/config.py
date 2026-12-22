@@ -442,6 +442,10 @@ def _harness_names(
     if value is None:
         return None
     names = _str_list(value, file, where)
+    if not names:  # DEC-31
+        raise ConfigError(
+            f"{file}: {where} is empty: name at least one harness, or remove it for the default"
+        )
     if unknown := [n for n in names if n not in harnesses]:
         raise ConfigError(f"{file}: {where}: no harness named {', '.join(map(repr, unknown))}")
     return tuple(names)

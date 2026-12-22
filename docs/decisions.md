@@ -385,3 +385,18 @@ The alternatives: keeping the log here, where it was the one part of the skill
 optional piece, which would have repeated what the relay's setup already does.
 
 *Where:* design.md, *The agent skills*; `skills/instructions-setup/SKILL.md`.
+
+## DEC-31: An empty `harnesses` list is a configuration error (2026-12)
+
+`harnesses = []` on a source, or on a skill or plugin entry, was read as if
+the field were absent, so what looks like "nowhere" deployed to every harness
+the default allows. It is now a configuration error that names the entry, as
+the TUI's Settings already refuses a source with no harness. A manifest that
+has an empty list stops loading until the list is filled in or removed.
+
+The alternatives: reading it as "no harness", which would make the next `sync`
+remove links that such an entry has deployed until now, and which `skills = []`
+or leaving the entry out already says; and documenting the old reading, which
+would leave a likely mistake silent.
+
+*Where:* design.md, *Source fields*.

@@ -183,7 +183,7 @@ ref = "main"                  # the branch or tag to follow (default: the remote
 subdir = "skills"             # where the skill directories are
 skills = ["a", { name = "b", harnesses = ["codex"] }]         # default "*": all of them
 plugins = ["p", { name = "q", harnesses = ["codex"] }]       # default []: none
-harnesses = ["codex"]         # limit the whole source (default: every harness)
+harnesses = ["codex"]         # limit the whole source (default: every harness; [] is an error)
 
 [[source]]
 name = "mine"

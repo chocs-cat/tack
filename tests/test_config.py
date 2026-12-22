@@ -205,6 +205,15 @@ def test_builtin_harness_override(home: Path) -> None:
         ("[[source]]\nname = 'x'\npath = '/x'\nskills = 'all'", 'skills must be "\\*" or a list'),
         ("[[source]]\nname = 'x'\npath = '/x'\nskills = ['a', 'a']", "lists skill 'a' twice"),
         ("[[source]]\nname = 'x'\npath = '/x'\nharnesses = ['pi']", "no harness named 'pi'"),
+        ("[[source]]\nname = 'x'\npath = '/x'\nharnesses = []", "source 'x' harnesses is empty"),
+        (
+            "[[source]]\nname = 'x'\npath = '/x'\nskills = [{ name = 'a', harnesses = [] }]",
+            "source 'x' skill 'a' harnesses is empty",
+        ),
+        (
+            "[[source]]\nname = 'x'\npath = '/x'\nplugins = [{ name = 'p', harnesses = [] }]",
+            "source 'x' plugin 'p' harnesses is empty",
+        ),
         ("[[source]]\nname = 'x'\npath = '/x'\nbranch = 'b'", "unknown key 'branch'"),
         (
             "[[source]]\nname = 'x'\npath = '/x'\nharnesses = ['codex']\n"
