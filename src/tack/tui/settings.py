@@ -101,10 +101,10 @@ class SettingsScreen(ModalScreen[bool]):
                     classes="hint",
                 )
                 with Horizontal(classes="row"):
-                    yield Label("Group skills")
+                    yield Label("Group by source")
                     yield Switch(self.cfg.tui.group_by_source, id="group")
                 yield Static(
-                    "whether the Skills tab opens grouped by source (g switches it until "
+                    "whether Skills & Plugins opens grouped by source (g switches it until "
                     "the app closes)",
                     classes="hint",
                 )

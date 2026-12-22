@@ -276,8 +276,8 @@ def version(entry: Mapping[str, Any], read: Callable[[str], bytes | None]) -> st
 
 
 def description(entry: Mapping[str, Any], read: Callable[[str], bytes | None]) -> str | None:
-    """A plugin's description, read as its `version` is (design.md *The
-    TUI*, *The Plugins tab*)."""
+    """A plugin's description, read as its `version` is (design.md
+    *Catalogs*)."""
     return _first("description", entry, read)
 
 

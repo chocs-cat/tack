@@ -60,7 +60,7 @@ def test_saves_through_a_preview(home: Path, tmp_path: Path) -> None:
             "autocommit": True,
         }
         assert up["ref"] == "main"
-        assert rows(app, "skills")[0][:2] == ["a", "mine"]  # the new default applies at once
+        assert rows(app, "skills")[0][:3] == ["a", "skill", "mine"]  # applies at once
 
     drive(scenario)
 

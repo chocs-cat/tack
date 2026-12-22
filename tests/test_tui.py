@@ -114,9 +114,9 @@ def test_opens_on_skills_when_all_is_well(home: Path, tmp_path: Path) -> None:
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert tab(app) == "skills"
         assert rows(app, "skills") == [
-            ["▾ mine (1)", "", ""],
+            ["▾ mine (1 skill)", "", ""],
             ["  a", "linked", "linked"],
-            ["▾ up (1)", "", ""],
+            ["▾ up (1 skill)", "", ""],
             ["  x", "linked", "linked"],
         ]
         assert rows(app, "sources") == [["mine", "path", "clean"], ["up", "git", "current"]]
@@ -144,29 +144,29 @@ def test_sorts_skills_by_any_column(home: Path, tmp_path: Path) -> None:
         assert names(app) == ["B", "a", "x"]  # by name, as status orders them
         await pilot.press("o")
         assert names(app) == ["a", "B", "x"]  # ignoring case
-        assert labels(app) == ["skill ▲", "source", "claude-code", "codex"]
-        await pilot.press("o")
-        assert names(app) == ["B", "a", "x"]  # by source; ties in the default order
+        assert labels(app) == ["name ▲", "kind", "source", "claude-code", "codex"]
+        await pilot.press("o", "o")
+        assert names(app) == ["B", "a", "x"]  # past kind, by source; ties in the default order
         await pilot.press("o")
         assert names(app) == ["a", "B", "x"]  # problems first
         await pilot.press("O")
         assert names(app) == ["B", "x", "a"]
-        assert labels(app)[2] == "claude-code ▼"
-        await pilot.click("#skills-table", offset=(2, 0))  # the skill column's header
+        assert labels(app)[3] == "claude-code ▼"
+        await pilot.click("#skills-table", offset=(2, 0))  # the name column's header
         assert names(app) == ["a", "B", "x"]
         await pilot.click("#skills-table", offset=(2, 0))
         assert names(app) == ["x", "B", "a"]
-        assert app._selected("skills") == "mine/B"  # the cursor stays on its skill
+        assert app._selected("skills") == "mine/skill/B"  # the cursor stays on its skill
         await pilot.press("r")
         await settle(pilot)
         assert names(app) == ["x", "B", "a"]
-        assert labels(app)[0] == "skill ▼"
+        assert labels(app)[0] == "name ▼"
         await pilot.press("g")  # grouped: sorted within each source
-        assert names(app) == ["▾ mine (2)", "  B", "  a", "▾ up (1)", "  x"]
-        assert labels(app) == ["skill ▼", "claude-code", "codex"]
-        await pilot.press("o")  # no source column: on to the first harness
-        assert labels(app) == ["skill", "claude-code ▲", "codex"]
-        await pilot.press("3")
+        assert names(app) == ["▾ mine (2 skills)", "  B", "  a", "▾ up (1 skill)", "  x"]
+        assert labels(app) == ["name ▼", "claude-code", "codex"]
+        await pilot.press("o")  # no kind or source column: on to the first harness
+        assert labels(app) == ["name", "claude-code ▲", "codex"]
+        await pilot.press("2")
         assert app.check_action("sort_next", ()) is False
 
     drive(scenario)
@@ -181,14 +181,17 @@ def test_groups_skills_by_source(home: Path, tmp_path: Path) -> None:
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await pilot.press("1")
         assert rows(app, "skills") == [
-            ["▾ mine (2)", "1 missing", ""],
+            ["▾ mine (2 skills)", "1 missing", ""],
             ["  a", "missing", "linked"],
             ["  b", "linked", "linked"],
-            ["▾ up (1)", "", ""],
+            ["▾ up (1 skill)", "", ""],
             ["  x", "linked", "linked"],
         ]
         await pilot.press("down", "down", "left")  # from b: folds mine, onto its row
-        assert rows(app, "skills")[:2] == [["▸ mine (2)", "1 missing", ""], ["▾ up (1)", "", ""]]
+        assert rows(app, "skills")[:2] == [
+            ["▸ mine (2 skills)", "1 missing", ""],
+            ["▾ up (1 skill)", "", ""],
+        ]
         assert app._selected("skills") == "mine"
         await pilot.press("right")
         assert len(rows(app, "skills")) == 5
@@ -200,8 +203,8 @@ def test_groups_skills_by_source(home: Path, tmp_path: Path) -> None:
         await settle(pilot)
         assert len(rows(app, "skills")) == 3  # folds hold through a refresh
         await pilot.press("g")  # ungrouped: the cursor goes to mine's first skill
-        assert rows(app, "skills")[0] == ["a", "mine", "missing", "linked"]
-        assert app._selected("skills") == "mine/a"
+        assert rows(app, "skills")[0] == ["a", "skill", "mine", "missing", "linked"]
+        assert app._selected("skills") == "mine/skill/a"
         await pilot.press("g")  # grouped again, still folded: onto mine's row
         assert len(rows(app, "skills")) == 3
         assert app._selected("skills") == "mine"
@@ -215,7 +218,7 @@ def test_tui_group_by_source_false_opens_ungrouped(home: Path, tmp_path: Path) -
     manifest.write_text("[tui]\ngroup_by_source = false\n" + manifest.read_text())
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        assert rows(app, "skills")[0] == ["a", "mine", "linked", "linked"]
+        assert rows(app, "skills")[0] == ["a", "skill", "mine", "linked", "linked"]
         assert app.check_action("group", ()) is True
 
     drive(scenario)
@@ -227,7 +230,7 @@ def test_stays_on_skills_and_applies_a_fix(home: Path, tmp_path: Path) -> None:
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert tab(app) == "skills"  # though Doctor has an error
-        await pilot.press("4")
+        await pilot.press("3")
         assert tab(app) == "doctor"
         assert rows(app, "doctor") == [["error", "agents-md-missing", "~/Code/p", "agents-md"]]
         await pilot.press("f")
@@ -252,7 +255,7 @@ def test_lists_a_plugin_set_for_one_agent(home: Path, tmp_path: Path) -> None:
     machine(home, tmp_path, project={".claude/settings.json": settings})
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("4")
+        await pilot.press("3")
         assert rows(app, "doctor") == [["warn", "plugin-one-harness", "~/Code/p", ""]]
         shown = detail(app, "doctor")
         assert "~/Code/p/.claude/settings.json" in shown
@@ -270,7 +273,7 @@ def test_late_tab_events_do_not_swap_the_tabs(home: Path, tmp_path: Path) -> Non
     machine(home, tmp_path)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("4")
+        await pilot.press("3")
         assert tab(app) == "doctor"
         tabbed = app.query_one(TabbedContent)
         tabs = tabbed.get_child_by_type(ContentTabs)
@@ -289,7 +292,7 @@ def test_stays_on_skills_and_updates_a_source(home: Path, tmp_path: Path) -> Non
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert tab(app) == "skills"  # though a source is behind
-        await pilot.press("3")
+        await pilot.press("2")
         assert tab(app) == "sources"
         assert rows(app, "sources")[1] == ["up", "git", "1 behind"]
         await pilot.press("down")
@@ -352,7 +355,7 @@ def test_adds_a_source(home: Path, tmp_path: Path) -> None:
     skill(home / "more" / "skills", "b")
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3", "a")
+        await pilot.press("2", "a")
         await settle(pilot)
         assert isinstance(app.screen, AddScreen)
         app.screen.query_one("#spec", Input).value = str(home / "more")
@@ -364,7 +367,10 @@ def test_adds_a_source(home: Path, tmp_path: Path) -> None:
         await pilot.press("n")
         await settle(pilot)
         assert [s.name for s in config.load().sources] == ["mine", "up", "more"]
-        assert rows(app, "skills")[-2:] == [["▾ more (1)", "", ""], ["  b", "linked", "linked"]]
+        assert rows(app, "skills")[-2:] == [
+            ["▾ more (1 skill)", "", ""],
+            ["  b", "linked", "linked"],
+        ]
 
     drive(scenario)
 
@@ -387,7 +393,7 @@ def test_adds_a_source_of_plugins(
     monkeypatch.setattr(edit, "add", add)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3", "a")
+        await pilot.press("2", "a")
         await settle(pilot)
         assert isinstance(app.screen, AddScreen)
         app.screen.query_one("#spec", Input).value = str(home / "plugged")
@@ -506,7 +512,7 @@ def test_refreshing_stops_the_running_fetch(
     assert seen == []  # neither the replaced fetch nor the quit one showed anything
 
 
-# --- the Plugins tab (design.md *The TUI*) -----------------------------------------
+# --- plugins, beside the skills (design.md *The TUI*) -----------------------------------------
 
 # A harness column's order: conflict and collision, stale, disabled,
 # unavailable, missing, installed; then plugins that don't go there.
@@ -527,10 +533,8 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert tab(app) == "skills"
         shown = app.query_one(TabbedContent).get_child_by_type(ContentTabs).query(ContentTab)
-        assert [str(t.label_text) for t in shown] == ["Skills", "Plugins", "Sources", "Doctor"]
-        for key, name in zip(
-            "23414", ("plugins", "sources", "doctor", "skills", "doctor"), strict=True
-        ):
+        assert [str(t.label_text) for t in shown] == ["Skills & Plugins", "Sources", "Doctor"]
+        for key, name in zip("2313", ("sources", "doctor", "skills", "doctor"), strict=True):
             await pilot.press(key)
             assert tab(app) == name
             assert app.focused is app.query_one(f"#{name}-table")
@@ -539,12 +543,14 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
 
 
 def plugin_cells(app: TackApp) -> dict[tuple[str, str], dict[str, tuple[str, str]]]:
-    """The ungrouped Plugins table: each plugin's state and color in each
+    """The ungrouped table's plugins: each plugin's state and color in each
     harness it goes to."""
-    table = app.query_one("#plugins-table", DataTable)
+    table = app.query_one("#skills-table", DataTable)
     out = {}
     for i in range(table.row_count):
-        name, source, *cells = table.get_row_at(i)
+        name, kind, source, *cells = table.get_row_at(i)
+        if kind != "plugin":
+            continue
         out[name, source] = {
             h: (str(c), str(c.style)) for h, c in zip(BOTH, cells, strict=True) if str(c) != "-"
         }
@@ -553,15 +559,15 @@ def plugin_cells(app: TackApp) -> dict[tuple[str, str], dict[str, tuple[str, str
 
 @pytest.mark.parametrize("fixture", FIXTURES)
 def test_shows_every_plugin_state(home: Path, standins: Standins, fixture: str) -> None:
-    """Each cell is the state `status` gives, colored as *The Plugins tab*
-    says; each source's row counts what isn't `installed` by state, in the
-    column's order, colored as the worst."""
+    """Each cell is the state `status` gives, in its color; each source's
+    row counts what isn't `installed` by state, in the column's order,
+    colored as the worst."""
     cfg = FIXTURES[fixture][0](home, standins)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         plugins = status.status(cfg).plugins
-        await pilot.press("2")
-        table = app.query_one("#plugins-table", DataTable)
+        await pilot.press("1")
+        table = app.query_one("#skills-table", DataTable)
         groups = {}
         for i in range(table.row_count):
             key = table.coordinate_to_cell_key(Coordinate(i, 0)).row_key.value or ""
@@ -602,67 +608,67 @@ def test_sorts_plugins_by_a_harness_column(home: Path, standins: Standins) -> No
     configure(home, "one", "two", one=[only_codex, "b", "c", "d", "e", "f"], two=["f"])
 
     def order(app: TackApp) -> list[str]:
-        return [f"{r[0]}/{r[1]}" for r in rows(app, "plugins")]
+        return [f"{r[0]}/{r[2]}" for r in rows(app, "skills")]
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2", "g")
+        await pilot.press("1", "g")
         assert order(app) == ["a/one", "b/one", "c/one", "d/one", "e/one", "f/one", "f/two"]
-        await pilot.press("o", "o", "o")
-        assert labels(app, "plugins") == ["plugin", "source", "claude-code ▲", "codex"]
+        await pilot.press("o", "o", "o", "o")
+        assert labels(app, "skills") == ["name", "kind", "source", "claude-code ▲", "codex"]
         assert order(app) == ["f/one", "f/two", "d/one", "b/one", "c/one", "e/one", "a/one"]
         await pilot.press("O")
-        assert labels(app, "plugins")[2] == "claude-code ▼"
+        assert labels(app, "skills")[3] == "claude-code ▼"
         assert order(app) == ["a/one", "e/one", "c/one", "b/one", "d/one", "f/one", "f/two"]
-        await pilot.click("#plugins-table", offset=(2, 0))  # the plugin column's header
-        assert labels(app, "plugins")[0] == "plugin ▲"
-        await pilot.click("#plugins-table", offset=(2, 0))
+        await pilot.click("#skills-table", offset=(2, 0))  # the name column's header
+        assert labels(app, "skills")[0] == "name ▲"
+        await pilot.click("#skills-table", offset=(2, 0))
         assert order(app) == ["f/one", "f/two", "e/one", "d/one", "c/one", "b/one", "a/one"]
-        assert labels(app, "skills") == ["skill", "claude-code", "codex"]  # Skills' own
 
     drive(scenario)
 
 
-def test_groups_plugins_by_source(home: Path, standins: Standins) -> None:
-    """A row for each source whose `plugins` isn't `[]`, folded and grouped
-    apart from Skills."""
+def test_groups_skills_and_plugins_by_source(home: Path, standins: Standins) -> None:
+    """One row for each source, whichever kind it supplies, counting both;
+    a skill and a plugin of one name are two rows (DEC-32)."""
     plugin_source(home, "one", "a", "b", "c")
+    skill(home / "one" / "skills", "a")
     plugin_source(home, "two", "x")
     skill(home / "three" / "skills", "s")
     run_sync(configure(home, "one", "two", "three", one=["a", "b"]))
     standins.plugin("claude", "b@tack", enabled=False)
+    (home / ".claude" / "skills" / "a").unlink()
     configure(home, "one", "two", "three", one=["a", "b", "c"], two=["x"])
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2")
-        assert rows(app, "plugins") == [
-            ["▾ one (3)", "1 disabled, 1 missing", "1 missing"],
-            ["  a", "installed", "installed"],
-            ["  b", "disabled", "installed"],
-            ["  c", "missing", "missing"],
-            ["▾ two (1)", "1 missing", "1 missing"],
-            ["  x", "missing", "missing"],
+        assert rows(app, "skills") == [
+            ["▾ one (1 skill, 3 plugins)", "1 disabled, 2 missing", "1 missing"],
+            ["  a", "missing", "linked"],
+            ["  a  plugin", "installed", "installed"],
+            ["  b  plugin", "disabled", "installed"],
+            ["  c  plugin", "missing", "missing"],
+            ["▾ two (1 plugin)", "1 missing", "1 missing"],
+            ["  x  plugin", "missing", "missing"],
+            ["▾ three (1 skill)", "", ""],
+            ["  s", "linked", "linked"],
         ]
-        assert "one  ~/one" in detail(app, "plugins")  # a source's row: its detail
-        assert app.check_action("toggle_fold", ()) is not False
-        await pilot.press("down", "down", "left")  # from b: folds one, onto its row
-        assert app._selected("plugins") == "one"
-        await pilot.press("r")
-        await settle(pilot)
-        assert [r[0] for r in rows(app, "plugins")] == ["▸ one (3)", "▾ two (1)", "  x"]
-        assert app._selected("plugins") == "one"
-        await pilot.press("g")  # ungrouped: the cursor goes to one's first plugin
-        assert rows(app, "plugins")[0] == ["a", "one", "installed", "installed"]
-        assert app._selected("plugins") == "one/a"
-        await pilot.press("1")
-        assert [r[0] for r in rows(app, "skills")] == [
-            "▾ one (0)", "▾ two (0)", "▾ three (1)", "  s",
-        ]  # fmt: skip
-        await pilot.press("o", "2")  # Skills' sort leaves Plugins' alone
-        assert labels(app, "plugins") == ["plugin", "source", "claude-code", "codex"]
+        assert "one  ~/one" in detail(app, "skills")  # a source's row: its detail
+        await pilot.press("down")
+        assert "claude-code: missing" in detail(app, "skills")
+        await pilot.press("down")
+        assert "claude-code: installed" in detail(app, "skills")
         await pilot.press("g")
-        assert [r[0] for r in rows(app, "plugins")] == ["▸ one (3)", "▾ two (1)", "  x"]
-        assert labels(app, "skills") == ["skill ▲", "claude-code", "codex"]
-        for key, shown in (("1", True), ("2", True), ("3", False), ("4", False)):
+        assert app._selected("skills") == "one/plugin/a"
+        await pilot.press("o", "o")
+        assert labels(app, "skills")[1] == "kind ▲"
+        assert [r[:2] for r in rows(app, "skills")] == [
+            ["a", "plugin"], ["b", "plugin"], ["c", "plugin"], ["x", "plugin"],
+            ["a", "skill"], ["s", "skill"],
+        ]  # fmt: skip
+        await pilot.press("o", "o")  # claude-code: problems first, of either kind
+        assert [r[3] for r in rows(app, "skills")] == [
+            "disabled", "missing", "missing", "missing", "linked", "installed",
+        ]  # fmt: skip
+        for key, shown in (("1", True), ("2", False), ("3", False)):
             await pilot.press(key)
             for action in ("sort_next", "sort_reverse", "group"):
                 assert app.check_action(action, ()) is shown, (key, action)
@@ -671,7 +677,7 @@ def test_groups_plugins_by_source(home: Path, standins: Standins) -> None:
 
 
 def test_a_plugin_only_source_detail_has_no_skills_line(home: Path, standins: Standins) -> None:
-    """#52: on Plugins, a source whose `skills` is `[]` shows no skills line
+    """#52: a source whose `skills` is `[]` shows no skills line
     in its group row's detail; one whose `"*"` finds no skills keeps it."""
     plugin_source(home, "one", "a")
     plugin_source(home, "two", "x")
@@ -683,34 +689,23 @@ def test_a_plugin_only_source_detail_has_no_skills_line(home: Path, standins: St
     run_sync(cfg)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2")
-        assert [r[0] for r in rows(app, "plugins")] == ["▾ one (1)", "  a", "▾ two (1)", "  x"]
-        assert app._selected("plugins") == "one"
-        lines = detail(app, "plugins").splitlines()
+        await pilot.press("1")
+        assert [r[0] for r in rows(app, "skills")] == [
+            "▾ one (1 plugin)", "  a  plugin", "▾ two (1 plugin)", "  x  plugin",
+        ]  # fmt: skip
+        assert app._selected("skills") == "one"
+        lines = detail(app, "skills").splitlines()
         assert lines[1] == "1 plugin: a"
         assert not any("skill" in line for line in lines)
         await pilot.press("down", "down")
-        assert app._selected("plugins") == "two"
-        assert detail(app, "plugins").splitlines()[1:3] == ["0 skills: ", "1 plugin: x"]
-
-    drive(scenario)
-
-
-def test_the_plugins_tab_without_plugins(home: Path, tmp_path: Path) -> None:
-    machine(home, tmp_path)
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2")
-        assert rows(app, "plugins") == []
-        assert labels(app, "plugins") == ["plugin", "claude-code", "codex"]
-        assert detail(app, "plugins") == render.NO_PLUGINS
-        assert "plugins field of `a` on Sources" in render.NO_PLUGINS
+        assert app._selected("skills") == "two"
+        assert detail(app, "skills").splitlines()[1:3] == ["0 skills: ", "1 plugin: x"]
 
     drive(scenario)
 
 
 def test_each_refresh_lists_each_agents_plugins_once(home: Path, standins: Standins) -> None:
-    """The Plugins tab and the audit share one reading of each agent: count
+    """The plugins' rows and the audit share one reading of each agent: count
     the stand-ins' calls after a refresh, not after the app opens
     (review-checklist §1)."""
     FIXTURES["installed"][0](home, standins)  # `a`, for both agents
@@ -725,18 +720,21 @@ def test_each_refresh_lists_each_agents_plugins_once(home: Path, standins: Stand
             "codex plugin list --json",
             "codex plugin marketplace list --json",
         ]
-        assert rows(app, "plugins")[1] == ["  a", "installed", "installed"]
+        assert rows(app, "skills")[1] == ["  a  plugin", "installed", "installed"]
 
     drive(scenario)
 
 
 def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> None:
     """Where it comes from (the source, its pin or directory, tack's copy),
-    its version and description, and its state in each harness, colored."""
+    its version and description, the skills it supplies, and its state in
+    each harness, colored."""
     write(
         home / "one" / "plugins" / "a" / ".claude-plugin" / "plugin.json",
         json.dumps({"name": "a", "version": "3.1", "description": "A, from plugin.json."}),
     )
+    skill(home / "one" / "plugins" / "a" / "skills", "s2")
+    skill(home / "one" / "plugins" / "a" / "skills", "s1")
     write(home / "one" / "plugins" / "b" / "README.md", "b\n")
     market(
         home / "one",
@@ -763,18 +761,19 @@ def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> Non
     pin = config.load_lock(cfg.paths)["up"]
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2", "down")
-        assert detail(app, "plugins") == (
+        await pilot.press("1", "down")
+        assert detail(app, "skills") == (
             "a  from one\n"
             "source: ~/one\n"
             f"copy: {copies}/a\n"
             "version: 3.1\n\n"
             "claude-code: installed\n"
             "codex: installed\n\n"
-            "A, from plugin.json.\n"
+            "A, from plugin.json.\n\n"
+            "2 skills: s1, s2\n"
         )
         await pilot.press("down")
-        shown = app.query_one("#plugins-detail", Static).content
+        shown = app.query_one("#skills-detail", Static).content
         assert isinstance(shown, Text)
         assert shown.plain.splitlines()[3:] == [
             "version: none",
@@ -787,7 +786,7 @@ def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> Non
         colors = {shown.plain[x.start : x.end].strip(): str(x.style) for x in shown.spans}
         assert (colors["disabled"], colors["installed"]) == ("yellow", "green")
         await pilot.press("down", "down")
-        assert detail(app, "plugins") == (
+        assert detail(app, "skills") == (
             "g  from up\n"
             f"source: {up} (master), pinned {pin.commit[:12]} on {pin.locked.date().isoformat()}\n"
             f"copy: {copies}/g\n"
@@ -802,7 +801,7 @@ def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> Non
 def test_a_plugins_detail_names_its_repository(home: Path, standins: Standins) -> None:
     """A plugin from another repository gives, after its source, its
     repository at its commit (with a `git-subdir`'s path) and its clone with
-    the clone's state (design.md *The Plugins tab*)."""
+    the clone's state (design.md *The TUI*)."""
     r = elsewhere(home.parent / "r", "r")
     s = elsewhere(home.parent / "s", "s", path="plugins/s")
     plugin_source(home, "one", entries=(r.entry(), s.entry()))
@@ -812,15 +811,15 @@ def test_a_plugins_detail_names_its_repository(home: Path, standins: Standins) -
     clones = tilde(cfg.paths.clones_dir / "one")
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2", "down")
-        assert detail(app, "plugins").splitlines()[:4] == [
+        await pilot.press("1", "down")
+        assert detail(app, "skills").splitlines()[:4] == [
             "r  from one",
             "source: ~/one",
             f"repository: {r.repo.as_uri()} at {r.older[:12]}",
             f"clone: {clones}/r (ok)",
         ]
         await pilot.press("down")
-        assert detail(app, "plugins").splitlines()[:4] == [
+        assert detail(app, "skills").splitlines()[:4] == [
             "s  from one",
             "source: ~/one",
             f"repository: {s.repo.as_uri()} (plugins/s) at {s.older[:12]}",
@@ -850,9 +849,9 @@ def test_a_plugins_detail_gives_the_problem_sync_reports(home: Path, plugin: str
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert app.status is not None
         assert [s.state for s in app.status.sources] == ["ok", "ok"]
-        await pilot.press("2", "down")
-        assert app._selected("plugins") == f"one/{plugin}"
-        assert f"\n{problem.message}\n" in detail(app, "plugins")
+        await pilot.press("1", "down")
+        assert app._selected("skills") == f"one/plugin/{plugin}"
+        assert f"\n{problem.message}\n" in detail(app, "skills")
 
     drive(scenario)
 
@@ -873,27 +872,23 @@ def test_a_plugins_detail_gives_no_problem_for_a_name_sync_keeps(home: Path) -> 
     about_a = [p.message for p in problems if "'a'" in p.message]
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("2", "down")
-        assert app._selected("plugins") == "one/a"
+        await pilot.press("1", "down")
+        assert app._selected("skills") == "one/plugin/a"
         assert app.abouts["one", "a"].problems == about_a == []
-        assert "plugin 'a'" not in detail(app, "plugins")
+        assert "plugin 'a'" not in detail(app, "skills")
 
     drive(scenario)
 
 
-def test_a_harness_the_manifest_defines_has_no_plugins_column(home: Path) -> None:
-    """Skills has a column for every harness; Plugins one for each harness
-    that takes plugins (DEC-8), in the order Skills shows them."""
+def test_a_harness_that_takes_no_plugins_shows_none(home: Path) -> None:
+    """Every harness has a column; a plugin has no state in one the manifest
+    defines (DEC-8)."""
     plugin_source(home, "one", "a")
     load(home, PI + '[[source]]\nname = "one"\npath = "~/one"\nplugins = ["a"]\n')
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        def columns(name: str) -> list[str]:
-            return [label.split(" ")[0] for label in labels(app, name)]
-
-        assert columns("skills") == ["skill", "claude-code", "codex", "pi"]
-        await pilot.press("2")
-        assert columns("plugins") == ["plugin", "claude-code", "codex"]
+        assert labels(app, "skills") == ["name", "claude-code", "codex", "pi"]
+        assert rows(app, "skills")[1][3] == "-"
 
     drive(scenario)
 
@@ -948,7 +943,7 @@ def test_the_sources_detail_gives_what_outdated_does(
     assert changes == expected[change]
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3")
+        await pilot.press("2")
         lines = detail(app, "sources").splitlines()
         assert lines[2] == "2 plugins: m, r"  # `skills = []`: no skills line
         assert not any(line.startswith("0 skills") for line in lines)
@@ -979,7 +974,7 @@ def test_actions_belong_to_their_tabs(home: Path, tmp_path: Path) -> None:
         assert tab(app) == "skills"
         assert app.check_action("update", ()) is False
         assert app.check_action("sync", ()) is True
-        await pilot.press("3")
+        await pilot.press("2")
         assert app.check_action("update", ()) is True
         assert app.check_action("fix", ()) is False
         await pilot.press("u")  # `mine` is a path source

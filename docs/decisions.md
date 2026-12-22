@@ -400,3 +400,17 @@ or leaving the entry out already says; and documenting the old reading, which
 would leave a likely mistake silent.
 
 *Where:* design.md, *Source fields*.
+
+## DEC-32: Skills and plugins share one TUI tab (2026-12)
+
+The TUI lists skills and plugins in one tab, grouped by source, where each had
+a tab of its own. A source is what the manifest adds, pins and updates,
+whichever it supplies, and with two tabs a source that selects only plugins
+had an empty row, `(0)`, among the skills. A plugin is marked as one, and its
+detail names the skills it supplies.
+
+The alternative: keeping both tabs and leaving a source that selects no skills
+out of the first, a smaller change and shorter lists, but one source's state
+would still be split between two tabs that work the same way.
+
+*Where:* design.md, *The TUI*.
