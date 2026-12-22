@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/chocs-cat/tack/compare/v0.7.2...v0.8.0) (2026-12-22)
+
+
+### Features
+
+* **tui:** show skills and plugins in one tab, by source ([#114](https://github.com/chocs-cat/tack/issues/114)) ([93330e7](https://github.com/chocs-cat/tack/commit/93330e75ba100562d6872232eaefaf34c705d5e2))
+
+
+### Bug Fixes
+
+* **config:** an empty harnesses list is an error ([#111](https://github.com/chocs-cat/tack/issues/111)) ([0c73daf](https://github.com/chocs-cat/tack/commit/0c73dafe6c3c2d1f14fd1da057f96f3987150bce)), refs [#31](https://github.com/chocs-cat/tack/issues/31)
+* **tui:** refreshing stops the running fetch instead of waiting for it ([#109](https://github.com/chocs-cat/tack/issues/109)) ([4d9bd68](https://github.com/chocs-cat/tack/commit/4d9bd6822b86550403c71aa23be84431c247e784)), refs [#89](https://github.com/chocs-cat/tack/issues/89)
+
 ## [0.7.2](https://github.com/chocs-cat/tack/compare/v0.7.1...v0.7.2) (2026-12-18)
 
 
