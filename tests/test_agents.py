@@ -432,6 +432,25 @@ def test_installing_an_installed_plugin(paths: Paths) -> None:
         assert ids(inv(h, paths)) == ["foo@tack"]
 
 
+def test_claude_code_holds_one_install_per_scope(paths: Paths, standins: Standins) -> None:
+    ok(agents.run(agents.register("claude-code", marketplace(paths, "foo")), paths))
+    standins.plugin("claude", "foo@tack", scope="project")
+
+    def scopes() -> list[str]:
+        return [p.scope for p in inv("claude-code", paths).plugins]
+
+    for verb in ("uninstall", "disable"):
+        code, out, _ = raw("claude", verb, "foo@tack", "--scope", "user")
+        assert (code, out["outcome"]) == (1, "failed")
+    ok(agents.run(agents.install("claude-code", "foo"), paths))
+    assert scopes() == ["project", "user"]
+    ok(agents.run(agents.uninstall("claude-code", "foo"), paths))
+    assert scopes() == ["project"]
+    # Removing the marketplace uninstalls its plugins at every scope.
+    ok(agents.run(agents.unregister("claude-code"), paths))
+    assert scopes() == []
+
+
 def test_installing_a_plugin_the_catalog_lacks(paths: Paths) -> None:
     mkt = marketplace(paths, "foo")
     raw("claude", "marketplace", "add", str(mkt), "--scope", "user")

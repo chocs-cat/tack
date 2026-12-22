@@ -17,8 +17,12 @@ that isn't installed fails, `codex plugin remove` always succeeds; Claude
 Code's `marketplace remove` uninstalls the marketplace's plugins, Codex's
 doesn't; removing an unregistered marketplace fails in both; Codex's
 `plugin list` hides a plugin whose marketplace isn't registered or whose
-catalog lacks it, where Claude Code's lists it; and only Claude Code's
-commands take `--scope`.
+catalog lacks it, where Claude Code's lists it; only Claude Code's commands
+take `--scope`; and Claude Code holds one install of a plugin per scope,
+where `uninstall`, `enable` and `disable` at a scope without one fail.
+
+`state.json` keeps installs by plugin id, then by scope (Codex's are all
+`user`).
 
 Outside pytest: `python tests/standin.py bin <dir>` writes the two
 executables into `<dir>`; set STANDIN_AGENTS_DIR and put `<dir>` first on
@@ -110,11 +114,6 @@ class Standins:
     def state(self) -> dict[str, Any]:
         return _load(self.directory)
 
-    def _change(self, cli: str, key: str, name: str, value: dict[str, Any]) -> None:
-        state = _load(self.directory)
-        state[cli][key][name] = value
-        _save(self.directory, state)
-
     def marketplace(
         self,
         cli: str,
@@ -131,13 +130,18 @@ class Standins:
         value: dict[str, Any] = {"kind": kind or local, "location": str(location)}
         if plugins is not None:
             value["plugins"] = plugins
-        self._change(cli, "marketplaces", name, value)
+        state = _load(self.directory)
+        state[cli]["marketplaces"][name] = value
+        _save(self.directory, state)
 
     def plugin(
         self, cli: str, plugin_id: str, *, enabled: bool = True, scope: str = "user"
     ) -> None:
-        """Install a plugin as if by hand (Codex's are all `user`)."""
-        self._change(cli, "plugins", plugin_id, {"enabled": enabled, "scope": scope})
+        """Install a plugin as if by hand (Codex's are all `user`), beside
+        its installs at other scopes."""
+        state = _load(self.directory)
+        state[cli]["plugins"].setdefault(plugin_id, {})[scope] = {"enabled": enabled}
+        _save(self.directory, state)
 
     def answer(
         self, cli: str, args: list[str], *, stdout: str = "", stderr: str = "", code: int = 0
@@ -199,7 +203,8 @@ class Agent:
         self.cli = cli
         self.mine: dict[str, Any] = state[cli]
         self.marketplaces: dict[str, dict[str, Any]] = self.mine["marketplaces"]
-        self.plugins: dict[str, dict[str, Any]] = self.mine["plugins"]
+        # Installs by plugin id, then by scope.
+        self.plugins: dict[str, dict[str, dict[str, Any]]] = self.mine["plugins"]
 
     def catalog(self, name: str) -> dict[str, dict[str, Any]] | None:
         """The plugins a registered marketplace's catalog lists now, by name."""
@@ -239,6 +244,19 @@ def _split(plugin_id: str) -> tuple[str, str]:
     if not at or not name or not market:
         raise Failed(f'Invalid plugin id "{plugin_id}": expected <plugin>@<marketplace>')
     return name, market
+
+
+def _install_at(agent: Agent, plugin_id: str, scope: str) -> dict[str, Any]:
+    """Claude Code's install of a plugin at `scope`; Failed when there is none."""
+    scopes = agent.plugins.get(plugin_id)
+    if not scopes:
+        raise Failed(f'Plugin "{plugin_id}" not found in installed plugins', "not_installed")
+    if scope not in scopes:
+        raise Failed(
+            f'Plugin "{plugin_id}" is installed at {next(iter(scopes))} scope, not {scope}',
+            "not_installed_at_scope",
+        )
+    return scopes[scope]
 
 
 def claude(agent: Agent, args: list[str], scope: str) -> Any:
@@ -288,7 +306,7 @@ def claude(agent: Agent, args: list[str], scope: str) -> Any:
             name, market = _split(plugin_id)
             if name not in (agent.catalog(market) or {}):
                 raise Failed(f'Plugin "{name}" not found in marketplace "{market}"', "not_found")
-            p.setdefault(plugin_id, {"enabled": True, "scope": scope})
+            p.setdefault(plugin_id, {}).setdefault(scope, {"enabled": True})
             return {
                 "command": "install",
                 "outcome": "ok",
@@ -298,11 +316,10 @@ def claude(agent: Agent, args: list[str], scope: str) -> Any:
                 "message": f"Successfully installed plugin: {plugin_id}",
             }
         case ["uninstall", plugin_id]:
-            if plugin_id not in p:
-                raise Failed(
-                    f'Plugin "{plugin_id}" not found in installed plugins', "not_installed"
-                )
-            del p[plugin_id]
+            _install_at(agent, plugin_id, scope)
+            del p[plugin_id][scope]
+            if not p[plugin_id]:
+                del p[plugin_id]
             return {
                 "command": "uninstall",
                 "outcome": "ok",
@@ -310,11 +327,7 @@ def claude(agent: Agent, args: list[str], scope: str) -> Any:
                 "message": f"Successfully uninstalled plugin: {plugin_id}",
             }
         case ["enable" | "disable" as verb, plugin_id]:
-            if plugin_id not in p:
-                raise Failed(
-                    f'Plugin "{plugin_id}" not found in installed plugins', "not_installed"
-                )
-            p[plugin_id]["enabled"] = verb == "enable"
+            _install_at(agent, plugin_id, scope)["enabled"] = verb == "enable"
             return {
                 "command": verb,
                 "outcome": "ok",
@@ -323,12 +336,12 @@ def claude(agent: Agent, args: list[str], scope: str) -> Any:
             }
         case ["list"]:
             out = []
-            for plugin_id, v in p.items():
+            for plugin_id, at, v in ((i, at, v) for i, s in p.items() for at, v in s.items()):
                 name, market = plugin_id.rsplit("@", 1)
                 entry = {
                     "id": plugin_id,
                     "version": agent.version(plugin_id),
-                    "scope": v["scope"],
+                    "scope": at,
                     "enabled": v["enabled"],
                     "installPath": f"~/.claude/plugins/cache/{market}/{name}",
                 }
@@ -382,7 +395,7 @@ def codex(agent: Agent, args: list[str]) -> Any:
             name, market = _split(plugin_id)
             if name not in (agent.catalog(market) or {}):
                 raise Failed(f"plugin `{name}` was not found in marketplace `{market}`")
-            p.setdefault(plugin_id, {"enabled": True, "scope": "user"})
+            p.setdefault(plugin_id, {"user": {"enabled": True}})
             version = agent.version(plugin_id)
             return {
                 "pluginId": plugin_id,
@@ -397,7 +410,7 @@ def codex(agent: Agent, args: list[str]) -> Any:
             return {"pluginId": plugin_id, "name": name, "marketplaceName": market}
         case ["list"]:
             installed = []
-            for plugin_id, v in p.items():
+            for plugin_id, scopes in p.items():
                 name, market = plugin_id.rsplit("@", 1)
                 if name not in (agent.catalog(market) or {}):
                     continue  # still installed, but Codex doesn't list it
@@ -408,7 +421,7 @@ def codex(agent: Agent, args: list[str]) -> Any:
                         "marketplaceName": market,
                         "version": agent.version(plugin_id),
                         "installed": True,
-                        "enabled": v["enabled"],
+                        "enabled": scopes["user"]["enabled"],
                     }
                 )
             return {"installed": installed, "available": []}

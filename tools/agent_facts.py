@@ -18,7 +18,8 @@ It also verifies the project plugin facts `doctor`'s `plugin-one-harness`
 rests on: Claude Code's `plugin install --scope project` setting the plugin
 in the project's `.claude/settings.json` `enabledPlugins`, and `plugin list`
 showing it at `project` scope, `projectEnabled` in the project and not
-elsewhere; and Codex's `plugin add` recording the install in the user's
+elsewhere; Claude Code holding a user-scope install beside the project's,
+each uninstalled on its own; and Codex's `plugin add` recording the install in the user's
 `config.toml` from inside a project, and a trusted project's
 `[plugins."<id>"] enabled` overriding the user's either way, a table
 without `enabled` and an untrusted project's file changing nothing. Trust is
@@ -334,6 +335,26 @@ def claude_project_facts(a: Agent, mkt: Path) -> None:
             by_id.get("foo@tack"),
             {"scope": lambda v: v == "project", "enabled": lambda v, e=on: v is e,
              "projectEnabled": lambda v, e=on: v is e})  # fmt: skip
+
+    def scopes(label: str) -> list[Any]:
+        listed = a.json(label, "list", cwd=project)
+        return sorted(p.get("scope") for p in listed or [] if p.get("id") == "foo@tack")
+
+    user = ("foo@tack", "--scope", "user")
+    for verb in ("uninstall", "disable"):
+        out = a.json(f"{verb} at user scope without an install there", verb, *user,
+                     code=1, cwd=project)  # fmt: skip
+        has(f"{verb} at user scope: failed", out, {"outcome": lambda v: v == "failed"})
+    a.json("install at user scope too", "install", *user, cwd=project)
+    found = scopes("list with both")
+    check("foo@tack is listed once per scope", found == ["project", "user"], found)
+    a.json("uninstall at user scope", "uninstall", *user, cwd=project)
+    found = scopes("list after the uninstall")
+    check("the project install stays", found == ["project"], found)
+    a.json("install at user scope again", "install", *user, cwd=project)
+    a.json("marketplace remove", "marketplace", "remove", "tack", "--scope", "user", cwd=a.cwd)
+    found = scopes("list after marketplace remove")
+    check("marketplace remove uninstalls foo@tack at both scopes", found == [], found)
 
 
 def codex_project_facts(a: Agent, mkt: Path) -> None:
