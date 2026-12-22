@@ -195,7 +195,7 @@ Paths expand `~`, and a relative path is relative to the manifest's directory.
 | `subdir` | all | `skills` | Where the skill directories are, relative to the source root. |
 | `skills` | all | `"*"` | Which skills to deploy: `"*"`, or a list. A list entry is a name, or `{ name = "…", harnesses = ["claude-code"] }` to limit that skill. A source with `skills = []` needs no skills directory: it is missing (a `status` state, a `doctor` finding, a source `sync` holds) only when its root isn't there. |
 | `plugins` | all | `[]` (none) | Which plugins in the source's catalog to deploy: `"*"`, or a list shaped like `skills`. See [Plugins](#plugins) (DEC-3). |
-| `harnesses` | all | every harness | Limit the whole source. |
+| `harnesses` | all | every harness | Limit the whole source. An empty list, here or on a skill or plugin entry, is a configuration error (DEC-31). |
 | `autocommit` | path | `false` | Commit pending edits to this source's skills when tack runs. |
 | `autopush` | path | `false` | Push auto-commits. Needs `autocommit`. |
 

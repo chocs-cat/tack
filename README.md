@@ -74,7 +74,7 @@ Each `[[source]]` selects skills and, optionally, plugins:
 | `subdir` | `skills` | The skills directory, relative to the source root. |
 | `skills` | `"*"` | All skills, or a list of names and `{ name = "a", harnesses = ["codex"] }` tables. `[]` selects none and needs no skills directory, only the source root. |
 | `plugins` | `[]` | Plugins from the source's catalog: `"*"`, or a list shaped like `skills`. Only `claude-code` and `codex` take plugins. |
-| `harnesses` | every harness | Limit the whole source; a plugin may further limit its harnesses. |
+| `harnesses` | every harness | Limit the whole source; a skill or plugin entry may limit itself further. An empty list is an error. |
 | `autocommit` / `autopush` | `false` | Commit a path source's skill edits when tack changes things, and optionally push them. |
 
 For a source that supplies only plugins, which `tack add … --plugin
