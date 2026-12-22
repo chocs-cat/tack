@@ -4,7 +4,8 @@ operations.
 The local state (status and the audit) and the upstream fetch load in
 background threads. Actions run through ActionScreen, which previews them as
 a dry run first; an action and a fetch share a lock, so they never work in
-one checkout at once. Quitting stops the fetch rather than waiting for it.
+one checkout at once. Quitting stops the fetch rather than waiting for it,
+and so does a refresh that replaces it.
 """
 
 from __future__ import annotations
@@ -196,6 +197,8 @@ class TackApp(App[None]):
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
         self.closing = threading.Event()  # set as the app closes: the fetch stops (DEC-29)
+        # The latest fetch's stop: quitting or the next refresh sets it (DEC-29).
+        self._fetch_stop = threading.Event()
         self.views = {tab: _View() for tab in _KINDS}
         self._grouping_set = False
 
@@ -224,6 +227,7 @@ class TackApp(App[None]):
     def on_unmount(self) -> None:
         # Every way out passes here before the app waits for its threads.
         self.closing.set()
+        self._fetch_stop.set()
 
     # --- loading --------------------------------------------------------------
 
@@ -244,7 +248,11 @@ class TackApp(App[None]):
             self._grouping_set = True
         self.fetching = True
         self._load_local(self.cfg)
-        self._load_upstream(self.cfg)
+        # A refresh replaces the running fetch: stopped, it gives up the
+        # checkouts lock at once rather than finish first (DEC-29).
+        self._fetch_stop.set()
+        self._fetch_stop = threading.Event()
+        self._load_upstream(self.cfg, self._fetch_stop)
 
     @work(thread=True, exclusive=True, group="local")
     def _load_local(self, cfg: Config) -> None:
@@ -264,18 +272,20 @@ class TackApp(App[None]):
         self.call_from_thread(self._show_local, st, audit, abouts)
 
     @work(thread=True, exclusive=True, group="upstream")
-    def _load_upstream(self, cfg: Config) -> None:
+    def _load_upstream(self, cfg: Config, stop: threading.Event) -> None:
         with self.checkouts:
             try:
-                # Quitting ends the fetch's git, not an action's (DEC-29).
-                with git.stopping(self.closing):
+                # Quitting or a refresh ends the fetch's git, not an
+                # action's (DEC-29).
+                with git.stopping(stop):
                     report: outdated.Report | None = outdated.outdated(cfg, diff=True)
             except git.Stopped:
-                return  # the app is closing
+                return  # the app is closing, or a newer fetch replaced this one
             except ConfigError as e:
-                self.call_from_thread(self.notify, str(e), severity="error")
+                if not stop.is_set():
+                    self.call_from_thread(self.notify, str(e), severity="error")
                 report = None
-        self.call_from_thread(self._show_upstream, report)
+        self.call_from_thread(self._show_upstream, report, stop)
 
     def _show_local(
         self,
@@ -293,7 +303,9 @@ class TackApp(App[None]):
             self._fill_sources()
             self._fill_doctor()
 
-    def _show_upstream(self, report: outdated.Report | None) -> None:
+    def _show_upstream(self, report: outdated.Report | None, stop: threading.Event) -> None:
+        if stop.is_set():  # a newer fetch replaced this one as it finished
+            return
         self.upstream, self.fetching = report, False
         with contextlib.suppress(NoMatches):  # the app quit while this was fetching
             self._fill_sources()

@@ -31,6 +31,7 @@ from tack.tui.app import FixedHeader, TackApp
 from tack.tui.dialogs import ActionScreen, AddScreen
 from tests import standin
 from tests.helpers import (
+    SlowGit,
     alive,
     commit,
     configure,
@@ -415,16 +416,21 @@ QUIT_BOUND = 5  # seconds; the stand-in git sleeps 30
 
 
 def quit_during_fetch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: Scenario | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    before: Scenario | None = None,
+    slow: SlowGit | None = None,
 ) -> tuple[float, int, list[str]]:
     """Open the app with its fetch held up by a slow `ls-remote`, run
     `before`, press `q`, and time from the key to the whole run ending (the
-    app's threads joined). Returns that time, the slow git's pid, and what
+    app's threads joined). Returns that time, the last slow git's pid, and what
     the app notified or showed of the fetch."""
-    slow = slow_git(tmp_path, monkeypatch, "ls-remote")
+    slow = slow or slow_git(tmp_path, monkeypatch, "ls-remote")
     seen: list[str] = []
     monkeypatch.setattr(TackApp, "notify", lambda self, message, **kw: seen.append(message))
-    monkeypatch.setattr(TackApp, "_show_upstream", lambda self, report: seen.append("upstream"))
+    monkeypatch.setattr(
+        TackApp, "_show_upstream", lambda self, report, stop: seen.append("upstream")
+    )
     pressed = 0.0
 
     async def main() -> None:
@@ -438,8 +444,7 @@ def quit_during_fetch(
             await pilot.press("q")
 
     asyncio.run(main())
-    [pid] = slow.started()
-    return time.monotonic() - pressed, pid, seen
+    return time.monotonic() - pressed, slow.started()[-1], seen
 
 
 def test_quitting_stops_the_fetch(
@@ -476,6 +481,29 @@ def test_an_action_waiting_for_the_fetch_does_not_start_on_quitting(
     assert took < QUIT_BOUND
     assert not alive(pid)
     assert ran == []
+
+
+def test_refreshing_stops_the_running_fetch(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`r` during a fetch ends the old fetch's git, so the new fetch starts
+    at once rather than wait for the old one to finish (#89)."""
+    machine(home, tmp_path)
+    took: list[float] = []
+
+    async def refresh(app: TackApp, pilot: Pilot[None]) -> None:
+        pressed = time.monotonic()
+        await pilot.press("r")
+        await asyncio.to_thread(slow.wait_for, 2)
+        took.append(time.monotonic() - pressed)
+
+    slow = slow_git(tmp_path, monkeypatch, "ls-remote")
+    _, _, seen = quit_during_fetch(monkeypatch, tmp_path, refresh, slow)
+    first, second = slow.started()
+    assert took[0] < QUIT_BOUND
+    assert not alive(first)
+    assert not alive(second)
+    assert seen == []  # neither the replaced fetch nor the quit one showed anything
 
 
 # --- the Plugins tab (design.md *The TUI*) -----------------------------------------
