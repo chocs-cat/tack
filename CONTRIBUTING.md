@@ -45,7 +45,7 @@ Releases are automated with
    then builds the package and uploads it to PyPI, and the `formula` workflow
    writes the Homebrew formula, pushes it to
    [chocs-cat/homebrew-tap](https://github.com/chocs-cat/homebrew-tap), and
-   audits it and installs it from there on macOS to check it.
+   audits it and installs it from there on Linux to check it.
 
 Don't edit versions or `CHANGELOG.md` by hand. To force a version, add a
 `Release-As: X.Y.Z` footer to a commit. Never move or delete a pushed release

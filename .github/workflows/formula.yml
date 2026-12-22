@@ -1,7 +1,7 @@
 name: Formula
 
 # Write the Homebrew formula for a version on PyPI, push it to
-# chocs-cat/homebrew-tap, then audit it, install it from the tap on macOS and
+# chocs-cat/homebrew-tap, then audit it, install it from the tap on Linux and
 # run it. The release workflow calls this after publishing; run it by hand to
 # redo a version's formula. Pushing needs the TAP_TOKEN secret (an organization
 # secret): a fine-grained token with Contents read/write on
@@ -72,13 +72,17 @@ jobs:
 
   install:
     needs: tap
-    runs-on: macos-latest
+    # Not macOS: a release waited 15 minutes for a macOS runner, then lost the
+    # job. The formula is the same on both.
+    runs-on: ubuntu-latest
     steps:
       - name: Audit it, install it from the tap and run it
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          # The Ubuntu image has Homebrew but leaves it off PATH.
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           brew tap chocs-cat/tap
           # Homebrew refuses to load formulae from a tap nobody has trusted.
           brew trust chocs-cat/tap
