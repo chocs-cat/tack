@@ -107,9 +107,9 @@ or when the fetch fails, a line `plugin '<name>': no diff between its
 commits: …` says why).
 
 `tack add … --plugin` selects plugins for a new source; otherwise plugin
-selections are edited in the manifest by hand. The TUI shows them on a
-Plugins tab (its tabs, keyed `1`–`4`, are Skills, Plugins, Sources and
-Doctor); for an agent, `status --json` has the same states.
+selections are edited in the manifest by hand. The TUI shows them
+beside the skills, by source (its tabs, keyed `1`–`3`, are Skills & Plugins,
+Sources and Doctor); for an agent, `status --json` has the same states.
 
 ## Changing things
 

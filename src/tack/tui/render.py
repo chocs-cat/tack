@@ -13,21 +13,16 @@ from rich.text import Text
 
 from tack import catalog, outdated, plugins, text
 from tack.doctor.findings import Finding
+from tack.doctor.plugin_skills import carried
 from tack.doctor.skills import frontmatter, skill_problem
 from tack.status import PluginStatus, SkillStatus, SourceStatus
 from tack.sync import Result
 from tack.text import plural, tilde
 
 SEVERITY_STYLE = {"error": "bold red", "warn": "yellow", "info": "cyan"}
-LINK_STYLE = {
+# A skill's or a plugin's state in a harness (design.md *The TUI*).
+STATE_STYLE = {
     "linked": "green",
-    "missing": "yellow",
-    "stale": "yellow",
-    "conflict": "red",
-    "collision": "red",
-}
-# design.md *The TUI*, *The Plugins tab*.
-PLUGIN_STYLE = {
     "installed": "green",
     "stale": "yellow",
     "disabled": "yellow",
@@ -36,10 +31,6 @@ PLUGIN_STYLE = {
     "conflict": "red",
     "collision": "red",
 }
-NO_PLUGINS = (
-    "No plugin is selected.\n\nA source's `plugins` in the manifest, or the plugins field "
-    "of `a` on Sources, selects them."
-)
 _PROBLEM_KINDS = (
     "source", "conflict", "collision", "after-save", "commit", "push", "refused", "error",
 )  # fmt: skip
@@ -77,7 +68,7 @@ def skill_detail(k: SkillStatus) -> Text:
     out.append("\n")
     for harness, state in k.harnesses.items():
         out.append(f"{harness}: ")
-        out.append(f"{state}\n", style=LINK_STYLE.get(state, ""))
+        out.append(f"{state}\n", style=STATE_STYLE[state])
     if k.path is None:
         return out
     out.append("\n")
@@ -97,25 +88,27 @@ def skill_detail(k: SkillStatus) -> Text:
 
 @dataclass(frozen=True)
 class PluginAbout:
-    """What a plugin's detail shows beyond its `status`: its description and
-    the problems `sync` reports about it, read in the background."""
+    """What a plugin's detail shows beyond its `status`: its description,
+    the skills it supplies and the problems `sync` reports about it, read in the background."""
 
     description: str | None = None
     problems: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
 
 
 def plugin_abouts(plan: plugins.Plan, kept: Collection[str]) -> dict[tuple[str, str], PluginAbout]:
     """Each selected plugin's, by source and name, `kept` naming the plugins
     `sync` keeps (`plugins.kept`). Its description is the first string
     `description` among its `plugin.json` files, else its catalog entry's
-    (design.md *The Plugins tab*)."""
+    (design.md *The TUI*)."""
     out: dict[tuple[str, str], PluginAbout] = {}
     for state in plan.sources:
         for sel in state.selected:
             read = catalog.files(sel.directory) if sel.directory else lambda _: None
             description = catalog.description(sel.plugin.entry, read)
             problems = plugins.problems(sel, plan, kept)
-            out[sel.source.name, sel.name] = PluginAbout(description, problems)
+            skills = sorted(carried(sel.directory, sel.plugin)) if sel.directory else []
+            out[sel.source.name, sel.name] = PluginAbout(description, problems, skills)
     return out
 
 
@@ -123,7 +116,8 @@ def plugin_detail(p: PluginStatus, source: SourceStatus | None, about: PluginAbo
     """Where a plugin comes from (its source and the source's pin, or a
     `path` source's directory) and, for one from another repository, its
     repository and clone; tack's copy, its version, its state in each
-    harness it targets, what `sync` reports about it, and its description."""
+    harness it targets, what `sync` reports about it, its description, and
+    the skills it supplies."""
     out = Text()
     out.append(p.name, style="bold")
     out.append(f"  from {p.source}\n")
@@ -139,11 +133,13 @@ def plugin_detail(p: PluginStatus, source: SourceStatus | None, about: PluginAbo
     out.append(f"version: {p.version or 'none'}\n\n")
     for harness, state in p.harnesses.items():
         out.append(f"{harness}: ")
-        out.append(f"{state}\n", style=PLUGIN_STYLE[state])
+        out.append(f"{state}\n", style=STATE_STYLE[state])
     for problem in about.problems:
         out.append(f"\n{problem}\n", style="red")
     if about.description:
         out.append(f"\n{about.description}\n")
+    if about.skills:
+        out.append(f"\n{plural(len(about.skills), 'skill')}: {', '.join(about.skills)}\n")
     return out
 
 

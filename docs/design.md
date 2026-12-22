@@ -240,7 +240,7 @@ configuration error.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `group_by_source` | `true` | Whether the Skills tab (and the Plugins tab) opens grouped by source (see [The TUI](#the-tui)). |
+| `group_by_source` | `true` | Whether the Skills & Plugins tab opens grouped by source (see [The TUI](#the-tui)). |
 
 ### Writing the manifest
 
@@ -854,15 +854,17 @@ operations as the CLI. Piped or scripted, it prints the usage and exits `2`,
 so nothing waits on a screen no one sees. It takes its manifest from
 `TACK_CONFIG` or the default location.
 
-Four tabs, each a list with a detail pane for the selected row:
+Three tabs, keyed `1` to `3`, each a list with a detail pane for the selected row:
 
-- **Skills** — each selected skill, its source, and its state in each harness.
-- **Plugins** — each selected plugin, its source, and its
-  [state](#plugin-states) in each harness that takes plugins. **The Plugins
-  tab** groups, sorts and colors as Skills does, problems first; its detail
-  gives the plugin's version and description ([Catalogs](#catalogs)), what is
-  wrong with it as `sync` words it, and, for one from another repository, its
-  commit and its clone's state.
+- **Skills & Plugins** — each selected skill and plugin, its source, and its
+  state in each harness: a skill's [link](#ownership-and-conflicts), a
+  plugin's [state](#plugin-states), or `-` where it doesn't go. The two share
+  one list (DEC-32), grouped by source or not: each source has one row, which
+  counts its skills and plugins and, per harness, the ones with a problem. It
+  sorts by any column, a harness's problems first, whichever kind has them. A
+  plugin's detail gives its version and description ([Catalogs](#catalogs)),
+  the skills it supplies, what is wrong with it as `sync` words it, and, for
+  one from another repository, its commit and its clone's state.
 - **Sources** — each source's state: how far behind upstream, or what is
   uncommitted or unpushed, with the changes and their diff.
 - **Doctor** — the findings by project, and their fixes.
