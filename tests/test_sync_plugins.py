@@ -80,6 +80,7 @@ def changes(result: sync.Result) -> list[tuple[str, str | None, str]]:
 
 
 def installed(standins: Standins, cli_name: str) -> dict[str, dict[str, Any]]:
+    """The installs a stand-in holds, by plugin id, then by scope."""
     return standins.state()[cli_name]["plugins"]
 
 
@@ -444,8 +445,8 @@ def test_a_disabled_plugin_is_neither_installed_again_nor_enabled(
     result = run(cfg)
     assert (result.changes, result.problems) == ([], [])
     assert ran(standins, since=calls) == []
-    assert installed(standins, "claude")["a@tack"]["enabled"] is False
-    assert installed(standins, "codex")["a@tack"]["enabled"] is False
+    assert installed(standins, "claude")["a@tack"]["user"]["enabled"] is False
+    assert installed(standins, "codex")["a@tack"]["user"]["enabled"] is False
 
 
 def test_a_claude_code_install_at_another_scope_is_not_tacks(
@@ -453,8 +454,15 @@ def test_a_claude_code_install_at_another_scope_is_not_tacks(
 ) -> None:
     source(home, "one", "a")
     standins.plugin("claude", "a@tack", scope="project")
-    run(configure(home, "one", one="*"))
+    cfg = configure(home, "one", one="*")
+    run(cfg)
     assert claude("install", "a@tack") in ran(standins, "claude")
+    assert set(installed(standins, "claude")["a@tack"]) == {"project", "user"}
+
+    # The user install is there now, so a second sync has nothing to do.
+    calls = len(standins.calls())
+    assert run(cfg).changes == []
+    assert ran(standins, since=calls) == []
 
 
 @pytest.mark.parametrize("adopt", [False, True])

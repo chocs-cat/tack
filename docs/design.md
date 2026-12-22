@@ -1047,6 +1047,13 @@ Codex trust granted as a `[projects."<path>"]` table in the user's
   that mentions it decides (the user's, then the project's, then
   `.claude/settings.local.json`), so a project's `false` turns off a plugin
   a user turned on. Project settings apply only once the folder is trusted.
+- **Claude Code holds one install of a plugin per scope** (checked 2026-12-22
+  against Claude Code 2.1.354 by `tools/agent_facts.py`). `install --scope
+  user` of a plugin installed at project scope adds a user install, and
+  `plugin list --json` lists the id once per scope. `uninstall` and `disable`
+  at user scope fail when the plugin is installed only at project scope, and
+  `uninstall` there leaves the project install in place. `marketplace remove`
+  uninstalls the marketplace's plugins at every scope.
 - **Codex project plugins.** Codex reads a project's `.codex/config.toml`
   only when the project is trusted. There, a `[marketplaces.<m>]` table
   registers a marketplace for that project (`plugin marketplace list` shows

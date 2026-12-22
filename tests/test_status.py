@@ -357,9 +357,9 @@ def test_the_first_state_that_applies(
 
 
 def test_a_claude_code_install_at_another_scope_is_missing(home: Path, standins: Standins) -> None:
-    """Installed means at user scope in Claude Code, as `sync` reads it. (The
-    stand-in holds one install per id, so a real sync can't add the user one.)"""
+    """Installed means at user scope in Claude Code, as `sync` reads it."""
     cfg = _installed(home, standins)
+    agents.run(agents.uninstall("claude-code", "a"), cfg.paths)
     standins.plugin("claude", "a@tack", scope="project")
 
     assert states(status.status(cfg)) == {
@@ -367,6 +367,9 @@ def test_a_claude_code_install_at_another_scope_is_missing(home: Path, standins:
     }
     dry = sync.sync(cfg, dry_run=True, now=WHEN)
     assert [(c.action, c.harness) for c in dry.changes] == [("install", "claude-code")]
+
+    run_sync(cfg)
+    assert states(status.status(cfg)) == {("a", "one"): dict.fromkeys(BOTH, "installed")}
 
 
 def test_a_plugin_tack_cant_deploy(home: Path, standins: Standins) -> None:
