@@ -17,6 +17,10 @@ and 3.14 (macOS is checked by local runs); change the matrix in
 `[repokit.ci]` in `.agents/repokit.toml`, and keep it small: a job needs a
 reason there.
 
+Keep `README.md` and `skills/tack/SKILL.md` in step with any behavior change,
+in the same pull request. To write, check or update `README.md`, use repokit's
+readme skill (`repokit:readme`).
+
 tack is meant to be publishable: nothing in it may assume the maintainer's
 setup (a dotfiles tool, a home-directory path, a particular agent beyond the
 built-in harness defaults).
