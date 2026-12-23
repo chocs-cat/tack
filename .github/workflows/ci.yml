@@ -32,17 +32,18 @@ jobs:
           # docs-only change breaks fails on the next code change instead.
           # Never list this workflow, which tests/test_ci.py reads and a change
           # must prove, or skills/, which tack ships.
-          SKIP: '^(docs/|[^/]+\.md$|\.agents/[^/]+\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|pr-title|release)\.yml$|\.release-please-manifest\.json$|release-please-config\.json$)'
+          SKIP: '^(docs/|[^/]+\.md$|LICENSE$|\.agents/[^/]+\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|pr-title|release)\.yml$|\.release-please-manifest\.json$|release-please-config\.json$)'
         run: |
           # Both sides of a rename count, so moving code into docs/ still runs.
           if [ -n "$PR" ]; then
             files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)')
           else
-            # A comparison lists at most 300 files; a longer one runs the checks.
+            # An empty list runs the checks: a new branch, a force push, a manual
+            # run, or a push too big to list in full (the API stops at 300).
             files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" \
-              --jq '(.files | select(length >= 300) | "(too many)"),
-                (.files[] | .filename, (.previous_filename // empty))')
+              --jq 'select(.status == "ahead" and (.files | length) < 300)
+                | .files[] | .filename, (.previous_filename // empty)') || files=
           fi
           if grep -qvE "$SKIP" <<<"$files"; then
             echo code=true >> "$GITHUB_OUTPUT"
