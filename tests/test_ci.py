@@ -137,7 +137,7 @@ jq -r "$2" <<<"$REPLY"
 """
 
 
-def _code(tmp_path: Path, event: str, *files: str | dict[str, str]) -> str:
+def _code(tmp_path: Path, event: str, *files: str | dict[str, str], status: str = "ahead") -> str:
     """What `changes` decides for a pull request or push changing these files."""
     gh = tmp_path / "gh"
     gh.write_text(GH)
@@ -158,7 +158,7 @@ def _code(tmp_path: Path, event: str, *files: str | dict[str, str]) -> str:
             "PR": "7" if pr else "",
             "SKIP": skip.group(1),
             "EXPECT": "repos/o/r/pulls/7/files" if pr else "repos/o/r/compare/old...new",
-            "REPLY": json.dumps(listed if pr else {"files": listed}),
+            "REPLY": json.dumps(listed if pr else {"status": status, "files": listed}),
         },
         stdin=subprocess.DEVNULL,
         check=True,
@@ -171,7 +171,14 @@ EVENTS = pytest.mark.parametrize("event", ["pull_request", "push"])
 
 @EVENTS
 def test_a_docs_only_change_skips_the_checks(tmp_path: Path, event: str) -> None:
-    docs = ("docs/design.md", "docs/new/guide.md", "README.md", "AGENTS.md", ".agents/relay.toml")
+    docs = (
+        "docs/design.md",
+        "docs/new/guide.md",
+        "README.md",
+        "AGENTS.md",
+        "LICENSE",
+        ".agents/relay.toml",
+    )
     assert _code(tmp_path, event, *docs) == "code=false"
 
 
@@ -191,3 +198,8 @@ def test_moving_code_into_docs_runs_the_checks(tmp_path: Path, event: str) -> No
 
 def test_a_push_too_long_to_list_runs_the_checks(tmp_path: Path) -> None:
     assert _code(tmp_path, "push", *(f"docs/{n}.md" for n in range(300))) == "code=true"
+
+
+def test_a_push_that_is_not_ahead_of_the_last_runs_the_checks(tmp_path: Path) -> None:
+    """A force push's comparison doesn't list what the branch lost."""
+    assert _code(tmp_path, "push", "docs/design.md", status="diverged") == "code=true"
