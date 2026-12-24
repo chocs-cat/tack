@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tack import autopath
 from tests import standin
 
 REAL_HOME = Path.home()
@@ -61,3 +62,10 @@ def standins(
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), _agentless_path]))
     monkeypatch.setenv(standin.ENV, str(tmp_path / "agents"))
     return standin.Standins(tmp_path / "agents", bin_dir)
+
+
+@pytest.fixture
+def no_offer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The TUI without the offer of tack's plugin in front of it, for the
+    tests of everything else."""
+    monkeypatch.setattr(autopath, "_can_offer", lambda cfg: False)

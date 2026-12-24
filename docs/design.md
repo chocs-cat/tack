@@ -267,6 +267,9 @@ otherwise tack writes nothing and asks for the change to be made by hand (exit
 table's leading comments in the table before it, so cutting a table moves its
 neighbours' comments.)
 
+A manifest or lockfile that is a symlink, as some dotfiles tools make them,
+stays one: tack writes the file it points to.
+
 After writing the manifest or the lockfile, tack runs `after_save` once per
 file changed, with `{path}` replaced by the absolute path (shell-quoted; the
 command runs under `sh -c`), and reports a failure without undoing the write.
@@ -814,7 +817,9 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   plugin is installed first, in at least one agent and in every installed one
   the source targets; only then are the manifest and lockfile written and the
   old links and checkout removed, as `remove` does. A failure leaves the old
-  source as it was. A source that also targets a harness that takes no plugins
+  source as it was. With none of the agents it targets installed there is
+  nothing to switch to yet, so tack leaves the source alone and says nothing.
+  A source that also targets a harness that takes no plugins
   is left alone, since the switch would take the skills away there. So is one
   in a manifest that already has the shipped source: `doctor` reports the
   skills deployed twice, and `tack remove` drops the old source. `offer`
@@ -834,7 +839,9 @@ plugin over. Otherwise two versions would keep replacing each other's skills.
 
 A failure on the automatic path is one line on stderr, or a notification in the
 TUI. The command then runs on with its exit code unchanged, and tack tries
-again at the next run. Every write of the manifest or lockfile here runs
+again at the next run. Installing takes a while and nobody is watching for an
+edit, so a manifest or lockfile that has changed meanwhile, or that tack can't
+write, is a failure too, and is left as it is. Every write of either here runs
 `after_save`, as always.
 
 ## Auto-commit

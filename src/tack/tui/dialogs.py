@@ -194,6 +194,32 @@ class AddScreen(ModalScreen[dict[str, Any] | None]):
         self.dismiss(None)
 
 
+class OfferScreen(ModalScreen[str]):
+    """The offer of tack's own plugin; dismissed with "install", "never" or
+    "later"."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("i", "answer('install')", "Install"),
+        Binding("n,escape", "answer('later')", "Not now"),
+        Binding("d", "answer('never')", "Don't ask again"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Label("tack's plugin", id="dialog-title")
+            yield Static("tack has a plugin that teaches your coding agents to use it. Install it?")
+            with Horizontal(id="dialog-buttons"):
+                yield Button("Install (i)", id="install", variant="primary")
+                yield Button("Not now (n)", id="later")
+                yield Button("Don't ask again (d)", id="never")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.action_answer(event.button.id or "later")
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)
+
+
 class ChooseScreen(ModalScreen[str | None]):
     """A choice among a few names; dismissed with the one picked, or None."""
 

@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
 from textual.pilot import Pilot
 from textual.widgets import Checkbox, Input, Switch, TextArea
 
@@ -13,6 +14,8 @@ from tack.tui.dialogs import ActionScreen, ChooseScreen
 from tack.tui.settings import SettingsScreen
 from tests.helpers import write
 from tests.test_tui import body, drive, machine, rows, settle
+
+pytestmark = pytest.mark.usefixtures("no_offer")
 
 
 def manifest(home: Path) -> dict[str, Any]:
@@ -212,5 +215,19 @@ def test_the_shipped_source_has_only_harnesses(home: Path) -> None:
         assert screen.changes() == {}
         screen.query_one("#harness-0-0", Checkbox).value = False
         assert screen.changes() == {("source", 0, "harnesses"): ["codex"]}
+
+    drive(scenario)
+
+
+def test_the_offer_is_a_setting(home: Path, tmp_path: Path) -> None:
+    write(home / ".config" / "tack" / "tack.toml", "[plugin]\noffer = false\n")
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        screen = await open_settings(app, pilot)
+        switch = screen.query_one("#offer", Switch)
+        assert not switch.value
+        switch.value = True
+        await pilot.pause()
+        assert screen.changes() == {("plugin", "offer"): None}
 
     drive(scenario)

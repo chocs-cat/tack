@@ -235,6 +235,7 @@ new harnesses are edited by hand.
 |---|---|
 | `after_save` | A command run after tack writes the manifest or the lockfile; `{path}` is the file. |
 | `tui.group_by_source` | `true` or `false` |
+| `plugin.offer` | `true` or `false`: whether tack offers [its own plugin](#agent-skills). |
 | `projects.roots`, `projects.exclude` | A list of paths. |
 | `projects.owners` | A list. |
 | `harness.<name>.ignore` | A list, without the built-in entries. |
@@ -282,7 +283,8 @@ tack's package carries two skills for coding agents, as one plugin named
   `.agents/skills`. It applies that layout with
   `tack scaffold` and checks it with `tack doctor`.
 
-Deploy it with tack itself:
+tack offers it the first time you open the TUI or run a command in a
+terminal: install, not now, or don't ask again. Or deploy it yourself:
 
 ```sh
 tack add --shipped        # adds the source below, then syncs
@@ -297,20 +299,37 @@ shipped = true
 
 Claude Code and Codex install it as `tack@tack`, straight from the installed
 tack, so the skills always describe the commands you have. It has no pin and
-`outdated` and `update` don't take it: upgrade tack, then `tack sync`. The
+`outdated` and `update` don't take it: upgrading tack is what updates it. The
 entry takes only `name` and `harnesses` beside `shipped`, and a manifest has at
 most one. An agent whose CLI isn't on `PATH` is passed over, unless
 `harnesses` names it. `status --json` gives its `kind` as `shipped` and its
 `version` (null for other sources). An older tack refuses a manifest with
 `shipped`, so upgrade every machine that shares one.
 
-If you added this repository as a source before (`tack add
-https://github.com/chocs-cat/tack.git`), move over by hand:
+### What tack does by itself
 
-```sh
-tack remove tack
-tack add --shipped
-```
+When the TUI starts, and before a command you run in a terminal (without
+`--json` or `--dry-run`, and with stdin, stdout and stderr all terminals),
+tack looks after this plugin and nothing else: it syncs no other source and
+commits nothing.
+
+- **Offers it** while the manifest doesn't have it: the TUI at each start, a
+  command at most once a day. "Don't ask again" sets `[plugin] offer = false`,
+  as does `tack remove tack`. It doesn't ask when neither agent is installed
+  or another source already uses the name `tack`.
+- **Switches to it** a manifest that takes the skills from this repository
+  (`tack add https://github.com/chocs-cat/tack.git`), without asking, and says
+  so in one line. The plugin is installed first; if that fails, the old source
+  stays as it was. A source that also targets a harness without plugins is
+  left alone.
+- **Refreshes it** after you upgrade tack, in each installed agent; one you
+  turned off in an agent stays off. Only the tack that last deployed the
+  plugin does this, so trying a second copy of tack doesn't replace your
+  skills; its own `tack sync` takes the plugin over.
+
+A failure is one line on stderr (a notification in the TUI), the command runs
+as usual, and tack tries again next time. Scripts and agents never trigger any
+of this; `tack sync` deploys and refreshes the plugin for them.
 
 ## Development
 

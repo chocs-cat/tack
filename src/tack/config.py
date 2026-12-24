@@ -88,7 +88,7 @@ _SOURCE_KEYS = {
     "shipped",
 }
 _SHIPPED_KEYS = {"name", "shipped", "harnesses"}
-_TOP_KEYS = {"after_save", "projects", "harness", "source", "tui"}
+_TOP_KEYS = {"after_save", "projects", "harness", "source", "tui", "plugin"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 
 
@@ -213,6 +213,7 @@ class Config:
     owners: tuple[str, ...] = ()  # empty: every repository is yours
     after_save: str | None = None
     tui: Tui = Tui()
+    plugin_offer: bool = True  # `[plugin] offer`
 
 
 def load(config_dir: Path | None = None) -> Config:
@@ -247,6 +248,12 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
     if not isinstance(group, bool):
         raise ConfigError(f"{file}: [tui] group_by_source must be true or false")
 
+    plugin = _table(data, "plugin", file, "the top level")
+    _no_unknown(plugin, {"offer"}, file, "[plugin]")
+    offer = plugin.get("offer", True)
+    if not isinstance(offer, bool):
+        raise ConfigError(f"{file}: [plugin] offer must be true or false")
+
     raw_sources = data.get("source", [])
     if not isinstance(raw_sources, list):
         raise ConfigError(f"{file}: sources are [[source]] tables")
@@ -269,6 +276,7 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         owners=tuple(owners),
         after_save=after_save,
         tui=Tui(group_by_source=group),
+        plugin_offer=offer,
     )
 
 
@@ -586,7 +594,7 @@ def save_lock(paths: Paths, entries: dict[str, LockEntry]) -> bool:
             return False
     except FileNotFoundError:
         pass
-    write_atomic(file, text)
+    write_atomic(real_file(file), text)
     return True
 
 
@@ -597,6 +605,12 @@ def _key(name: str) -> str:
 def toml_str(value: str) -> str:
     """`value` as a TOML basic string (a JSON string is one)."""
     return json.dumps(value, ensure_ascii=False)
+
+
+def real_file(file: Path) -> Path:
+    """The file a write of the manifest or lockfile goes to: what a symlink
+    points to, so that it stays one."""
+    return Path(os.path.realpath(file))
 
 
 def write_atomic(file: Path, text: str) -> None:

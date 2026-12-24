@@ -52,6 +52,7 @@ def test_get_prints_the_bare_value(file: Path, capsys: pytest.CaptureFixture[str
     for key, text in {
         "after_save": "true\n",
         "tui.group_by_source": "true\n",
+        "plugin.offer": "true\n",
         "projects.roots": "~/Code\n../work\n",
         "projects.owners": "",
         "harness.codex.ignore": "theirs\n",
@@ -72,6 +73,7 @@ def test_get_json(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert every == {
         "after_save": ("true", True),
         "tui.group_by_source": (True, False),
+        "plugin.offer": (True, False),
         "projects.roots": (["~/Code", "../work"], True),
         "projects.exclude": ([], False),
         "projects.owners": ([], False),

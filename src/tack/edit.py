@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from tack import catalog, config, deploy, plugins, sources, sync
-from tack.config import Config, LockEntry, Source, UsageError
+from tack.config import Config, LockEntry, Paths, Source, UsageError
 from tack.git import is_url
 from tack.sources import SourceError
 from tack.sync import Change, Problem, Result
@@ -86,7 +86,7 @@ def add(
     text = file.read_text(encoding="utf-8") if cfg.manifest else ""
     expected = copy.deepcopy(tomllib.loads(text))
     expected.setdefault("source", []).append(fields)
-    new_text = _checked(append_source(text, _table(fields)), expected, file)
+    new_text = checked(append_source(text, table(fields)), expected, file)
     new_cfg = config.parse(expected, file, cfg.paths)
     src = next(s for s in new_cfg.sources if s.name == name)
 
@@ -114,7 +114,7 @@ def add(
         if fresh:
             shutil.rmtree(checkout, ignore_errors=True)
         raise UsageError(f"can't add {name}: " + "; ".join(refusals))
-    _write(cfg, file, new_text, result)
+    write(cfg, file, new_text, result)
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
 
 
@@ -133,14 +133,14 @@ def add_shipped(cfg: Config, *, dry_run: bool = False, now: datetime | None = No
     text = file.read_text(encoding="utf-8") if cfg.manifest else ""
     expected = copy.deepcopy(tomllib.loads(text))
     expected.setdefault("source", []).append(fields)
-    new_text = _checked(append_source(text, _table(fields)), expected, file)
+    new_text = checked(append_source(text, table(fields)), expected, file)
     new_cfg = config.parse(expected, file, cfg.paths)
     src = next(s for s in new_cfg.sources if s.name == name)
 
     if refusals := _refusals(new_cfg, src, dry_run=dry_run):
         raise UsageError(f"can't add {name}: " + "; ".join(refusals))
     result = Result(dry_run)
-    _write(cfg, file, new_text, result)
+    write(cfg, file, new_text, result)
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now))
 
 
@@ -259,17 +259,30 @@ def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | Non
         del expected["source"][index]
         if not expected["source"]:
             del expected["source"]
-        new_text = _checked(cut_source(text, index), expected, file)
+        new_text = cut_source(text, index)
+        if cfg.sources[index].shipped:
+            # Removing tack's own plugin also says not to offer it again, in
+            # the same write (design.md *Offering, switching and refreshing*).
+            _put(expected, OFFER, False)
+            if new_text is not None:
+                new_text = set_values(new_text, {OFFER: False})
+        new_text = checked(new_text, expected, file)
         new_cfg = config.parse(expected, file, cfg.paths)
-        _write(cfg, file, new_text, result)
+        write(cfg, file, new_text, result)
     pins: dict[str, LockEntry] = {k: v for k, v in lock.items() if k != name}
     result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
 
-    checkout = cfg.paths.sources_dir / name
+    delete_source_data(cfg.paths, name, result)
+    return result
+
+
+def delete_source_data(paths: Paths, name: str, result: Result) -> None:
+    """Delete tack's checkout of a source that is gone and its plugins' clones;
+    one with local changes is left and reported."""
+    checkout = paths.sources_dir / name
     if checkout.exists():
         _delete(checkout, name, result)
-    _delete_clones(cfg.paths.clones_dir / name, name, result)
-    return result
+    _delete_clones(paths.clones_dir / name, name, result)
 
 
 def _delete_clones(clones: Path, name: str, result: Result) -> None:
@@ -315,6 +328,8 @@ def _delete(checkout: Path, name: str, result: Result) -> None:
 
 Key = tuple[str | int, ...]  # a value's place: ("after_save",), ("source", 0, "ref")
 
+OFFER: Key = ("plugin", "offer")
+
 
 def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> Result:
     """Set values in the manifest, or remove them (a value of None): what
@@ -330,7 +345,7 @@ def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> 
     if expected == old:
         return result
     new_cfg = config.parse(expected, file, cfg.paths)
-    new_text = _checked(set_values(text, changes), expected, file)
+    new_text = checked(set_values(text, changes), expected, file)
     diff = "".join(
         difflib.unified_diff(
             text.splitlines(keepends=True),
@@ -339,7 +354,7 @@ def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> 
             f"b/{file.name}",
         )
     )
-    _write(new_cfg, file, new_text, result, diff=diff)
+    write(new_cfg, file, new_text, result, diff=diff)
     return result
 
 
@@ -354,11 +369,11 @@ def _put(data: dict[str, Any], key: Key, value: Any) -> None:
         node[last] = value
 
 
-def _write(cfg: Config, file: Path, text: str, result: Result, diff: str | None = None) -> None:
+def write(cfg: Config, file: Path, text: str, result: Result, diff: str | None = None) -> None:
     result.changes.append(Change("write", tilde(file), path=file, diff=diff))
     if result.dry_run:
         return
-    config.write_atomic(file, text)
+    config.write_atomic(config.real_file(file), text)
     if error := config.run_after_save(cfg, file):
         result.problems.append(Problem("after-save", error, path=file))
 
@@ -380,7 +395,7 @@ _HEADER = re.compile(r"[ \t]*\[")
 _SOURCE_HEADER = re.compile(r"[ \t]*\[\[[ \t]*source[ \t]*\]\][ \t]*(#.*)?")
 
 
-def _table(fields: dict[str, Any]) -> str:
+def table(fields: dict[str, Any]) -> str:
     return "[[source]]\n" + "".join(line for k, v in fields.items() for line in _field(k, v))
 
 
@@ -434,6 +449,28 @@ def cut_source(text: str, index: int) -> str | None:
         while kept and _blank(kept[-1]):
             kept.pop()
     return "".join(kept)
+
+
+def ship_source(text: str, index: int) -> str | None:
+    """`text` with its `index`th `[[source]]` table made the shipped source:
+    `name` and `harnesses` stay, with every comment outside the other values,
+    and `shipped = true` goes below `name`."""
+    lines = text.splitlines(keepends=True)
+    region = _region(lines, ("source", index))
+    if region is None:
+        return None
+    keys = _keys(lines, *region)
+    if keys is None or "name" not in keys:
+        return None
+    for key, (i, j) in sorted(keys.items(), key=lambda k: k[1], reverse=True):
+        if key == "name":
+            indent = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
+            if not lines[j - 1].endswith("\n"):
+                lines[j - 1] += "\n"
+            lines.insert(j, f"{indent}shipped = true\n")
+        elif key != "harnesses":
+            del lines[i:j]
+    return "".join(lines)
 
 
 def set_values(text: str, changes: dict[Key, Any]) -> str | None:
@@ -578,7 +615,7 @@ def _add_table(lines: list[str], table: Key, body: list[str]) -> list[str]:
     return lines[:at] + new + lines[at:]
 
 
-def _checked(text: str | None, expected: dict[str, Any], file: Path) -> str:
+def checked(text: str | None, expected: dict[str, Any], file: Path) -> str:
     """`text`, if it parses to `expected`."""
     if text is not None:
         try:

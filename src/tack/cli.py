@@ -29,12 +29,13 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from tack import (
     __version__,
+    autopath,
     commit,
     config,
     doctor,
@@ -257,14 +258,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None:
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        if _terminal(sys.stdin, sys.stdout):
             from tack import tui
 
             return tui.run()
         parser.print_help(sys.stderr)
         return EXIT_USAGE
     try:
-        cfg = config.load(Path(args.config).expanduser() if args.config else None)
+        directory = Path(args.config).expanduser() if args.config else None
+        cfg = config.load(directory)
+        if _interactive(args):
+            _automatic(args, cfg)
+            cfg = config.load(directory)  # as the path left it
         return args.func(args, cfg)
     except (ConfigError, UsageError) as e:
         if args.json:
@@ -273,6 +278,75 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"tack: {e}", file=sys.stderr)
         return EXIT_USAGE
+
+
+def _interactive(args: argparse.Namespace) -> bool:
+    """Whether a person is running this command: a script, or an agent driving
+    tack, never triggers the automatic path."""
+    if args.json or getattr(args, "dry_run", False):
+        return False
+    return _terminal(sys.stdin, sys.stdout, sys.stderr)
+
+
+def _terminal(*streams: TextIO | None) -> bool:
+    """Whether each is a terminal. Python makes a closed standard stream None."""
+    return all(s is not None and s.isatty() for s in streams)
+
+
+def _automatic(args: argparse.Namespace, cfg: Config) -> None:
+    """The automatic path before a command (design.md *Offering, switching and
+    refreshing*). It speaks on stderr, so the command's output stays its own,
+    and changes no exit code."""
+    try:
+        due = autopath.due(cfg)
+    except Exception as e:  # the command goes on, and says what is wrong itself
+        _say(autopath.Report(failure=f"couldn't check tack's plugin: {e}"))
+        return
+    if due == "switch":
+        _say(autopath.switch(cfg))
+    elif due == "refresh":
+        _say(autopath.refresh(cfg))
+    elif due == "offer" and not _settles_the_offer(args):
+        now = datetime.now(UTC)
+        if not autopath.asked_lately(cfg, now):
+            autopath.record_asked(cfg, now)
+            answer = _ask()
+            if answer == "install":
+                _say(autopath.install(cfg))
+            elif answer == "never":
+                _say(autopath.never(cfg))
+
+
+def _settles_the_offer(args: argparse.Namespace) -> bool:
+    if args.command == "add":
+        return args.shipped
+    return args.command == "config" and getattr(args, "key", None) == "plugin.offer"
+
+
+def _ask() -> str:
+    """The offer: "install", "never" or, for anything else, "later"."""
+    print(
+        "tack has a plugin that teaches your coding agents to use it.\n"
+        "Install it? [i]nstall, [n]ot now, [d]on't ask again: ",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        line = sys.stdin.readline()
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        raise SystemExit(130) from None
+    answer = line.strip().lower()
+    if answer in ("i", "install"):
+        return "install"
+    return "never" if answer in ("d", "don't ask again") else "later"
+
+
+def _say(report: autopath.Report) -> None:
+    for line in (report.notice, report.failure):
+        if line:
+            print(f"tack: {line}", file=sys.stderr)
 
 
 def _plain(obj: Any) -> Any:
