@@ -746,7 +746,10 @@ Both are generic like tack (DEC-24). Every skill in the plugin must pass
 `bad-skill`, and every `tack` command in its shell blocks must parse with
 tack's own argument parser, so a renamed command or flag fails CI until the
 skills follow. The repository itself is no longer meant as a source: its
-skills can describe commands no release has.
+skills can describe commands no release has. Until manifests that use it as one
+have been [switched](#offering-switching-and-refreshing), its root keeps
+`skills`, a link to the plugin's skills: without it, `tack update` would remove
+them from those machines.
 
 ### The shipped source
 
@@ -762,10 +765,14 @@ own version instead of a pin. It differs from other sources in three ways:
 
 - It has no lock entry, and `outdated` and `update` don't take it: upgrading
   tack is what updates it.
-- An agent that isn't installed is passed over, not a problem, unless the
-  entry's `harnesses` names it. So one manifest suits a machine with one agent.
-  As for any plugin, `harnesses` must include one that takes plugins (DEC-10).
-- `status --json` gives its `kind` as `shipped` and adds `version`.
+- An agent whose CLI isn't on `PATH` is passed over, unless the entry's
+  `harnesses` names it: the plugin then counts as not selected for that agent,
+  so it has no state in `status` and the TUI, and is no problem to `sync` or
+  `doctor`. So one manifest suits a machine with one agent. As for any plugin,
+  `harnesses` must include one that takes plugins (DEC-10).
+- `status --json` gives its `kind` as `shipped`. Every source's object has
+  `version`: tack's own for this one, and null for the others. The plugin's
+  version is tack's too.
 
 A tack older than this kind of source refuses the manifest, as it does any key
 it doesn't know, so machines sharing one manifest need to be upgraded together.
