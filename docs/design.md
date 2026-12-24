@@ -1082,13 +1082,26 @@ user asks (DEC-36).
 - **The notice.** The TUI shows a notification at start and a lasting mark on
   the main screen; an interactive command (as on the
   [automatic path](#offering-switching-and-refreshing)) prints one line on
-  stderr, at most once a day. Neither asks anything. A `--json` or non-terminal
-  run neither looks nor says anything.
+  stderr, at most once a day. Neither asks anything, and a command's exit code
+  stays its own. A `--json` or non-terminal run neither looks nor says anything.
 - **The look** happens at most once a day for the TUI and the command line
-  together, in the background, and delays nothing. What it found is kept, so a
-  later start shows it without looking again. A look that fails says nothing.
-  `[upgrade] check = false` turns looking off; `tack upgrade` still works and
-  always looks.
+  together, in the background, and delays nothing. The TUI looks when it
+  starts, and shows what that look finds as soon as it is known. What a look
+  found is kept, so a later start shows it without looking again. One that
+  fails says nothing, still counts as the day's, and leaves what an earlier one
+  found. When tack can't note that it looked, it doesn't look.
+- **Each install has its own** day's look, line and kept version: two tacks on
+  one machine can get different versions (the tap's and PyPI's, or by their
+  Python). An upgrade doesn't make it another install. A kept version is
+  mentioned only while it is newer than the tack that is running.
+- **`tack upgrade` counts as the day's look** when it finds out the newest
+  version, with `--dry-run` or `--json` too, and what it found is kept. When it
+  can't, nothing kept changes. The same goes for the TUI's upgrade.
+- **`[upgrade] check = false`** turns off the look and everything said about
+  what one found; `tack upgrade` and the TUI's upgrade still work and always
+  look. With a manifest this tack can't read, the setting is unknown, so tack
+  neither looks nor says anything. `tack config` on `upgrade.check` doesn't
+  either, as it settles the question itself.
 - **How tack was installed** decides both where it looks and how it upgrades:
   Homebrew goes by the formula in tack's tap, refreshed first; uv, pipx and pip
   by PyPI, leaving out releases that were yanked or need a newer Python than
@@ -1111,10 +1124,21 @@ user asks (DEC-36).
   `homebrew`, `uv`, `pipx` or `pip`; each is null when there is none or tack
   can't tell. `error` is empty on success. The installer's own output goes to
   stderr.
-- **From the TUI**, the upgrade shows its commands and runs once confirmed, like
-  every action, and not while another action runs. The TUI then restarts itself
-  as the new version, with the same manifest; a failed upgrade doesn't restart
-  it.
+- **Ctrl-C while an installer runs** is the installer's to act on. tack waits
+  for it to end rather than killing it, starts no further command, and reports
+  as after any other failure: `failed`, with the version now installed in
+  `after` and an `error` saying it was interrupted, exit `1`. If the last
+  command succeeds all the same, the result is what it would have been.
+- **From the TUI**, the upgrade can be started whether or not there is a notice,
+  and with a manifest tack can't read. It shows its commands and runs once
+  confirmed, like every action, but never auto-commits. The installer has the
+  terminal, so it can ask for a password, and nothing else of tack's runs
+  meanwhile: the upgrade waits for a running action or fetch, and none starts.
+  The TUI then restarts itself as the new version, with the same manifest and by
+  the command it was started with, so the plugin's [keeper](#plugin-ownership)
+  stays the same; if the upgrade removed that path, by the installed tack's. If
+  it can't start, one line says that tack was upgraded and how to start it, and
+  it exits `1`. A failed upgrade says why, and doesn't restart it.
 - **tack's plugin follows** on the next interactive run or `sync`.
 
 The installer and the look never run in the user's current directory, whose
