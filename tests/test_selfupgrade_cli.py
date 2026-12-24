@@ -9,113 +9,13 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-import textual
 
-import tack
-from tack import __version__, autopath, cli, commit, config, selfupgrade
+from tack import __version__, autopath, cli, commit, config
 from tests import install_layouts as layouts
-
-NEW = "99.1.0"
-
-
-@dataclass
-class Machine:
-    """Stub installers on PATH. Each logs its arguments and directory, prints a
-    line and exits as told."""
-
-    top: Path
-
-    def script(self, path: Path, body: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"#!/bin/sh\n{body}\n")
-        path.chmod(0o755)
-
-    def installer(self, path: Path, then: str = "", code: int = 0) -> None:
-        log = f'echo "$(basename "$0") $*" >> "{self.top}/log"\necho "installer output"'
-        log += f'\npwd -P >> "{self.top}/folders"'
-        self.script(path, f"{log}\n{then}\nexit {code}")
-
-    def installed(self, path: Path) -> None:
-        """The installed tack's command."""
-        self.script(path, f'echo "tack $(cat "{self.top}/version")"')
-
-    @property
-    def sets_new(self) -> str:
-        return f'echo {NEW} > "{self.top}/version"'
-
-    @property
-    def runs(self) -> list[str]:
-        log = self.top / "log"
-        return log.read_text().splitlines() if log.exists() else []
-
-    @property
-    def folders(self) -> set[str]:
-        return set((self.top / "folders").read_text().splitlines())
-
-
-@pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
-    m = Machine(tmp_path.resolve())
-    (m.top / "path").mkdir()
-    (m.top / "version").write_text(__version__)
-    # No installer of the machine's own is on this PATH.
-    monkeypatch.setenv("PATH", f"{m.top / 'path'}:/usr/bin:/bin")
-    (m.top / "project").mkdir()
-    monkeypatch.chdir(m.top / "project")
-    return m
-
-
-@pytest.fixture
-def use(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Makes `tack upgrade` that of a layout, with `newest` out."""
-
-    def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
-        monkeypatch.setattr(selfupgrade, "detect", at.detect)
-
-        def fetch(url: str) -> str:
-            if newest is None:
-                raise selfupgrade.LookupFailed("couldn't reach it")
-            if url == selfupgrade.FORMULA_URL:
-                return f'  url "https://x/tack_agents-{newest}.tar.gz"\n'
-            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
-
-        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
-
-    return _use
-
-
-def layout(route: str, m: Machine) -> layouts.Layout:
-    """A layout of `route`, with a stub installer that upgrades it."""
-    path = m.top / "path"
-    if route == "homebrew":
-        at = layouts.homebrew(m.top)
-        m.installed(m.top / "opt/tack/bin/tack")
-        m.installer(path / "brew", f'[ "$1" = update ] || {m.sets_new}')
-    elif route == "uv":
-        at = layouts.uv_tool(m.top)
-        m.installed(at.prefix / "bin/tack")
-        m.installer(path / "uv", m.sets_new)
-    elif route == "pipx":
-        at = layouts.pipx(m.top)
-        m.installed(at.prefix / "bin/tack")
-        m.installer(path / "pipx", m.sets_new)
-    else:  # the environment's own Python upgrades, and says the version
-        at = layouts.environment(m.top / "venv", "pip")
-        m.installer(at.python, m.sets_new)
-        says = f'case "$*" in *--version) echo "tack $(cat "{m.top}/version")"; exit;; esac'
-        at.python.write_text(at.python.read_text().replace("\n", f"\n{says}\n", 1))
-    return at
-
-
-@pytest.fixture
-def uv(machine: Machine, use: Callable[..., None]) -> layouts.Layout:
-    at = layout("uv", machine)
-    use(at)
-    return at
+from tests.install_layouts import NEW, Machine
 
 
 def upgrade(capfd: pytest.CaptureFixture[str], *flags: str) -> tuple[int, dict, str]:
@@ -140,7 +40,7 @@ def test_upgrades(
     route: str,
     runs: list[str],
 ) -> None:
-    use(layout(route, machine))
+    use(layouts.layout(route, machine))
     code, result, err = upgrade(capfd)
     assert (code, result["action"], result["via"]) == (0, "upgraded", route)
     assert (result["before"], result["after"], result["latest"]) == (__version__, NEW, NEW)
@@ -178,7 +78,7 @@ def test_the_installer_gets_the_terminals_stdin(
 def test_dry_run(
     machine: Machine, use: Callable[..., None], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    use(layout("homebrew", machine))
+    use(layouts.layout("homebrew", machine))
     code, result, _ = upgrade(capfd, "--dry-run")
     assert (code, result["action"], result["after"]) == (0, "planned", None)
     assert result["commands"] == [
@@ -324,7 +224,7 @@ def test_code_in_the_current_folder_isnt_imported(
     if route == "pip":
         at = layouts.environment(machine.top / "venv", "pip")
     else:
-        at = layout("pipx", machine)
+        at = layouts.layout("pipx", machine)
         stub = f'unset PYTHONSAFEPATH\n"{at.python}" -m pip install || exit 1'
         machine.installer(machine.top / "path/pipx", stub)
     python = Path(sys.executable).resolve()
@@ -347,21 +247,10 @@ def test_code_in_the_current_folder_isnt_imported(
     assert (code, result["action"], result["via"]) == (0, "upgraded", route)
 
 
-def really_installed(at: layouts.Layout) -> None:
-    """The real tack in `at`, and a real Python for it."""
-    shutil.rmtree(at.package)
-    shutil.copytree(Path(tack.__file__).parent, at.package)
-    python = Path(sys.executable).resolve()
-    at.python.parent.mkdir(exist_ok=True)
-    at.python.symlink_to(python)
-    (at.prefix / "pyvenv.cfg").write_text(f"home = {python.parent}\n")
-    (at.package.parent / "dependencies.pth").write_text(f"{DEPENDENCIES}\n")
-
-
 def test_a_real_python_running_another_environments_tack(machine: Machine) -> None:
     ours, other = (layouts.environment(machine.top / name, "pip") for name in ("a", "b"))
-    really_installed(ours)
-    really_installed(other)
+    layouts.really_installed(ours)
+    layouts.really_installed(other)
     code = "from tack import selfupgrade; i = selfupgrade.detect(); print(i.via, i.reason)"
 
     def detected(**env: str) -> str:
@@ -379,7 +268,64 @@ def test_a_real_python_running_another_environments_tack(machine: Machine) -> No
     assert str(ours.package.parent) in seen
 
 
-DEPENDENCIES = Path(textual.__file__).parent.parent
+INTERRUPTED = """
+import json, os, signal, sys
+from tack import cli, selfupgrade
+# A shell ignores it in what it runs in the background, such as these tests.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+os.environ["GROUP"] = str(os.getpgrp())  # what Ctrl-C reaches
+install = json.loads(sys.argv[1])
+selfupgrade.detect = lambda: selfupgrade.Install(**install)
+selfupgrade.latest = lambda install: sys.argv[2]
+sys.exit(cli.main(["upgrade", "--json"]))
+"""
+
+
+@pytest.mark.parametrize(
+    ("then", "code", "action", "after", "runs"),
+    [
+        # It dies of it: the command left isn't started.
+        ("kill -INT -$GROUP; exec sleep 30", 1, "failed", __version__, 1),
+        # It finishes anyway, and the command left still isn't started.
+        ("trap : INT; kill -INT -$GROUP; {new}", 1, "failed", NEW, 1),
+        # The same as the last command: the upgrade is as good as any.
+        (
+            '[ "$1" = first ] && exit; trap : INT; kill -INT -$GROUP; {new}',
+            0,
+            "upgraded",
+            NEW,
+            2,
+        ),
+    ],
+    ids=["dies", "finishes-first", "finishes-last"],
+)
+def test_ctrl_c_while_an_installer_runs(
+    machine: Machine, then: str, code: int, action: str, after: str, runs: int
+) -> None:
+    """In a process group of its own, which the stubs interrupt as the terminal
+    would. `ended` is written only by an installer that ended by itself."""
+    stub, says = machine.top / "path/stub", machine.top / "says"
+    machine.installer(stub, then.format(new=machine.sets_new) + f'\necho > "{machine.top}/ended"')
+    # Ctrl-C is often pressed again, which must not lose the answer after the upgrade.
+    again = f'[ -f "{machine.top}/log" ] && kill -INT -$GROUP'
+    machine.script(says, f'{again}\necho "tack $(cat "{machine.top}/version")"')
+    install = {"via": "uv", "commands": [["stub", "first"], ["stub", "last"]], "ask": [str(says)]}
+    done = subprocess.run(
+        [sys.executable, "-c", INTERRUPTED, json.dumps(install), NEW],
+        capture_output=True,
+        text=True,
+        check=False,
+        start_new_session=True,
+        timeout=30,
+    )
+    assert "Traceback" not in done.stderr
+    result = json.loads(done.stdout)
+    assert (done.returncode, result["action"], result["after"]) == (code, action, after)
+    assert ("interrupted" in result["error"]) == (action == "failed")
+    assert len(machine.runs) == runs
+    assert (machine.top / "ended").exists() == ("trap" in then)
+
+
 DRIVER = f"""
 import sys
 from tack import cli, selfupgrade
@@ -392,7 +338,7 @@ def test_homebrew_deletes_the_running_tack(machine: Machine) -> None:
     """A real tack in a keg, run by the keg's Python; the upgrade deletes the
     keg, as `brew upgrade` does, and the tack that runs on still reports it."""
     at = layouts.homebrew(machine.top)
-    really_installed(at)
+    layouts.really_installed(at)
     opt = machine.top / "opt/tack/bin/tack"
     keg = machine.top / "Cellar/tack/0.8.0"
     machine.installer(

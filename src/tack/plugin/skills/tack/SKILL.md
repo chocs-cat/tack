@@ -198,8 +198,8 @@ tack config set source.mine.harnesses codex    # replace a list with the values 
 tack config unset projects.owners              # back to the default
 ```
 
-The keys: `after_save` (a string); `tui.group_by_source` and `plugin.offer`
-(`true` or `false`); `projects.roots`, `projects.exclude` and
+The keys: `after_save` (a string); `tui.group_by_source`, `plugin.offer` and
+`upgrade.check` (`true` or `false`); `projects.roots`, `projects.exclude` and
 `projects.owners` (lists); `harness.<name>.ignore` (a list, without the
 built-in entries);
 `source.<name>.subdir` (a string) and `source.<name>.harnesses` (a list) for
@@ -287,7 +287,7 @@ harness; with a list, add the name to it first.
 
 ## Upgrading tack
 
-Upgrade tack only when the user asks. Show them the dry run first, and run the
+Upgrade tack only when the user asks; a new release being out isn't asking. Show them the dry run first, and run the
 upgrade once they agree.
 
 ```sh
@@ -308,6 +308,11 @@ manifest. It gives `{action, commands, before, after, latest, via, error}`:
   what to do instead, or, when the newest version couldn't be found out, the
   commands to run by hand. `failed` also covers an installer that fails, one
   that isn't on `PATH`, and a version that is still the old one afterwards.
+
+By itself tack only looks for a release, at most once a day, and tells the
+person using it, in a terminal or the TUI, where `U` upgrades it; you see none of
+that with `--json`. If they want
+it to stop, `tack config set upgrade.check false`; `upgrade` still works.
 
 The installer's output goes to stderr and it may ask for a password on the
 terminal. Afterwards `tack sync` refreshes tack's plugin.

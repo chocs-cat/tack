@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from tack import autopath
+from tack import __version__, autopath, notice, selfupgrade
+from tests import install_layouts as layouts
 from tests import standin
+from tests.install_layouts import NEW, Machine
 
 REAL_HOME = Path.home()
 
@@ -49,7 +53,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """A test that fetches with urllib fails: a stub was forgotten. `pytest.fail`
-    raises what no `except OSError` or `except Exception` swallows."""
+    raises what no `except OSError` or `except Exception` swallows. That holds in
+    this process only: in one a test starts, a closed port is the proxy."""
+    for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(var, "http://127.0.0.1:9")
 
     def fetched(self: object, url: object, *args: object, **kwargs: object) -> None:
         pytest.fail(f"a test reached for the network: {getattr(url, 'full_url', url)}")
@@ -81,3 +88,62 @@ def no_offer(monkeypatch: pytest.MonkeyPatch) -> None:
     """The TUI without the offer of tack's plugin in front of it, for the
     tests of everything else."""
     monkeypatch.setattr(autopath, "_can_offer", lambda cfg: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that starts the process looking for a release fails, unless it asks
+    for `looks`: `_no_network` doesn't reach into another process."""
+    monkeypatch.setattr(notice, "start_look", lambda: pytest.fail("a test started a look"))
+
+
+@pytest.fixture
+def looks(_no_look: None, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """The looks for a release that would have been started."""
+    started: list[bool] = []
+    monkeypatch.setattr(notice, "start_look", lambda: started.append(True))
+    return started
+
+
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
+    m = Machine(tmp_path.resolve())
+    (m.top / "path").mkdir()
+    (m.top / "version").write_text(__version__)
+    # No installer of the machine's own is on this PATH.
+    monkeypatch.setenv("PATH", f"{m.top / 'path'}:/usr/bin:/bin")
+    (m.top / "project").mkdir()
+    monkeypatch.chdir(m.top / "project")
+    return m
+
+
+@pytest.fixture
+def use(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Makes `tack upgrade` that of a layout, with `newest` out."""
+
+    def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
+        monkeypatch.setattr(selfupgrade, "detect", at.detect)
+
+        def fetch(url: str) -> str:
+            if newest is None:
+                raise selfupgrade.LookupFailed("couldn't reach it")
+            if url == selfupgrade.FORMULA_URL:
+                return f'  url "https://x/tack_agents-{newest}.tar.gz"\n'
+            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
+
+        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
+
+    return _use
+
+
+@pytest.fixture
+def uv(machine: Machine, use: Callable[..., None]) -> layouts.Layout:
+    at = layouts.layout("uv", machine)
+    use(at)
+    return at
+
+
+@pytest.fixture(autouse=True)
+def _no_exec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The TUI's restart would replace the process running the tests."""
+    monkeypatch.setattr(os, "execv", lambda *args: pytest.fail(f"a test would become {args}"))

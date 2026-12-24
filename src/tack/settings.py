@@ -48,6 +48,7 @@ def _fields(cfg: Config) -> list[_Field]:
         _Field("after_save", ("after_save",), "string", None),
         _Field("tui.group_by_source", ("tui", "group_by_source"), "bool", True),
         _Field("plugin.offer", ("plugin", "offer"), "bool", True),
+        _Field("upgrade.check", ("upgrade", "check"), "bool", True),
         _Field("projects.roots", ("projects", "roots"), "paths", []),
         _Field("projects.exclude", ("projects", "exclude"), "paths", []),
         _Field("projects.owners", ("projects", "owners"), "list", []),

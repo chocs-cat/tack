@@ -26,14 +26,18 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import sysconfig
+import termios
+import threading
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -64,6 +68,7 @@ class Install:
     commands: tuple[tuple[str, ...], ...] = ()  # what upgrades it, in order
     ask: tuple[str, ...] = ()  # prints the installed version, also after an upgrade
     env: Mapping[str, str] = field(default_factory=dict)  # for the commands
+    place: str = ""  # tells it from other installs; an upgrade doesn't change it
 
 
 def detect() -> Install:
@@ -101,6 +106,7 @@ def detect_in(
             "homebrew",
             commands=((brew, "update"), (brew, "upgrade", FORMULA)),
             ask=(f"{m.group(1)}/opt/{NAME}/bin/{NAME}", "--version"),
+            place=f"{m.group(1)}/opt/{NAME}",  # not the keg, which is one version's
         )
     dist, elsewhere = _distribution(package)
     if dist is None:
@@ -132,6 +138,9 @@ def detect_in(
             # -P: not a `pip` or `tack` folder in the current directory.
             commands=((str(python), "-P", "-m", "pip", "install", *flags, PACKAGE),),
             ask=(str(python), "-P", "-m", NAME, "--version"),
+            # Not `python`: one environment's has several names, and one folder
+            # can hold several versions' interpreters.
+            place=str(folder),
         )
     if installer == "uv":
         in_place = ("uv", "pip", "install", "--python", str(prefix), "--upgrade", PACKAGE)
@@ -202,7 +211,13 @@ def _uv_tool(prefix: Path, script: tuple[str, ...]) -> Install:
         env["UV_TOOL_BIN_DIR"] = str(Path(commands[NAME]).parent)
     except (OSError, ValueError, LookupError, TypeError):
         pass  # another uv's receipt: uv decides
-    return Install("uv", commands=(("uv", "tool", "upgrade", PACKAGE),), ask=script, env=env)
+    return Install(
+        "uv",
+        commands=(("uv", "tool", "upgrade", PACKAGE),),
+        ask=script,
+        env=env,
+        place=str(prefix),
+    )
 
 
 def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
@@ -228,12 +243,14 @@ def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
             commands=(("pipx", "upgrade", "--global", prefix.name),),
             ask=script,
             env={**safe, "PIPX_GLOBAL_HOME": str(home)},
+            place=str(prefix),
         )
     return Install(
         "pipx",
         commands=(("pipx", "upgrade", prefix.name),),
         ask=script,
         env={**safe, "PIPX_HOME": str(home)},
+        place=str(prefix),
     )
 
 
@@ -391,6 +408,21 @@ def _from_neutral(line: str) -> str:
     return f"(cd {NEUTRAL} && {line})"
 
 
+def told(install: Install, result: UpgradeResult) -> str:
+    """What came of `plan` or `run`, for people: the CLI and the TUI say the same."""
+    if result.action == "upgraded":
+        return f"upgraded tack {result.before} -> {result.after}"
+    if result.action == "current":
+        text = f"tack {result.before} is up to date (newest: {result.latest})"
+        if result.before != __version__:
+            text += f"\nthis is an older copy, {__version__}: start the installed tack instead"
+        return text
+    if result.action == "planned":
+        lines = [f"would run  {by_hand(install, argv)}" for argv in result.commands]
+        return "\n".join([*lines, f"tack {result.before} -> {result.latest}"])
+    return result.error
+
+
 def plan(install: Install) -> UpgradeResult:
     """What upgrading `install` would do; runs no installer. "planned" when
     there is a newer version to get.
@@ -435,21 +467,35 @@ def run(install: Install, planned: UpgradeResult, *, stdout: int | None = None) 
     is a file descriptor for their output (the CLI gives stderr's with --json).
 
     It is "upgraded" only when the installed tack then says a newer version: an
-    installer can succeed having done nothing, as uv does for a pinned install."""
+    installer can succeed having done nothing, as uv does for a pinned install.
+
+    Ctrl-C is the installer's to act on: tack waits for it to end, starts no
+    further command, and still asks which version is installed now."""
     result = UpgradeResult("failed", planned.commands, planned.before, None, planned.latest)
     result.via = install.via
     env = {**os.environ, "PWD": NEUTRAL, **install.env}
-    for argv in planned.commands:
-        try:
-            proc = subprocess.run(argv, stdout=stdout, env=env, cwd=NEUTRAL, check=False)
-        except OSError as e:
-            result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
-        else:
+    with ctrl_c_noted() as pressed:
+        for argv in planned.commands:
+            if pressed:
+                result.error = f"interrupted before {shlex.join(argv)}"
+                break
+            try:
+                proc = subprocess.run(argv, stdout=stdout, env=env, cwd=NEUTRAL, check=False)
+            except OSError as e:
+                result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
+                break
             if proc.returncode != 0:
-                result.error = f"{shlex.join(argv)} exited with status {proc.returncode}"
-        if result.error:
-            break
-    result.after = _installed_version(install.ask)
+                result.error = (
+                    f"{shlex.join(argv)} was interrupted"
+                    if pressed
+                    else f"{shlex.join(argv)} exited with status {proc.returncode}"
+                )
+                break
+        interrupted = bool(result.error and pressed)
+        result.after = _installed_version(install.ask)
+    if interrupted:
+        now = f"tack {result.after} is" if result.after else "no tack that says its version is"
+        result.error += f"; {now} installed now"
     if result.error:
         return result
     before = result.before or ""
@@ -466,8 +512,48 @@ def run(install: Install, planned: UpgradeResult, *, stdout: int | None = None) 
     return result
 
 
+@contextmanager
+def ctrl_c_noted() -> Generator[list[int]]:
+    """Ctrl-C reaches every program in the terminal's foreground, tack too. Within
+    this it only adds to the list, so that tack outlives the installer. A program
+    started meanwhile still gets Ctrl-C as usual: exec resets a handler. Where
+    tack was told to ignore Ctrl-C, or outside the main thread, which gets no
+    signals, nothing changes."""
+    pressed: list[int] = []
+    before = signal.getsignal(signal.SIGINT)
+    if before is signal.SIG_IGN or threading.current_thread() is not threading.main_thread():
+        yield pressed
+        return
+    signal.signal(signal.SIGINT, lambda number, _: pressed.append(number))
+    try:
+        yield pressed
+    finally:
+        signal.signal(signal.SIGINT, before or signal.SIG_DFL)
+
+
+def forget_typing() -> None:
+    """Drop what was typed while an installer ran: meant for it, or for nothing,
+    it would act in the TUI that comes back."""
+    with suppress(OSError, ValueError, AttributeError, termios.error):
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+
+def restart_command(install: Install, started: Sequence[str], after: str | None) -> list[str]:
+    """What starts the installed tack, now at version `after`, once it has replaced
+    this one, which `started` runs. By that same command when it leads to the
+    installed tack: the plugin's keeper is known by it (design.md *Plugin
+    ownership*). The path can be gone, or still be an old copy's, such as a keg
+    Homebrew hasn't cleaned up."""
+    # -P: not a `tack` folder in the current directory, where it starts.
+    same = [started[0], "-P", *started[1:]] if len(started) > 1 else list(started)
+    if after is not None and _installed_version((*same, "--version")) == after:
+        return same
+    return list(install.ask[:-1])
+
+
 def _installed_version(ask: tuple[str, ...]) -> str | None:
-    """The version of the tack that is installed now, or None when it can't say."""
+    """The version of the tack that is installed now, or None when it can't say.
+    It is asked out of Ctrl-C's reach: pressing it again mustn't lose the answer."""
     try:
         out = subprocess.run(
             ask,
@@ -478,6 +564,7 @@ def _installed_version(ask: tuple[str, ...]) -> str | None:
             cwd=NEUTRAL,
             check=True,
             stdin=subprocess.DEVNULL,
+            start_new_session=True,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return None

@@ -88,7 +88,7 @@ _SOURCE_KEYS = {
     "shipped",
 }
 _SHIPPED_KEYS = {"name", "shipped", "harnesses"}
-_TOP_KEYS = {"after_save", "projects", "harness", "source", "tui", "plugin"}
+_TOP_KEYS = {"after_save", "projects", "harness", "source", "tui", "plugin", "upgrade"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 
 
@@ -214,6 +214,7 @@ class Config:
     after_save: str | None = None
     tui: Tui = Tui()
     plugin_offer: bool = True  # `[plugin] offer`
+    upgrade_check: bool = True  # `[upgrade] check`
 
 
 def load(config_dir: Path | None = None) -> Config:
@@ -253,6 +254,11 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
     offer = plugin.get("offer", True)
     if not isinstance(offer, bool):
         raise ConfigError(f"{file}: [plugin] offer must be true or false")
+    upgrade = _table(data, "upgrade", file, "the top level")
+    _no_unknown(upgrade, {"check"}, file, "[upgrade]")
+    check = upgrade.get("check", True)
+    if not isinstance(check, bool):
+        raise ConfigError(f"{file}: [upgrade] check must be true or false")
 
     raw_sources = data.get("source", [])
     if not isinstance(raw_sources, list):
@@ -277,6 +283,7 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         after_save=after_save,
         tui=Tui(group_by_source=group),
         plugin_offer=offer,
+        upgrade_check=check,
     )
 
 
