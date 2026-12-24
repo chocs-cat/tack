@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/chocs-cat/tack/compare/v0.8.0...v0.9.0) (2026-12-24)
+
+
+### Features
+
+* **cli:** add tack config to read and change the manifest's settings ([#120](https://github.com/chocs-cat/tack/issues/120)) ([ba4095f](https://github.com/chocs-cat/tack/commit/ba4095f8691ffceff617b7750b2e86411a509814)), refs [#17](https://github.com/chocs-cat/tack/issues/17)
+* deploy tack's own plugin with tack add --shipped ([#130](https://github.com/chocs-cat/tack/issues/130)) ([49dd480](https://github.com/chocs-cat/tack/commit/49dd480b8e8ed292fdce4f9fca6e8262afcbf892))
+* notice new tack releases, and upgrade from the TUI ([#144](https://github.com/chocs-cat/tack/issues/144)) ([83d5757](https://github.com/chocs-cat/tack/commit/83d5757b786c2bb9a872e2e09cb0a987e5a97206)), refs [#125](https://github.com/chocs-cat/tack/issues/125) [#140](https://github.com/chocs-cat/tack/issues/140)
+* offer tack's own plugin, switch to it and keep it current ([#134](https://github.com/chocs-cat/tack/issues/134)) ([8d63c1f](https://github.com/chocs-cat/tack/commit/8d63c1fa51676bd91e77e8a7e328b4a0776dc8b0)), refs [#124](https://github.com/chocs-cat/tack/issues/124)
+* upgrade tack with tack upgrade ([#138](https://github.com/chocs-cat/tack/issues/138)) ([e3ccb52](https://github.com/chocs-cat/tack/commit/e3ccb52bf3414dfd4964aebb0947fef695815dc6))
+
+
+### Bug Fixes
+
+* **config:** keep a symlinked manifest or lockfile a symlink when tack writes it ([#134](https://github.com/chocs-cat/tack/issues/134)) ([8d63c1f](https://github.com/chocs-cat/tack/commit/8d63c1fa51676bd91e77e8a7e328b4a0776dc8b0))
+* **sync:** leave a changed plugin that is disabled in Codex off until it is enabled ([49dd480](https://github.com/chocs-cat/tack/commit/49dd480b8e8ed292fdce4f9fca6e8262afcbf892))
+
 ## [0.8.0](https://github.com/chocs-cat/tack/compare/v0.7.2...v0.8.0) (2026-12-22)
 
 
