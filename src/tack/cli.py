@@ -11,12 +11,14 @@
     tack config unset KEY [--dry-run]                       put one back to its default
     tack doctor [PATH...] [--global-only|--projects-only]   audit
     tack scaffold FIX PATH [--from HARNESS] [--dry-run]     apply a doctor fix to a project
+    tack upgrade [--dry-run]                                upgrade tack itself
     tack                                                    the TUI (in a terminal)
 
 Every command takes --json (the result goes to stdout as JSON) and
 --config DIR (the directory holding tack.toml). sync, update, add, remove and
 scaffold also commit pending edits to the skills of path sources with `autocommit`;
---no-commit (or TACK_NO_COMMIT=1) skips that for one run.
+--no-commit (or TACK_NO_COMMIT=1) skips that for one run. upgrade reads no manifest,
+so it ignores --config.
 
 Exit codes: 0 ok / nothing to report, 1 findings or a partial failure,
 2 usage or configuration error.
@@ -42,6 +44,7 @@ from tack import (
     edit,
     outdated,
     scaffold,
+    selfupgrade,
     settings,
     status,
     sync,
@@ -123,9 +126,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "update",
         parents=[common, changes],
-        help="move git sources' pins to the tip of their refs, then sync",
+        help="move git sources' pins to the tip of their refs, then sync (tack itself: upgrade)",
         description="Re-pin git sources to the current tip of their refs, write the "
-        "lockfile, and sync. `tack outdated --diff` shows what that takes in.",
+        "lockfile, and sync. `tack outdated --diff` shows what that takes in. "
+        "`tack upgrade` upgrades tack itself.",
     )
     p.add_argument("sources", nargs="*", metavar="SOURCE", help="these sources (default: all)")
     p.set_defaults(func=cmd_update)
@@ -251,6 +255,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="for hooks: whose version wins where both harnesses have a hook but differ",
     )
     p.set_defaults(func=cmd_scaffold)
+
+    p = sub.add_parser(
+        "upgrade",
+        parents=[common],
+        help="upgrade tack itself (sources' pins: update)",
+        description="Upgrade tack with the tool that installed it: Homebrew, uv, pipx or pip. "
+        "Reads no manifest. `tack update` is the command that moves sources' pins.",
+    )
+    p.add_argument("--dry-run", action="store_true", help="show the commands; run nothing")
     return parser
 
 
@@ -264,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
             return tui.run()
         parser.print_help(sys.stderr)
         return EXIT_USAGE
+    if args.command == "upgrade":
+        # Before the manifest is read: one this tack is too old for can be the
+        # reason to upgrade. No automatic path either: the tack it installs runs it.
+        return cmd_upgrade(args)
     try:
         directory = Path(args.config).expanduser() if args.config else None
         cfg = config.load(directory)
@@ -439,6 +456,34 @@ def _report(args: argparse.Namespace, result: sync.Result, idle: str = "already 
     else:
         print(text.result_text(result, idle))
     return EXIT_FINDINGS if result.problems else EXIT_OK
+
+
+# --- upgrade ---------------------------------------------------------------------
+
+
+def cmd_upgrade(args: argparse.Namespace) -> int:
+    install = selfupgrade.detect()
+    result = selfupgrade.plan(install)
+    say = not args.json
+    if result.action == "planned" and not args.dry_run:
+        if say:
+            # Flushed, so that it comes before what the installer prints.
+            print(f"upgrading tack: {selfupgrade.by_hand(install)}", flush=True)
+        # With --json, stdout is the result's: the installer writes to stderr.
+        result = selfupgrade.run(install, result, stdout=2 if args.json else None)
+    if args.json:
+        _print_json(result)
+    elif result.action == "upgraded":
+        print(f"upgraded tack {result.before} -> {result.after}")
+    elif result.action == "current":
+        print(f"tack {result.before} is up to date (newest: {result.latest})")
+    elif result.action == "planned":
+        for argv in result.commands:
+            print(f"would run  {selfupgrade.by_hand(install, argv)}")
+        print(f"tack {result.before} -> {result.latest}")
+    else:
+        print(f"tack: {result.error}", file=sys.stderr)
+    return EXIT_OK if result.ok else EXIT_FINDINGS
 
 
 # --- config ----------------------------------------------------------------------

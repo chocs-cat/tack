@@ -44,6 +44,29 @@ This installs the `tack-agents` package from PyPI (`tack` is taken there)
 into its own environment. It needs Python 3.11 or later;
 `pipx install tack-agents` works the same way.
 
+### Upgrading
+
+```sh
+tack upgrade --dry-run    # the commands it would run
+tack upgrade
+```
+
+`tack upgrade` upgrades tack with the tool that installed it: Homebrew (`brew
+update`, then `brew upgrade`), `uv tool`, pipx or pip. It first looks for the
+newest version that install can get, in the tap's formula for Homebrew and on
+PyPI for the others, and runs nothing when there is none newer, or when it can't
+find out (it then shows the commands to run by hand). Any other install, such as
+an editable one, one from git or a one-off `uvx` run, is told why and what to do
+instead. It reads no manifest, so a tack too old for yours can still upgrade.
+
+It exits `1` when it can't upgrade, the installer fails, or the old version is
+still there afterwards (a pinned install, for one). `--json` gives `{action,
+commands, before, after, latest, via, error}`, and the installer's output goes
+to stderr. tack's plugin follows on your next `tack` run in a terminal, or
+`tack sync`.
+
+`tack update` is a different command: it moves your sources' pins.
+
 ## Use
 
 ```sh
@@ -62,6 +85,7 @@ tack config set projects.roots --add ~/Code   # change one; `unset` restores its
 tack doctor               # audit the harnesses and the projects under projects.roots
 tack doctor --json        # for scripts; exit 1 when there is an error or warning
 tack scaffold hooks ~/Code/app --dry-run   # the diff a doctor fix would make
+tack upgrade              # upgrade tack itself (see Upgrading)
 ```
 
 ## Manifest and plugins

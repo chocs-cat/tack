@@ -285,6 +285,33 @@ frontmatter giving `name` (the same as the directory) and `description`.
 With `skills = "*"` (the default) the next `tack sync` links it into every
 harness; with a list, add the name to it first.
 
+## Upgrading tack
+
+Upgrade tack only when the user asks. Show them the dry run first, and run the
+upgrade once they agree.
+
+```sh
+tack upgrade --dry-run --json   # whether there is a newer release, and the commands
+tack upgrade --json             # upgrade with the tool that installed tack
+```
+
+`upgrade` upgrades tack itself, with Homebrew, uv, pipx or pip, whichever
+installed it (`tack update` moves sources' pins, not tack). It reads no
+manifest. It gives `{action, commands, before, after, latest, via, error}`:
+
+- `action` is `planned` (a dry run with something newer), `upgraded`, `current`
+  (nothing newer: nothing ran), `failed` or `unsupported`. The last two exit `1`.
+- `commands` are the ones run or to run, each a list of arguments. `before` and
+  `after` are the installed versions, `latest` the newest this install can get,
+  `via` is `homebrew`, `uv`, `pipx` or `pip`; each is null when unknown.
+- `error` says what to tell the user: why this install can't be upgraded and
+  what to do instead, or, when the newest version couldn't be found out, the
+  commands to run by hand. `failed` also covers an installer that fails, one
+  that isn't on `PATH`, and a version that is still the old one afterwards.
+
+The installer's output goes to stderr and it may ask for a password on the
+terminal. Afterwards `tack sync` refreshes tack's plugin.
+
 ## Auditing projects
 
 `doctor` findings have a stable `id`, a `severity` (`error`, `warn`, `info`),
