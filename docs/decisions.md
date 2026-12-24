@@ -414,3 +414,20 @@ out of the first, a smaller change and shorter lists, but one source's state
 would still be split between two tabs that work the same way.
 
 *Where:* design.md, *The TUI*.
+
+## DEC-33: `tack config` covers the TUI's settings and never syncs (2026-12)
+
+`tack config get`, `set` and `unset` read and change the settings the TUI's
+Settings screen edits, and no others. `set` replaces a list, or changes single
+entries with `--add` and `--remove`. It writes the manifest and names the
+command that applies the change, without running it, as Settings does, so a
+script can change several values and sync once.
+
+The alternatives: covering skill and plugin selections too, which needs checks
+against what each source holds and a way to write entries limited to one
+harness; covering every manifest field, mostly values set once, if ever;
+replacing lists only, where adding one entry means repeating the rest and
+risks dropping some; and syncing after each change as `add` and `remove` do,
+which would still leave a new `ref` waiting for `tack update`.
+
+*Where:* design.md, *Settings*, *The TUI*.

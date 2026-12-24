@@ -96,7 +96,7 @@ It does three jobs:
 | **Deployment** | A symlink `<harness skills dir>/<name> → <skill directory>`. |
 | **Plugin** | A bundle an agent installs as one unit (skills, commands, agents, hooks, MCP servers…), listed in a source's *catalog*: its marketplace file. Its name is its catalog entry's name. |
 | **tack's marketplace** | The local marketplace, named `tack`, that holds a copy of every selected plugin and is registered with each agent that takes plugins; a deployed plugin is installed from it as `<name>@tack`. |
-| **Manifest** | `tack.toml`: the sources and which of their skills (and plugins) go to which harnesses. Hand-edited or changed by `tack add`/`remove`. |
+| **Manifest** | `tack.toml`: the sources and which of their skills (and plugins) go to which harnesses. Hand-edited or changed by `tack add`/`remove`/`config`. |
 | **Lockfile** | `tack.lock`: the commit each git source is pinned to. Written only by tack. |
 | **Project** | A git repository under one of the configured project roots, audited by `doctor`. |
 
@@ -244,8 +244,8 @@ configuration error.
 
 ### Writing the manifest
 
-tack edits `tack.toml` only through `add`/`remove` and the TUI's Settings, and
-as text, so comments and layout survive: every line it isn't changing stays as
+tack edits `tack.toml` only through `add`/`remove`, `config set`/`unset` and
+the TUI's Settings, and as text, so comments and layout survive: every line it isn't changing stays as
 it was, and a removed source takes the comment lines directly above it along.
 A key that is absent and set to its default stays absent. The edit is kept
 only if the new text parses to the old manifest with exactly those changes;
@@ -306,6 +306,9 @@ partial failure, `2` usage or configuration error.
 | `tack update [SOURCE…] [--dry-run] [--no-commit]` | Move pins to the current tip of `ref`, write the lock, then `sync`. |
 | `tack add GIT_URL\|PATH [--name N] [--skill S…] [--plugin P…] [--ref R] [--subdir D] [--dry-run] [--no-commit]` | Add a source to the manifest (then `sync`). |
 | `tack remove SOURCE [--dry-run] [--no-commit]` | Remove a source from the manifest and its links (then `sync`). |
+| `tack config get [KEY]` | One setting's value, or every setting's; see [Settings](#settings). Read-only. |
+| `tack config set KEY VALUE… [--dry-run]`, `tack config set KEY [--add VALUE…] [--remove VALUE…] [--dry-run]` | Change a setting in the manifest. Doesn't sync. |
+| `tack config unset KEY [--dry-run]` | Put a setting back to its default. Doesn't sync. |
 | `tack doctor [PATH…] [--global-only\|--projects-only]` | Audit; see [`doctor` checks](#doctor-checks). Read-only. |
 | `tack scaffold FIX PATH [--from HARNESS] [--dry-run] [--no-commit]` | Apply one `doctor` fix to one project; see [Scaffolding](#scaffolding). |
 | `tack` (no arguments, in a terminal) | Launch the TUI; see [The TUI](#the-tui). |
@@ -383,6 +386,50 @@ checkout of it and its plugin clones; one with local changes is reported and
 left where it is. A name only the lockfile has (a source commented out of the
 manifest) loses its entry, its checkout and its clones the same way. A `path`
 source's directory is never touched.
+
+### Settings
+
+`tack config` reads and changes the manifest's settings, the same ones as the
+TUI's Settings (DEC-33). Everything else in the manifest is edited by hand.
+
+| Key | Value |
+|---|---|
+| `after_save` | a string |
+| `tui.group_by_source` | `true` or `false` |
+| `projects.roots`, `projects.exclude` | a list of paths |
+| `projects.owners` | a list |
+| `harness.<name>.ignore` | a list: the manifest's own entries, without the built-in ones |
+| `source.<name>.ref` | a string (git sources) |
+| `source.<name>.subdir` | a string |
+| `source.<name>.harnesses` | a list of harnesses |
+| `source.<name>.autocommit`, `source.<name>.autopush` | `true` or `false` (path sources) |
+
+The name is everything between the first and the last dot, so one holding dots
+needs no quoting. A key not in the table, a harness or source that doesn't
+exist, or a key that doesn't apply to that kind of source is a usage error.
+
+**`get`** gives the value in effect, the default when the manifest doesn't set
+it. With a key, it prints the bare value, a list one entry per line and
+nothing for no value. `--json` gives `{key, value, set}`, where `set` says
+whether the manifest has the key and `value` is `null` for none; without a key
+it gives `{settings: […]}`, one such object for each setting that applies.
+
+**`set`** replaces the value; for a list, with all the values given. `--add`
+and `--remove` change a list's entries instead, starting from the value in
+effect, so removing one harness from a source that doesn't list any leaves the
+others. Adding an entry already there, or removing one that isn't, changes
+nothing and is no error. A path is read as `add` reads one, relative to the
+current directory, and written with `~` when it is under the home directory;
+entries are compared by the directory they name, however they are written.
+
+**`unset`** removes the key. So does setting a value to its default.
+
+Both write as [Writing the manifest](#writing-the-manifest) says, creating the
+file if there is none, and refuse a value that would make the manifest invalid
+(exit `2`, nothing written). Their result has the shape `add`'s has, with the
+manifest's diff. They never sync or auto-commit: when the change affects what
+is deployed, a note names the command that applies it, `tack sync`, or `tack
+update <source>` for a `ref`.
 
 ## Ownership and conflicts
 
@@ -873,8 +920,8 @@ The app never moves you to another tab. The audit and the upstream fetch
 (`outdated --diff`) run in the background, so it opens at once and fills each
 tab as they finish; each run lists each agent's plugins once.
 
-**Actions.** Apart from Settings, the app changes nothing the CLI can't: it
-syncs, updates, adds and removes sources, and applies `doctor`'s fixes. Every
+**Actions.** The app changes nothing the CLI can't: it syncs, updates, adds
+and removes sources, applies `doctor`'s fixes, and edits settings. Every
 action first shows its dry run, auto-commit included, and does nothing until
 you confirm. Opening the app commits nothing. An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,
@@ -882,13 +929,10 @@ which moves no checkout, but never cuts an action short; an action still
 waiting for the fetch doesn't start (DEC-29). Refreshing stops a running fetch
 the same way, so the new one need not wait for it.
 
-**Settings** edits the manifest: `after_save`, `[tui]`, `[projects]`, each
-harness's `ignore`, and each source's `ref`, `subdir`, `harnesses`,
-`autocommit` and `autopush`. Saving shows the manifest's diff and writes
-nothing until you confirm. It writes only what could be written by hand, so
-the TUI is still never the only way to do something (principle 6); skill and
-plugin selections, `ignore_marketplaces`, harness paths and new harnesses are
-edited by hand.
+**Settings** edits the settings `tack config` does (see
+[Settings](#settings)). Saving shows the manifest's diff and writes nothing
+until you confirm. Skill and plugin selections, `ignore_marketplaces`, harness
+paths and new harnesses are edited by hand.
 
 ## The agent skills
 
