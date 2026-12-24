@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -134,6 +135,34 @@ class Record:
 
     links: dict[str, str] = field(default_factory=dict)
     plugins: dict[str, dict[str, Install]] = field(default_factory=dict)
+    # The command running the tack that last deployed tack's own plugin
+    # (design.md *Plugin ownership*); None while it isn't deployed.
+    keeper: list[str] | None = None
+
+
+def own_command() -> list[str]:
+    """What runs this tack from anywhere. Links aren't followed: an upgrade
+    moves what they point to."""
+    path = Path(sys.argv[0])
+    if path.name == "tack" and path.is_file():
+        return [str(path.absolute())]
+    return [sys.executable, "-m", "tack"]
+
+
+def kept_by_another(keeper: list[str] | None) -> bool:
+    """Whether another tack keeps the plugin up to date, and is still there."""
+    mine = own_command()
+    if not keeper or keeper == mine:
+        return False
+    try:
+        Path(keeper[0]).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # it is gone
+    except OSError:
+        pass  # there, or no way to tell
+    # One tack may be on PATH by two names. Not so for `python -m tack`:
+    # different environments' interpreters can be links to the same one.
+    return not (len(keeper) == len(mine) == 1 and same_path(Path(keeper[0]), Path(mine[0])))
 
 
 def load_record(paths: Paths) -> Record:
@@ -151,7 +180,12 @@ def load_record(paths: Paths) -> Record:
         installed = _plugins(data.get("plugins", {}))
     except TypeError as e:
         raise ConfigError(f"{file}: not a version {RECORD_VERSION} ownership record") from e
-    return Record({str(k): str(v) for k, v in links.items()}, installed)
+    keeper = data.get("keeper")
+    if keeper is not None and not (
+        isinstance(keeper, list) and keeper and all(isinstance(a, str) for a in keeper)
+    ):
+        raise ConfigError(f"{file}: not a version {RECORD_VERSION} ownership record")
+    return Record({str(k): str(v) for k, v in links.items()}, installed, keeper)
 
 
 def _plugins(value: object) -> dict[str, dict[str, Install]]:
@@ -187,6 +221,8 @@ def save_record(paths: Paths, record: Record) -> None:
     }
     if installed:
         data["plugins"] = installed
+    if record.keeper:
+        data["keeper"] = record.keeper
     write_atomic(paths.state_dir / RECORD, json.dumps(data, indent=2) + "\n")
 
 

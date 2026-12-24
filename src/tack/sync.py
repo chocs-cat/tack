@@ -105,15 +105,29 @@ def sync(
             )
         )
     record = deploy.load_record(cfg.paths)
-    before = (dict(record.links), _installs(record))
+    before = (dict(record.links), _installs(record), record.keeper)
     linker = _Linker(cfg, plan, record, held, result, dry_run=dry_run, adopt=adopt, now=now)
     for h in cfg.harnesses.values():
         linker.harness(h)
     _prune(record)
-    _Plugins(cfg, record, result, held, dry_run=dry_run).run()
-    if (record.links, _installs(record)) != before and not dry_run:
+    pass_ = _Plugins(cfg, record, result, held, dry_run=dry_run)
+    pass_.run()
+    _keep(cfg, record, pass_.deployed)
+    if (record.links, _installs(record), record.keeper) != before and not dry_run:
         deploy.save_record(cfg.paths, record)
     return result
+
+
+def _keep(cfg: Config, record: Record, deployed: set[str]) -> None:
+    """Record this tack as the keeper of tack's own plugin when this run
+    deployed it, and nobody once no agent has it."""
+    name = config.SHIPPED_PLUGIN
+    installs = [by_name[name] for by_name in record.plugins.values() if name in by_name]
+    own = next((s.name for s in cfg.sources if s.shipped), None)
+    if not installs:
+        record.keeper = None
+    elif name in deployed and any(i.source == own for i in installs):
+        record.keeper = deploy.own_command()
 
 
 def _installs(record: Record) -> dict[str, dict[str, Install]]:
@@ -338,6 +352,7 @@ class _Plugins:
         # The harnesses a selected plugin targets, deployable or not, collided or not.
         self.targeted = {h for sel in self.selected for h in sel.harnesses}
         self.failed_uninstalls: set[str] = set()
+        self.deployed: set[str] = set()  # the wanted plugins that aren't kept
 
     def run(self) -> None:
         self._plan_problems()
@@ -361,6 +376,7 @@ class _Plugins:
         if self.selected or exists:
             hashes = self._marketplace(wanted, kept)
         wanted = {name: sel for name, sel in wanted.items() if name not in kept}
+        self.deployed = set(wanted)
 
         clear = True  # tack's marketplace is registered in no harness whose CLI is on PATH
         for h in involved:

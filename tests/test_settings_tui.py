@@ -214,3 +214,17 @@ def test_the_shipped_source_has_only_harnesses(home: Path) -> None:
         assert screen.changes() == {("source", 0, "harnesses"): ["codex"]}
 
     drive(scenario)
+
+
+def test_the_offer_is_a_setting(home: Path, tmp_path: Path) -> None:
+    write(home / ".config" / "tack" / "tack.toml", "[plugin]\noffer = false\n")
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        screen = await open_settings(app, pilot)
+        switch = screen.query_one("#offer", Switch)
+        assert not switch.value
+        switch.value = True
+        await pilot.pause()
+        assert screen.changes() == {("plugin", "offer"): None}
+
+    drive(scenario)

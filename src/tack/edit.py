@@ -259,7 +259,14 @@ def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | Non
         del expected["source"][index]
         if not expected["source"]:
             del expected["source"]
-        new_text = _checked(cut_source(text, index), expected, file)
+        new_text = cut_source(text, index)
+        if cfg.sources[index].shipped:
+            # Removing tack's own plugin also says not to offer it again, in
+            # the same write (design.md *Offering, switching and refreshing*).
+            _put(expected, OFFER, False)
+            if new_text is not None:
+                new_text = set_values(new_text, {OFFER: False})
+        new_text = _checked(new_text, expected, file)
         new_cfg = config.parse(expected, file, cfg.paths)
         _write(cfg, file, new_text, result)
     pins: dict[str, LockEntry] = {k: v for k, v in lock.items() if k != name}
@@ -314,6 +321,8 @@ def _delete(checkout: Path, name: str, result: Result) -> None:
 
 
 Key = tuple[str | int, ...]  # a value's place: ("after_save",), ("source", 0, "ref")
+
+OFFER: Key = ("plugin", "offer")
 
 
 def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> Result:

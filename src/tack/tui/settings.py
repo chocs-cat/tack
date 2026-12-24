@@ -108,6 +108,13 @@ class SettingsScreen(ModalScreen[bool]):
                     "the app closes)",
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield Label("Offer the plugin")
+                    yield Switch(self.cfg.plugin_offer, id="offer")
+                yield Static(
+                    "whether tack offers its own plugin while tack.toml doesn't have it",
+                    classes="hint",
+                )
             with TabPane("Projects", id="tab-projects"), VerticalScroll():
                 yield Static(
                     "doctor audits the git repositories under these roots.", classes="note"
@@ -227,6 +234,7 @@ class SettingsScreen(ModalScreen[bool]):
 
         put(("after_save",), text("after-save"), "")
         put(("tui", "group_by_source"), self.query_one("#group", Switch).value, True)
+        put(("plugin", "offer"), self.query_one("#offer", Switch).value, True)
         for key in ("roots", "exclude", "owners"):
             put(("projects", key), items(key), [])
         for i, h in enumerate(self.harnesses):
