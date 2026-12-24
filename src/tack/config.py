@@ -594,7 +594,7 @@ def save_lock(paths: Paths, entries: dict[str, LockEntry]) -> bool:
             return False
     except FileNotFoundError:
         pass
-    write_atomic(file, text)
+    write_atomic(real_file(file), text)
     return True
 
 
@@ -605,6 +605,12 @@ def _key(name: str) -> str:
 def toml_str(value: str) -> str:
     """`value` as a TOML basic string (a JSON string is one)."""
     return json.dumps(value, ensure_ascii=False)
+
+
+def real_file(file: Path) -> Path:
+    """The file a write of the manifest or lockfile goes to: what a symlink
+    points to, so that it stays one."""
+    return Path(os.path.realpath(file))
 
 
 def write_atomic(file: Path, text: str) -> None:

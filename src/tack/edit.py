@@ -373,7 +373,7 @@ def write(cfg: Config, file: Path, text: str, result: Result, diff: str | None =
     result.changes.append(Change("write", tilde(file), path=file, diff=diff))
     if result.dry_run:
         return
-    config.write_atomic(file, text)
+    config.write_atomic(config.real_file(file), text)
     if error := config.run_after_save(cfg, file):
         result.problems.append(Problem("after-save", error, path=file))
 

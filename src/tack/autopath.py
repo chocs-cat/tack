@@ -47,8 +47,9 @@ class Report:
 
 
 def due(cfg: Config) -> Due | None:
-    if _switchable(cfg) is not None:
-        return "switch"
+    if (old := _switchable(cfg)) is not None:
+        # With none of its agents here there is nothing to switch to yet.
+        return "switch" if _installed(cfg, old) else None
     if _shipped(cfg) is not None:
         return "refresh" if _refresh(cfg) is not None else None
     return "offer" if _can_offer(cfg) else None
@@ -200,11 +201,29 @@ def _manifest(cfg: Config) -> tuple[Path, str, dict[str, Any]]:
     """The manifest's file, text and parsed TOML, refusing one tack couldn't
     write, so that nothing is installed for an entry that can't follow."""
     file = cfg.manifest or cfg.paths.manifest
-    text = file.read_text(encoding="utf-8") if file.is_file() else ""
-    where = next(d for d in file.parents if d.exists())
+    text = _read(file)
+    _writable(file)
+    return file, text, tomllib.loads(text)
+
+
+def _read(file: Path) -> str:
+    """The file's text; empty if there is none."""
+    try:
+        return file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+def _writable(file: Path) -> None:
+    where = next(d for d in config.real_file(file).parents if d.exists())
     if not os.access(where, os.W_OK):
         raise UsageError(f"can't write {tilde(file)}")
-    return file, text, tomllib.loads(text)
+
+
+def _unchanged(file: Path, text: str) -> None:
+    """Installing takes a while: an edit saved meanwhile is not written over."""
+    if _read(file) != text:
+        raise _Failed(f"{tilde(file)} changed while the plugin was being installed")
 
 
 def _deploy(cfg: Config, name: str) -> None:
@@ -226,6 +245,7 @@ def _install(cfg: Config) -> Report:
     new_text = edit.checked(edit.append_source(text, edit.table(fields)), expected, file)
     new_cfg = config.parse(expected, file, cfg.paths)
     _deploy(new_cfg, name)
+    _unchanged(file, text)
     result = Result(False)
     edit.write(new_cfg, file, new_text, result)
     _raise(result)
@@ -233,10 +253,12 @@ def _install(cfg: Config) -> Report:
 
 
 def _switch(cfg: Config) -> Report:
-    old = _switchable(cfg)
-    assert old is not None
-    index = cfg.sources.index(old)
     file, text, data = _manifest(cfg)
+    cfg = config.parse(data, file, cfg.paths)  # as the file is now
+    old = _switchable(cfg)
+    if old is None:
+        return Report()
+    index = cfg.sources.index(old)
     expected = copy.deepcopy(data)
     was = expected["source"][index]
     expected["source"][index] = {
@@ -246,13 +268,19 @@ def _switch(cfg: Config) -> Report:
     }
     new_text = edit.checked(edit.ship_source(text, index), expected, file)
     new_cfg = config.parse(expected, file, cfg.paths)
-    lock = config.load_lock(cfg.paths)
-    record = deploy.load_record(cfg.paths)  # one that doesn't load fails here
+    lockfile = cfg.paths.lockfile
+    _writable(lockfile)
+    lock_text = _read(lockfile)
+    config.load_lock(cfg.paths)  # one that doesn't load fails here
+    deploy.load_record(cfg.paths)  # and so does the record
 
     _deploy(new_cfg, old.name)
+    _unchanged(file, text)
+    _unchanged(lockfile, lock_text)
 
     result = Result(False)
     edit.write(new_cfg, file, new_text, result)
+    lock = config.load_lock(cfg.paths)
     if lock.pop(old.name, None) is not None:
         config.save_lock(cfg.paths, lock)
         if error := config.run_after_save(new_cfg, cfg.paths.lockfile):

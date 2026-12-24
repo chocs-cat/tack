@@ -31,7 +31,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from tack import (
     __version__,
@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None:
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        if _terminal(sys.stdin, sys.stdout):
             from tack import tui
 
             return tui.run()
@@ -285,7 +285,12 @@ def _interactive(args: argparse.Namespace) -> bool:
     tack, never triggers the automatic path."""
     if args.json or getattr(args, "dry_run", False):
         return False
-    return all(s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr))
+    return _terminal(sys.stdin, sys.stdout, sys.stderr)
+
+
+def _terminal(*streams: TextIO | None) -> bool:
+    """Whether each is a terminal. Python makes a closed standard stream None."""
+    return all(s is not None and s.isatty() for s in streams)
 
 
 def _automatic(args: argparse.Namespace, cfg: Config) -> None:
