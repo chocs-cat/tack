@@ -477,6 +477,8 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         print(f"upgraded tack {result.before} -> {result.after}")
     elif result.action == "current":
         print(f"tack {result.before} is up to date (newest: {result.latest})")
+        if result.before != __version__:
+            print(f"this is an older copy, {__version__}: start the installed tack instead")
     elif result.action == "planned":
         for argv in result.commands:
             print(f"would run  {selfupgrade.by_hand(install, argv)}")

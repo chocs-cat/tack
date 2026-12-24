@@ -366,7 +366,7 @@ class UpgradeResult:
 
     action: str  # upgraded | current | planned | failed | unsupported
     commands: list[list[str]] = field(default_factory=list)  # run, or to run
-    before: str | None = None  # the version that was running
+    before: str | None = None  # the version installed before
     after: str | None = None  # the one installed now
     latest: str | None = None  # the newest one this install can get, when known
     via: str | None = None  # homebrew | uv | pipx | pip
@@ -392,8 +392,12 @@ def _from_neutral(line: str) -> str:
 
 
 def plan(install: Install) -> UpgradeResult:
-    """What upgrading `install` would do; runs nothing. "planned" when there is
-    a newer version to get."""
+    """What upgrading `install` would do; runs no installer. "planned" when
+    there is a newer version to get.
+
+    The install may have been upgraded since this tack started, or this may be
+    an old copy of it. So once there is something newer than the running tack,
+    the installed one is asked its version, and what it says counts."""
     before = __version__
     if install.via is None:
         why = f"tack can't upgrade this install: {install.reason}"
@@ -408,6 +412,10 @@ def plan(install: Install) -> UpgradeResult:
         )
         return result
     if not is_newer(result.latest, before):
+        result.action, result.commands = "current", []
+        return result
+    result.before = result.after = _installed_version(install.ask) or before
+    if not is_newer(result.latest, result.before):
         result.action, result.commands = "current", []
         return result
     if not shutil.which(commands[0][0]):

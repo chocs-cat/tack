@@ -206,6 +206,35 @@ def test_nothing_newer(
     assert machine.runs == []
 
 
+def test_the_install_was_upgraded_already(
+    machine: Machine,
+    uv: layouts.Layout,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Elsewhere, while this older tack ran, or this is an old copy."""
+    (machine.top / "version").write_text(NEW)
+    code, result, _ = upgrade(capfd)
+    assert (code, result["action"], result["commands"]) == (0, "current", [])
+    assert (result["before"], result["after"], result["latest"]) == (NEW, NEW, NEW)
+    assert cli.main(["upgrade"]) == 0
+    assert f"older copy, {__version__}" in capfd.readouterr().out
+    assert machine.runs == []
+
+
+def test_the_install_moved_on_but_not_to_the_newest(
+    machine: Machine,
+    uv: layouts.Layout,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """An installer that then changes nothing didn't upgrade it."""
+    (machine.top / "version").write_text("98.0.0")
+    machine.installer(machine.top / "path/uv")
+    code, result, _ = upgrade(capfd)
+    assert (code, result["action"]) == (1, "failed")
+    assert (result["before"], result["after"], result["latest"]) == ("98.0.0", "98.0.0", NEW)
+    assert machine.runs == ["uv tool upgrade tack-agents"]
+
+
 def test_no_answer(
     machine: Machine,
     uv: layouts.Layout,
