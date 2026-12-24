@@ -645,6 +645,14 @@ it was installed from, which says when Codex's copy is stale; Claude Code's
 isn't compared. The record is also how tack knows which Codex plugins it
 installed once Codex no longer lists them.
 
+Its `keeper` key names the tack that last deployed
+[tack's own plugin](#offering-switching-and-refreshing): the command that runs
+it, as a list of strings. That is the absolute path of its `tack`, with links
+not followed since an upgrade moves what they point to, or its Python with `-m
+tack`. A keeper whose first path no longer exists is gone. The key is left out
+while that plugin isn't deployed; without it, as after a sync by a tack too old
+to know it, any tack may refresh the plugin and becomes its keeper.
+
 A plugin's **hash** is a SHA-256 over its files in path order: each file's
 path relative to the plugin, whether it is executable, and its contents.
 Symlinks count as what they point to and `.git` is left out, so a plugin and
@@ -793,10 +801,13 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
 - **Offer.** With no shipped source in the manifest, tack asks: install, not
   now, or don't ask again. Install adds the entry and deploys the plugin.
   Don't ask again sets `[plugin] offer = false`, and so does `tack remove` of
-  the shipped source. A command asks at most once a day, the TUI at each start.
-  tack doesn't ask when neither agent is installed, or when another source
-  already deploys a skill or plugin named `tack`, such as a contributor's
-  checkout.
+  the shipped source. The plugin is installed first and the entry written only
+  then, as for a switch (below), so after a failure the manifest is as it was
+  and tack asks again. The TUI asks at each start, a command only when neither
+  has asked for a day. tack doesn't ask when neither agent is installed, when
+  another source is named `tack` or already deploys a skill or plugin of that
+  name, such as a contributor's checkout, or before a command that settles the
+  question itself: `tack add --shipped`, or `tack config` on `plugin.offer`.
 - **Switch.** A git source that is tack's own GitHub repository is replaced by
   the shipped source without asking, and one line says so (DEC-35). The new
   entry takes the old one's place, name and source-level `harnesses`. The
@@ -804,11 +815,17 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   the source targets; only then are the manifest and lockfile written and the
   old links and checkout removed, as `remove` does. A failure leaves the old
   source as it was. A source that also targets a harness that takes no plugins
-  is left alone, since the switch would take the skills away there. `offer`
+  is left alone, since the switch would take the skills away there. So is one
+  in a manifest that already has the shipped source: `doctor` reports the
+  skills deployed twice, and `tack remove` drops the old source. `offer`
   doesn't matter here.
 - **Refresh.** When tack's copy of the plugin, or Codex's, isn't what this tack
   carries, tack brings it up to date without asking. The files are compared,
-  not only the version. A plugin turned off in an agent stays off.
+  not only the version. A plugin turned off in an agent stays off. An installed
+  agent the entry targets that has no install on record counts as out of date
+  too, so a manifest brought to another machine, or an agent installed later,
+  gets the plugin. One on record that the user uninstalled in the agent isn't
+  looked for: finding out would run the agent before every command.
 
 One tack keeps the plugin up to date: the one that last deployed it, which the
 ownership record names. Another, such as a checkout tried once, leaves it alone
