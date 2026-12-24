@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,17 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     assert Path.home() != REAL_HOME
     return h
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that fetches with urllib fails: a stub was forgotten. `pytest.fail`
+    raises what no `except OSError` or `except Exception` swallows."""
+
+    def fetched(self: object, url: object, *args: object, **kwargs: object) -> None:
+        pytest.fail(f"a test reached for the network: {getattr(url, 'full_url', url)}")
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fetched)
 
 
 @pytest.fixture(scope="session")
