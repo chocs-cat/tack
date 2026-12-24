@@ -61,16 +61,39 @@ def test_pipx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "one-off `pipx run`" in once.reason
 
 
-def test_pip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pip(tmp_path: Path) -> None:
     at = layouts.environment(tmp_path / "venv", "pip\n")
     python = str(at.python)
     install = at.detect()
     assert install.via == "pip"
     assert install.commands == ((python, "-P", "-m", "pip", "install", "--upgrade", "tack-agents"),)
     assert install.ask == (python, "-P", "-m", "tack", "--version")
-    monkeypatch.setattr("site.getusersitepackages", lambda: str(at.package.parent.resolve()))
-    user = selfupgrade.detect_in(at.prefix, at.package.resolve(), at.python)
-    assert "--user" in user.commands[0]
+    # The user's own folder, and a Python whose folder for packages is outside
+    # its prefix, as Homebrew's is.
+    site_packages, other = at.package.parent, tmp_path / "other"
+    user = selfupgrade.detect_in(other, at.package, at.python, [other], site_packages)
+    assert user.commands[0][-3:] == ("--upgrade", "--user", "tack-agents")
+    outside = selfupgrade.detect_in(other, at.package, at.python, [site_packages])
+    assert (outside.via, outside.commands) == ("pip", install.commands)
+
+
+@pytest.mark.parametrize("installer", ["pip", "uv"])
+@pytest.mark.parametrize("runs", ["pip", "uv", "pipx", "homebrew"])
+def test_a_tack_from_outside_the_environment_that_runs_it(
+    tmp_path: Path, runs: str, installer: str
+) -> None:
+    """PYTHONPATH, or a venv that sees the system's packages: upgrading the
+    environment would leave the running tack as it is."""
+    package = layouts.environment(tmp_path / "a", installer).package
+    at = {
+        "pip": lambda: layouts.environment(tmp_path / "b", "pip"),
+        "uv": lambda: layouts.uv_tool(tmp_path),
+        "pipx": lambda: layouts.pipx(tmp_path),
+        "homebrew": lambda: layouts.homebrew(tmp_path),
+    }[runs]()
+    install = at.running(package)
+    assert (install.via, install.commands) == (None, ())
+    assert str(package.parent.resolve()) in install.reason
 
 
 @pytest.mark.parametrize(
@@ -96,7 +119,7 @@ def test_cannot_be_upgraded(
 
 def test_source_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(selfupgrade.metadata, "distributions", lambda **kwargs: iter(()))
-    install = selfupgrade.detect_in(tmp_path, tmp_path / "src/tack", tmp_path / "python")
+    install = selfupgrade.detect_in(tmp_path, tmp_path / "src/tack", tmp_path / "python", [])
     assert install.via is None
     assert "source files" in install.reason
 

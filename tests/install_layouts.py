@@ -26,7 +26,11 @@ class Layout:
         return self.prefix / "bin" / "python"
 
     def detect(self) -> selfupgrade.Install:
-        return selfupgrade.detect_in(self.prefix, self.package, self.python)
+        return self.running(self.package)
+
+    def running(self, package: Path) -> selfupgrade.Install:
+        """As this environment's Python sees it when it runs the tack in `package`."""
+        return selfupgrade.detect_in(self.prefix, package, self.python, [self.package.parent])
 
 
 def environment(prefix: Path, installer: str | None, direct_url: object = None) -> Layout:

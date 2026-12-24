@@ -29,10 +29,11 @@ import shutil
 import site
 import subprocess
 import sys
+import sysconfig
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -68,14 +69,33 @@ class Install:
 def detect() -> Install:
     """How the tack that is running was installed."""
     package = Path(tack.__file__).resolve().parent
-    return detect_in(Path(sys.prefix), package, Path(sys.executable))
+    # Not site.getsitepackages(): in an environment that sees the system's
+    # packages, that lists the system's folder too.
+    sites = {Path(sysconfig.get_path(scheme)) for scheme in ("purelib", "platlib")}
+    user = Path(site.getusersitepackages()) if site.ENABLE_USER_SITE else None
+    return detect_in(Path(sys.prefix), package, Path(sys.executable), sites, user)
 
 
-def detect_in(prefix: Path, package: Path, python: Path) -> Install:
+def detect_in(
+    prefix: Path,
+    package: Path,
+    python: Path,
+    sites: Collection[Path],
+    user_site: Path | None = None,
+) -> Install:
     """How the tack whose files are in `package` was installed, in the
-    environment `prefix` that `python` runs."""
+    environment `prefix` that `python` runs. `sites` are the folders that
+    environment installs packages in, which can be outside `prefix` (Homebrew's
+    Python), and `user_site` the user's own, when `python` looks there.
+
+    `python` can also run a tack from outside its environment (PYTHONPATH, a
+    venv that sees the system's packages). Upgrading the environment would then
+    leave that tack as it is, and install another."""
+    folder = package.resolve().parent
+    here = folder in {s.resolve() for s in sites}
     # Homebrew first: it builds from a local path, as a source install does.
-    if m := re.match(rf"(.+)/Cellar/{NAME}/[^/]+(/|$)", prefix.resolve().as_posix()):
+    keg = re.match(rf"(.+)/Cellar/{NAME}/[^/]+(/|$)", prefix.resolve().as_posix())
+    if here and (m := keg):
         brew = _brew(Path(m.group(1)))
         return Install(
             "homebrew",
@@ -94,13 +114,18 @@ def detect_in(prefix: Path, package: Path, python: Path) -> Install:
 
     # The tools' own files before INSTALLER, which says uv for a pipx that uses uv.
     script = (str(prefix / "bin" / NAME), "--version")
-    if (prefix / "uv-receipt.toml").is_file():
+    if here and (prefix / "uv-receipt.toml").is_file():
         return _uv_tool(prefix, script)
-    if (prefix / "pipx_metadata.json").is_file():
+    if here and (prefix / "pipx_metadata.json").is_file():
         return _pipx(prefix, script)
     installer = (dist.read_text("INSTALLER") or "").strip()
+    user = not here and user_site is not None and folder == user_site.resolve()
+    if installer in ("pip", "uv") and not (here or user):
+        return _cannot(
+            f"its files are in {tilde(folder)}, outside the environment that runs it, "
+            f"{tilde(prefix)}: upgrade it where it was installed"
+        )
     if installer == "pip":
-        user = package.is_relative_to(Path(site.getusersitepackages()).resolve())
         flags = ("--upgrade", "--user") if user else ("--upgrade",)
         return Install(
             "pip",

@@ -318,6 +318,39 @@ def test_code_in_the_current_folder_isnt_imported(
     assert (code, result["action"], result["via"]) == (0, "upgraded", route)
 
 
+def really_installed(at: layouts.Layout) -> None:
+    """The real tack in `at`, and a real Python for it."""
+    shutil.rmtree(at.package)
+    shutil.copytree(Path(tack.__file__).parent, at.package)
+    python = Path(sys.executable).resolve()
+    at.python.parent.mkdir(exist_ok=True)
+    at.python.symlink_to(python)
+    (at.prefix / "pyvenv.cfg").write_text(f"home = {python.parent}\n")
+    (at.package.parent / "dependencies.pth").write_text(f"{DEPENDENCIES}\n")
+
+
+def test_a_real_python_running_another_environments_tack(machine: Machine) -> None:
+    ours, other = (layouts.environment(machine.top / name, "pip") for name in ("a", "b"))
+    really_installed(ours)
+    really_installed(other)
+    code = "from tack import selfupgrade; i = selfupgrade.detect(); print(i.via, i.reason)"
+
+    def detected(**env: str) -> str:
+        return subprocess.run(
+            [other.python, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, **env},
+        ).stdout
+
+    assert detected().startswith("pip")
+    seen = detected(PYTHONPATH=str(ours.package.parent))
+    assert seen.startswith("None")
+    assert str(ours.package.parent) in seen
+
+
+DEPENDENCIES = Path(textual.__file__).parent.parent
 DRIVER = f"""
 import sys
 from tack import cli, selfupgrade
@@ -330,14 +363,7 @@ def test_homebrew_deletes_the_running_tack(machine: Machine) -> None:
     """A real tack in a keg, run by the keg's Python; the upgrade deletes the
     keg, as `brew upgrade` does, and the tack that runs on still reports it."""
     at = layouts.homebrew(machine.top)
-    shutil.rmtree(at.package)
-    shutil.copytree(Path(tack.__file__).parent, at.package)
-    python = Path(sys.executable).resolve()
-    at.python.parent.mkdir(exist_ok=True)
-    at.python.symlink_to(python)
-    (at.prefix / "pyvenv.cfg").write_text(f"home = {python.parent}\n")
-    dependencies = Path(textual.__file__).parent.parent
-    (at.package.parent / "dependencies.pth").write_text(f"{dependencies}\n")
+    really_installed(at)
     opt = machine.top / "opt/tack/bin/tack"
     keg = machine.top / "Cellar/tack/0.8.0"
     machine.installer(
