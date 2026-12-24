@@ -1094,11 +1094,23 @@ user asks (DEC-36).
   by PyPI, leaving out releases that were yanked or need a newer Python than
   the install has. So tack never names a version the upgrade can't get yet. An
   editable or source install, or one tack can't tell, gets no notice.
-- **`tack upgrade`** upgrades at once; `--dry-run` shows the commands. `--json`
-  gives `{action, commands, before, after, latest, via, error}`, where `action`
-  is `upgraded`, `current`, `planned`, `failed` or `unsupported`. It exits `1`
+- **`tack upgrade`** upgrades at once; `--dry-run` shows the commands. It looks
+  first: with nothing newer it runs nothing, and when it can't find out it
+  fails, running nothing and showing the commands to run by hand. It exits `1`
   when the upgrade fails, when this install can't be upgraded (saying why), or
   when the old version is still in place afterwards.
+- **It doesn't read the manifest**, and the
+  [automatic path](#offering-switching-and-refreshing) doesn't run before it.
+  A manifest this tack is too old for can be the reason to upgrade, and a
+  plugin refreshed by the outgoing tack would be out of date at once.
+- **`--json`** gives `{action, commands, before, after, latest, via, error}`.
+  `action` is `upgraded`, `current`, `planned` (a dry run), `failed` or
+  `unsupported`. `commands` are the ones run or to be run, each a list of
+  arguments, and none when there is nothing to do. `before` and `after` are the
+  installed versions, `latest` the newest this install can get, and `via` is
+  `homebrew`, `uv`, `pipx` or `pip`; each is null when there is none or tack
+  can't tell. `error` is empty on success. The installer's own output goes to
+  stderr.
 - **From the TUI**, the upgrade shows its commands and runs once confirmed, like
   every action, and not while another action runs. The TUI then restarts itself
   as the new version, with the same manifest; a failed upgrade doesn't restart
