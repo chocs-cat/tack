@@ -602,6 +602,9 @@ class TackApp(App[None]):
         name, cfg = self._selected("sources"), self.cfg
         if name is None or cfg is None:
             return
+        if any(s.name == name and s.shipped for s in cfg.sources):
+            self.notify(f"{name} is tack's own plugin; upgrading tack is what updates it")
+            return
         if not any(s.name == name and s.git for s in cfg.sources):
             self.notify(f"{name} is a path source; only git sources are pinned")
             return

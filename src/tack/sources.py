@@ -268,6 +268,8 @@ def git_sources(cfg: Config, names: Sequence[str]) -> list[Source]:
     for name in names:
         if name not in by_name:
             raise UsageError(f"no source named {name!r}")
+        if by_name[name].shipped:
+            raise UsageError(f"{name!r} is tack's own plugin; upgrading tack is what updates it")
         if by_name[name].git is None:
             raise UsageError(f"{name!r} is a path source; only git sources are pinned")
     return [s for s in cfg.sources if s.git is not None and (not names or s.name in names)]

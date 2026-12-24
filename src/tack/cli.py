@@ -135,9 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="add a source to the manifest, then sync",
         description="Add a git repository (a URL) or a local directory as a source. A git "
         "source is pinned to the tip of its ref and fetched first; nothing is written unless "
-        "it deploys cleanly.",
+        "it deploys cleanly. --shipped adds tack's own plugin, which takes no other source "
+        "option.",
     )
-    p.add_argument("spec", metavar="GIT_URL|PATH", help="a git URL, or a directory of your own")
+    p.add_argument(
+        "spec", metavar="GIT_URL|PATH", nargs="?", help="a git URL, or a directory of your own"
+    )
+    p.add_argument(
+        "--shipped", action="store_true", help="add tack's own plugin, from this installed tack"
+    )
     p.add_argument("--name", metavar="N", help="the source's name (default: from the URL or path)")
     p.add_argument(
         "--skill",
@@ -302,6 +308,25 @@ def cmd_update(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_add(args: argparse.Namespace, cfg: Config) -> int:
+    described = [
+        flag
+        for flag, value in (
+            ("GIT_URL|PATH", args.spec),
+            ("--name", args.name),
+            ("--skill", args.skills),
+            ("--plugin", args.plugins),
+            ("--ref", args.ref),
+            ("--subdir", args.subdir),
+        )
+        if value not in (None, [])
+    ]
+    if args.shipped:
+        if described:
+            raise UsageError(f"--shipped takes no {', '.join(described)}")
+        result = edit.add_shipped(cfg, dry_run=args.dry_run)
+        return _report(args, _autocommit(args, cfg, result))
+    if args.spec is None:
+        raise UsageError("add needs a git URL or a path, or --shipped")
     result = edit.add(
         cfg,
         args.spec,

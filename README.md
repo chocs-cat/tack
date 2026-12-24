@@ -48,6 +48,7 @@ into its own environment. It needs Python 3.11 or later;
 
 ```sh
 tack                      # the TUI
+tack add --shipped        # tack's own skills, as a plugin (see Agent skills)
 tack add https://github.com/cloudflare/skills.git --skill wrangler
 tack add https://github.com/anthropics/claude-plugins-official.git --plugin skill-creator
 tack sync --dry-run       # what would change
@@ -71,7 +72,7 @@ Each `[[source]]` selects skills and, optionally, plugins:
 | Source field | Default | Meaning |
 |---|---|---|
 | `name` | required | A unique source name. |
-| `path` / `git` | required | Exactly one: a local directory or a git clone URL. |
+| `path` / `git` / `shipped` | required | Exactly one: a local directory, a git clone URL, or `true` for [tack's own plugin](#agent-skills). |
 | `ref` | remote's default branch | The branch or tag a git source follows. |
 | `subdir` | `skills` | The skills directory, relative to the source root. |
 | `skills` | `"*"` | All skills, or a list of names and `{ name = "a", harnesses = ["codex"] }` tables. `[]` selects none and needs no skills directory, only the source root. |
@@ -270,7 +271,8 @@ ignore_marketplaces = ["company-tools"]
 
 ## Agent skills
 
-tack ships two skills for coding agents:
+tack's package carries two skills for coding agents, as one plugin named
+`tack`:
 
 - [`tack`](src/tack/plugin/skills/tack/SKILL.md) teaches them to run tack for you through
   its `--json` CLI.
@@ -280,15 +282,35 @@ tack ships two skills for coding agents:
   `.agents/skills`. It applies that layout with
   `tack scaffold` and checks it with `tack doctor`.
 
-Deploy them with tack itself:
+Deploy it with tack itself:
 
 ```sh
-tack add https://github.com/chocs-cat/tack.git   # a source named tack, linking both into every harness
-tack add https://github.com/chocs-cat/tack.git --skill tack   # or only one of them
-tack update tack                                  # later: take in newer versions
+tack add --shipped        # adds the source below, then syncs
+tack remove tack          # takes it out again
 ```
 
-Or copy a skill's directory into your agents' skills directories.
+```toml
+[[source]]
+name = "tack"
+shipped = true
+```
+
+Claude Code and Codex install it as `tack@tack`, straight from the installed
+tack, so the skills always describe the commands you have. It has no pin and
+`outdated` and `update` don't take it: upgrade tack, then `tack sync`. The
+entry takes only `name` and `harnesses` beside `shipped`, and a manifest has at
+most one. An agent whose CLI isn't on `PATH` is passed over, unless
+`harnesses` names it. `status --json` gives its `kind` as `shipped` and its
+`version` (null for other sources). An older tack refuses a manifest with
+`shipped`, so upgrade every machine that shares one.
+
+If you added this repository as a source before (`tack add
+https://github.com/chocs-cat/tack.git`), move over by hand:
+
+```sh
+tack remove tack
+tack add --shipped
+```
 
 ## Development
 

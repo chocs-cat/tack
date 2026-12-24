@@ -69,7 +69,8 @@ def _fields(cfg: Config) -> list[_Field]:
 
         if src.git is not None:
             out.append(field("ref", "string", None, f"tack update {src.name}"))
-        out.append(field("subdir", "string", "skills", "tack sync"))
+        if not src.shipped:
+            out.append(field("subdir", "string", "skills", "tack sync"))
         out.append(field("harnesses", "list", list(cfg.harnesses), "tack sync"))
         if src.path is not None:
             out.append(field("autocommit", "bool", False))
@@ -93,6 +94,8 @@ def _find(cfg: Config, key: str) -> _Field:
         src = next((s for s in cfg.sources if s.name == name), None)
         if src is None:
             raise UsageError(f"no source named {name!r}")
+        if src.shipped:
+            raise UsageError(f"{name!r} is tack's own plugin; only its `harnesses` can be set")
         kind, other = ("path", "git") if src.git is None else ("git", "path")
         raise UsageError(f"{name!r} is a {kind} source; `{last}` applies to {other} sources")
     raise UsageError(f"{key!r} isn't a setting; `tack config get` lists them")

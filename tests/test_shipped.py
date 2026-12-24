@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from tack import __version__, config, deploy, doctor, plugins, sources, status, sync, update
+from tack import __version__, cli, config, deploy, doctor, plugins, sources, status, sync, update
 from tack.config import Config, ConfigError
-from tests.helpers import git, load, repo, write
+from tests.helpers import git, load, market, repo, tree, write
 from tests.standin import Standins
 
 SHIPPED = '[[source]]\nname = "tack"\nshipped = true\n'
@@ -69,17 +69,17 @@ def test_the_shipped_source_refuses(home: Path, manifest: str, why: str) -> None
 def test_sync_deploys_to_the_installed_agents(
     home: Path, standins: Standins, present: tuple[str, ...]
 ) -> None:
-    for cli in AGENTS:
-        if cli not in present:
-            standins.remove(cli)
+    for name in AGENTS:
+        if name not in present:
+            standins.remove(name)
     cfg = load(home, SHIPPED)
 
     result = sync.sync(cfg)
 
     assert result.problems == []
-    for cli in present:
-        assert set(standins.state()[cli]["plugins"]) == {"tack@tack"}
-    assert states(cfg) == {AGENTS[cli]: "installed" for cli in present}
+    for name in present:
+        assert set(standins.state()[name]["plugins"]) == {"tack@tack"}
+    assert states(cfg) == {AGENTS[name]: "installed" for name in present}
     assert not (home / ".claude" / "skills").exists()
     assert not (home / ".agents" / "skills").exists()
     assert config.load_lock(cfg.paths) == {}
@@ -108,8 +108,8 @@ def test_an_agent_off_path_for_one_run_keeps_what_it_has(
     cfg = load(home, SHIPPED)
     sync.sync(cfg)
     before = plugins.catalog_text([]), (cfg.paths.marketplace_dir / plugins.CATALOG).read_text()
-    for cli in gone:
-        standins.remove(cli)
+    for name in gone:
+        standins.remove(name)
 
     result = sync.sync(cfg)
 
@@ -160,3 +160,103 @@ def test_a_git_source_keeps_its_skills_across_the_move(home: Path, tmp_path: Pat
     for skills in (home / ".claude" / "skills", home / ".agents" / "skills"):
         for s in SKILLS:
             assert (skills / s / "SKILL.md").is_file()
+
+
+# --- the commands -------------------------------------------------------------
+
+
+def run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
+    code = cli.main(list(args))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_add_shipped_and_remove(
+    home: Path, standins: Standins, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = home / ".config" / "tack" / "tack.toml"
+    code, out, _ = run(capsys, "add", "--shipped", "--dry-run", "--json")
+    assert (code, manifest.exists()) == (0, False)
+    assert "install" in [c["action"] for c in json.loads(out)["changes"]]
+
+    assert run(capsys, "add", "--shipped")[0] == 0
+    assert manifest.read_text() == SHIPPED
+    for cli_name in AGENTS:
+        assert set(standins.state()[cli_name]["plugins"]) == {"tack@tack"}
+    (source,) = json.loads(run(capsys, "status", "--json")[1])["sources"]
+    assert (source["kind"], source["version"]) == ("shipped", __version__)
+    assert f"tack's own plugin (version {__version__})" in run(capsys, "status")[1]
+    assert json.loads(run(capsys, "doctor", "--global-only", "--json")[1])["findings"] == []
+
+    before = tree(sources.SHIPPED)
+    code, out, _ = run(capsys, "remove", "tack", "--json")
+    assert (code, json.loads(out)["problems"]) == (0, [])
+    for cli_name in AGENTS:
+        assert standins.state()[cli_name]["plugins"] == {}
+    assert "shipped" not in manifest.read_text()
+    assert tree(sources.SHIPPED) == before
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["add", "--shipped", "https://example.com/x.git"], "takes no GIT_URL|PATH"),
+        (["add", "--shipped", "--name", "x"], "takes no --name"),
+        (["add", "--shipped", "--skill", "x"], "takes no --skill"),
+        (["add", "--shipped", "--plugin", "x"], "takes no --plugin"),
+        (["add", "--shipped", "--ref", "x"], "takes no --ref"),
+        (["add", "--shipped", "--subdir", "x"], "takes no --subdir"),
+        (["add"], "or --shipped"),
+    ],
+)
+def test_add_refuses_arguments(
+    home: Path, capsys: pytest.CaptureFixture[str], args: list[str], why: str
+) -> None:
+    code, _, err = run(capsys, *args)
+    assert (code, why in err) == (2, True), err
+    assert not (home / ".config" / "tack" / "tack.toml").exists()
+
+
+@pytest.mark.parametrize(
+    ("manifest", "why"),
+    [
+        (SHIPPED.replace('"tack"', '"own"'), "already source 'own'"),
+        ('[[source]]\nname = "tack"\npath = "~/x"\n', "already a source named 'tack'"),
+        (
+            '[[source]]\nname = "other"\npath = "~/other"\nskills = []\nplugins = ["tack"]\n',
+            "already selected by other",
+        ),
+    ],
+)
+def test_add_shipped_refuses_a_manifest(
+    home: Path, capsys: pytest.CaptureFixture[str], manifest: str, why: str
+) -> None:
+    market(home / "other", "tack")
+    load(home, manifest)
+
+    code, _, err = run(capsys, "add", "--shipped")
+
+    assert (code, why in err) == (2, True), err
+    assert (home / ".config" / "tack" / "tack.toml").read_text() == manifest
+
+
+@pytest.mark.parametrize("command", ["outdated", "update"])
+def test_outdated_and_update_leave_it_alone(
+    home: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    load(home, SHIPPED)
+
+    code, _, err = run(capsys, command, "tack")
+
+    assert (code, "upgrading tack is what updates it" in err) == (2, True), err
+    assert run(capsys, command)[0] == 0
+
+
+def test_config_offers_only_harnesses(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    load(home, SHIPPED)
+    keys = [s["key"] for s in json.loads(run(capsys, "config", "get", "--json")[1])["settings"]]
+    assert [k for k in keys if k.startswith("source.")] == ["source.tack.harnesses"]
+    code, _, err = run(capsys, "config", "set", "source.tack.subdir", "x")
+    assert (code, "only its `harnesses`" in err) == (2, True), err
+    assert run(capsys, "config", "set", "source.tack.harnesses", "codex")[0] == 0
+    assert 'harnesses = ["codex"]' in (home / ".config" / "tack" / "tack.toml").read_text()
