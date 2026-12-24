@@ -144,9 +144,9 @@ def test_append_elsewhere() -> None:
 
 
 def test_table_rendering() -> None:
-    short = edit._table({"name": "x", "git": 'a"b', "skills": ["one", "two"]})
+    short = edit.table({"name": "x", "git": 'a"b', "skills": ["one", "two"]})
     assert short == '[[source]]\nname = "x"\ngit = "a\\"b"\nskills = ["one", "two"]\n'
-    long = edit._table({"name": "x", "skills": [f"skill-number-{i}" for i in range(8)]})
+    long = edit.table({"name": "x", "skills": [f"skill-number-{i}" for i in range(8)]})
     assert long.splitlines()[2:5] == ["skills = [", '  "skill-number-0",', '  "skill-number-1",']
     assert tomllib.loads(long)["source"][0]["skills"][7] == "skill-number-7"
 

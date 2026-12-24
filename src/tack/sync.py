@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +114,21 @@ def sync(
     pass_.run()
     _keep(cfg, record, pass_.deployed)
     if (record.links, _installs(record), record.keeper) != before and not dry_run:
+        deploy.save_record(cfg.paths, record)
+    return result
+
+
+def own_plugin(cfg: Config, source: str, harnesses: Sequence[str]) -> Result:
+    """Deploy tack's own plugin, from the shipped source `source`, and touch
+    nothing else (design.md *Offering, switching and refreshing*). Only
+    `harnesses`' agents run. Without a problem, this tack becomes the keeper."""
+    result = Result(dry_run=False)
+    record = deploy.load_record(cfg.paths)
+    before = (_installs(record), record.keeper)
+    _Plugins(cfg, record, result, set(), dry_run=False).own(source, harnesses)
+    if not result.problems:
+        _keep(cfg, record, {config.SHIPPED_PLUGIN})
+    if (_installs(record), record.keeper) != before:
         deploy.save_record(cfg.paths, record)
     return result
 
@@ -384,6 +399,39 @@ class _Plugins:
             clear = self._harness(h, for_harness, kept, hashes) and clear
         self._copies(wanted, kept, clear=clear)
 
+    def own(self, source: str, harnesses: Sequence[str]) -> None:
+        """Tack's own plugin and nothing else: its copy, its catalog entry
+        (every other plugin's stays as it is), then steps 1 to 3 in
+        `harnesses`, those whose agent must run."""
+        name = config.SHIPPED_PLUGIN
+        if name in self.plan.collisions:
+            message = plugins.collision(name, *self.plan.collisions[name])
+            self.result.problems.append(Problem("collision", message, path=self.cfg.manifest))
+            return
+        sel = next((s for s in self.selected if s.name == name and s.source.name == source), None)
+        if sel is None or sel.directory is None:
+            message = "this tack's copy of its plugin can't be read"
+            self.result.problems.append(Problem("source", message, source))
+            return
+        others = set(plugins.copies(self.paths))
+        others.update(n for by_name in self.record.plugins.values() for n in by_name)
+        kept = others - {name}
+        hashes = self._marketplace({name: sel}, kept)
+        if name in kept:
+            return  # the copy failed
+        for h in harnesses:
+            inv = agents.inventory(h, self.paths)
+            if isinstance(inv, agents.Outcome):
+                self._failed(inv)
+                continue
+            market = inv.marketplace(plugins.NAME)
+            if market is not None and not agents.is_tack(h, market, self.paths):
+                message = f"a marketplace named {plugins.NAME!r} there isn't tack's"
+                self.result.problems.append(Problem("conflict", message, harness=h))
+                continue
+            installed = agents.tack_plugins(h, inv)
+            self._deploy(h, {name: sel}, hashes, installed, registered=market is not None)
+
     def _plan_problems(self) -> None:
         for name, (harnesses, srcs) in self.plan.collisions.items():
             self.result.problems.append(
@@ -477,39 +525,8 @@ class _Plugins:
         registered = market is not None
         installed = agents.tack_plugins(h, inv)  # name -> enabled
 
-        # 1. Register; 2. install; 3. reinstall in Codex.
-        if not targeted or registered or self._run(agents.register(h, self.paths.marketplace_dir)):
-            if h == "codex" and targeted and not registered and recorded:
-                # The first list hid these installs while unregistered (DEC-14).
-                if self.dry_run:
-                    installed.update(dict.fromkeys(recorded, True))
-                else:
-                    refreshed = agents.inventory(h, self.paths)
-                    if isinstance(refreshed, agents.Outcome):
-                        self._failed(refreshed)
-                        return False
-                    installed = agents.tack_plugins(h, refreshed)
-            for name, sel in wanted.items():
-                now = Install(sel.source.name, hashes[name])
-                if name not in installed:
-                    if self._run(agents.install(h, name), name, sel.source.name):
-                        recorded[name] = now
-                elif h == "claude-code":
-                    # It loads from tack's copy in place: nothing to run. The
-                    # hash is the copy's when tack first recorded it.
-                    was = recorded.get(name)
-                    recorded[name] = now if was is None else Install(now.source, was.hash)
-                elif name not in recorded or recorded[name].hash != now.hash:
-                    # Codex's copy is stale, or of an age the record doesn't know.
-                    # Reinstalling a plugin turned off there would turn it on
-                    # (DEC-5): it waits, the record keeping the hash that says so.
-                    if not installed[name]:
-                        was = recorded.get(name)
-                        recorded[name] = Install(now.source, was.hash if was else "")
-                    elif self._run(agents.install(h, name), name, sel.source.name, "reinstall"):
-                        recorded[name] = now
-                else:
-                    recorded[name] = now
+        if not self._deploy(h, wanted, hashes, installed, registered=registered):
+            return False
 
         # 4. Uninstall the rest of tack's plugins there, but kept ones.
         for name in sorted((set(installed) | set(recorded)) - set(wanted) - kept):
@@ -535,6 +552,54 @@ class _Plugins:
         if h == "claude-code" and set(installed) & kept:
             return False
         return self._run(agents.unregister(h))
+
+    def _deploy(
+        self,
+        h: str,
+        wanted: dict[str, plugins.Selected],
+        hashes: dict[str, str],
+        installed: dict[str, bool],
+        *,
+        registered: bool,
+    ) -> bool:
+        """Steps 1 to 3 in one harness, updating `installed`; False when the
+        list after registering failed, which stops the harness's steps."""
+        targeted = h in self.targeted
+        recorded = self.record.plugins.setdefault(h, {})
+        # 1. Register; 2. install; 3. reinstall in Codex.
+        if not targeted or registered or self._run(agents.register(h, self.paths.marketplace_dir)):
+            if h == "codex" and targeted and not registered and recorded:
+                # The first list hid these installs while unregistered (DEC-14).
+                if self.dry_run:
+                    installed.update(dict.fromkeys(recorded, True))
+                else:
+                    refreshed = agents.inventory(h, self.paths)
+                    if isinstance(refreshed, agents.Outcome):
+                        self._failed(refreshed)
+                        return False
+                    installed.update(agents.tack_plugins(h, refreshed))
+            for name, sel in wanted.items():
+                now = Install(sel.source.name, hashes[name])
+                if name not in installed:
+                    if self._run(agents.install(h, name), name, sel.source.name):
+                        recorded[name] = now
+                elif h == "claude-code":
+                    # It loads from tack's copy in place: nothing to run. The
+                    # hash is the copy's when tack first recorded it.
+                    was = recorded.get(name)
+                    recorded[name] = now if was is None else Install(now.source, was.hash)
+                elif name not in recorded or recorded[name].hash != now.hash:
+                    # Codex's copy is stale, or of an age the record doesn't know.
+                    # Reinstalling a plugin turned off there would turn it on
+                    # (DEC-5): it waits, the record keeping the hash that says so.
+                    if not installed[name]:
+                        was = recorded.get(name)
+                        recorded[name] = Install(now.source, was.hash if was else "")
+                    elif self._run(agents.install(h, name), name, sel.source.name, "reinstall"):
+                        recorded[name] = now
+                else:
+                    recorded[name] = now
+        return True
 
     def _copies(self, wanted: dict[str, plugins.Selected], kept: set[str], *, clear: bool) -> None:
         """Delete the copies no plugin needs, or tack's marketplace directory
