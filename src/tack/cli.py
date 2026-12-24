@@ -42,6 +42,7 @@ from tack import (
     config,
     doctor,
     edit,
+    notice,
     outdated,
     scaffold,
     selfupgrade,
@@ -56,6 +57,7 @@ from tack.doctor.findings import Finding
 from tack.text import tilde
 
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE = 0, 1, 2
+CHECK = "upgrade.check"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -281,20 +283,39 @@ def main(argv: list[str] | None = None) -> int:
         # Before the manifest is read: one this tack is too old for can be the
         # reason to upgrade. No automatic path either: the tack it installs runs it.
         return cmd_upgrade(args)
+    cfg = None
     try:
         directory = Path(args.config).expanduser() if args.config else None
         cfg = config.load(directory)
         if _interactive(args):
             _automatic(args, cfg)
+            cfg = None
             cfg = config.load(directory)  # as the path left it
-        return args.func(args, cfg)
+        code = args.func(args, cfg)
     except (ConfigError, UsageError) as e:
         if args.json:
             kind = "config" if isinstance(e, ConfigError) else "usage"
             print(json.dumps({"error": kind, "message": str(e)}, indent=2))
         else:
             print(f"tack: {e}", file=sys.stderr)
-        return EXIT_USAGE
+        code = EXIT_USAGE
+    # With a manifest that didn't load, whether to look isn't known.
+    if cfg is not None and cfg.upgrade_check and _interactive(args) and not _settles(args, CHECK):
+        _releases()
+    return code
+
+
+def _releases() -> None:
+    """After a command: say that a release is out, and start the day's look for
+    one (design.md *Upgrading tack*). Whatever is wrong here is no concern of
+    the command's, or worth a line."""
+    try:
+        install = selfupgrade.detect()
+        if said := notice.line(install):
+            print(f"tack: {said}", file=sys.stderr)
+        notice.look_if_due(install)
+    except Exception:
+        pass
 
 
 def _interactive(args: argparse.Namespace) -> bool:
@@ -335,9 +356,12 @@ def _automatic(args: argparse.Namespace, cfg: Config) -> None:
 
 
 def _settles_the_offer(args: argparse.Namespace) -> bool:
-    if args.command == "add":
-        return args.shipped
-    return args.command == "config" and getattr(args, "key", None) == "plugin.offer"
+    return args.shipped if args.command == "add" else _settles(args, "plugin.offer")
+
+
+def _settles(args: argparse.Namespace, key: str) -> bool:
+    """Whether this is `tack config` on the setting `key`."""
+    return args.command == "config" and getattr(args, "key", None) == key
 
 
 def _ask() -> str:
@@ -464,6 +488,7 @@ def _report(args: argparse.Namespace, result: sync.Result, idle: str = "already 
 def cmd_upgrade(args: argparse.Namespace) -> int:
     install = selfupgrade.detect()
     result = selfupgrade.plan(install)
+    notice.keep(install, result.latest)
     say = not args.json
     if result.action == "planned" and not args.dry_run:
         if say:

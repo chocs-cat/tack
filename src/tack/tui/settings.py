@@ -115,6 +115,14 @@ class SettingsScreen(ModalScreen[bool]):
                     "whether tack offers its own plugin while tack.toml doesn't have it",
                     classes="hint",
                 )
+                with Horizontal(classes="row"):
+                    yield Label("Look for releases")
+                    yield Switch(self.cfg.upgrade_check, id="check")
+                yield Static(
+                    "whether tack looks for its own new releases, at most once a day, and says "
+                    "when one is out; upgrading works either way",
+                    classes="hint",
+                )
             with TabPane("Projects", id="tab-projects"), VerticalScroll():
                 yield Static(
                     "doctor audits the git repositories under these roots.", classes="note"
@@ -235,6 +243,7 @@ class SettingsScreen(ModalScreen[bool]):
         put(("after_save",), text("after-save"), "")
         put(("tui", "group_by_source"), self.query_one("#group", Switch).value, True)
         put(("plugin", "offer"), self.query_one("#offer", Switch).value, True)
+        put(("upgrade", "check"), self.query_one("#check", Switch).value, True)
         for key in ("roots", "exclude", "owners"):
             put(("projects", key), items(key), [])
         for i, h in enumerate(self.harnesses):

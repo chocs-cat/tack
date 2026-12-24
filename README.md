@@ -67,6 +67,16 @@ to stderr. tack's plugin follows on your next `tack` run in a terminal, or
 
 `tack update` is a different command: it moves your sources' pins.
 
+tack also notices new releases. When you use it in a terminal it looks for one
+at most once a day, in the background and in the same place as `tack upgrade`,
+and says so in one line after a command, also once a day. It never upgrades by
+itself. Scripts and `--json` runs neither look nor say anything, nor does an
+install tack can't upgrade. To turn it off (`tack upgrade` still works):
+
+```sh
+tack config set upgrade.check false
+```
+
 ## Use
 
 ```sh
@@ -260,6 +270,7 @@ new harnesses are edited by hand.
 | `after_save` | A command run after tack writes the manifest or the lockfile; `{path}` is the file. |
 | `tui.group_by_source` | `true` or `false` |
 | `plugin.offer` | `true` or `false`: whether tack offers [its own plugin](#agent-skills). |
+| `upgrade.check` | `true` or `false`: whether tack [looks for its own new releases](#upgrading). |
 | `projects.roots`, `projects.exclude` | A list of paths. |
 | `projects.owners` | A list. |
 | `harness.<name>.ignore` | A list, without the built-in entries. |

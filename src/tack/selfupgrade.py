@@ -67,6 +67,7 @@ class Install:
     commands: tuple[tuple[str, ...], ...] = ()  # what upgrades it, in order
     ask: tuple[str, ...] = ()  # prints the installed version, also after an upgrade
     env: Mapping[str, str] = field(default_factory=dict)  # for the commands
+    place: str = ""  # tells it from other installs; an upgrade doesn't change it
 
 
 def detect() -> Install:
@@ -104,6 +105,7 @@ def detect_in(
             "homebrew",
             commands=((brew, "update"), (brew, "upgrade", FORMULA)),
             ask=(f"{m.group(1)}/opt/{NAME}/bin/{NAME}", "--version"),
+            place=f"{m.group(1)}/opt/{NAME}",  # not the keg, which is one version's
         )
     dist, elsewhere = _distribution(package)
     if dist is None:
@@ -135,6 +137,9 @@ def detect_in(
             # -P: not a `pip` or `tack` folder in the current directory.
             commands=((str(python), "-P", "-m", "pip", "install", *flags, PACKAGE),),
             ask=(str(python), "-P", "-m", NAME, "--version"),
+            # Not `python`: one environment's has several names, and one folder
+            # can hold several versions' interpreters.
+            place=str(folder),
         )
     if installer == "uv":
         in_place = ("uv", "pip", "install", "--python", str(prefix), "--upgrade", PACKAGE)
@@ -205,7 +210,13 @@ def _uv_tool(prefix: Path, script: tuple[str, ...]) -> Install:
         env["UV_TOOL_BIN_DIR"] = str(Path(commands[NAME]).parent)
     except (OSError, ValueError, LookupError, TypeError):
         pass  # another uv's receipt: uv decides
-    return Install("uv", commands=(("uv", "tool", "upgrade", PACKAGE),), ask=script, env=env)
+    return Install(
+        "uv",
+        commands=(("uv", "tool", "upgrade", PACKAGE),),
+        ask=script,
+        env=env,
+        place=str(prefix),
+    )
 
 
 def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
@@ -231,12 +242,14 @@ def _pipx(prefix: Path, script: tuple[str, ...]) -> Install:
             commands=(("pipx", "upgrade", "--global", prefix.name),),
             ask=script,
             env={**safe, "PIPX_GLOBAL_HOME": str(home)},
+            place=str(prefix),
         )
     return Install(
         "pipx",
         commands=(("pipx", "upgrade", prefix.name),),
         ask=script,
         env={**safe, "PIPX_HOME": str(home)},
+        place=str(prefix),
     )
 
 
