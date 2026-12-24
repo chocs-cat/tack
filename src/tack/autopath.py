@@ -200,7 +200,7 @@ def _manifest(cfg: Config) -> tuple[Path, str, dict[str, Any]]:
     """The manifest's file, text and parsed TOML, refusing one tack couldn't
     write, so that nothing is installed for an entry that can't follow."""
     file = cfg.manifest or cfg.paths.manifest
-    text = file.read_text(encoding="utf-8") if cfg.manifest else ""
+    text = file.read_text(encoding="utf-8") if file.is_file() else ""
     where = next(d for d in file.parents if d.exists())
     if not os.access(where, os.W_OK):
         raise UsageError(f"can't write {tilde(file)}")

@@ -166,9 +166,14 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   agents and links no skills. `add` refuses a second one, or a source already
   named `tack`. `outdated` and `update` skip it and refuse it by name. After a
   tack upgrade, `tack sync` refreshes it. An agent whose CLI is missing is
-  passed over unless the entry's `harnesses` names it. A manifest that uses
-  this repository as a git source moves over with `tack remove tack`, then
-  `tack add --shipped`.
+  passed over unless the entry's `harnesses` names it. Removing it also sets
+  `plugin.offer` to `false`.
+- **What tack does by itself** happens only when a person runs it: in the TUI,
+  or a command on a terminal without `--json` or `--dry-run`. There it offers
+  the plugin, replaces a git source of tack's GitHub repository with the
+  shipped source, and refreshes the plugin after an upgrade. You never trigger
+  any of this: your commands pass `--json`, so deploy and refresh the plugin
+  with `tack sync`.
 - **`update`** takes in upstream changes; run `outdated SOURCE --diff` first
   and let the user see what they are taking. A source whose `git` or `ref`
   changed in the manifest shows `manifest changed` until `update` re-pins it.
@@ -193,9 +198,10 @@ tack config set source.mine.harnesses codex    # replace a list with the values 
 tack config unset projects.owners              # back to the default
 ```
 
-The keys: `after_save` (a string); `tui.group_by_source` (`true` or
-`false`); `projects.roots`, `projects.exclude` and `projects.owners` (lists);
-`harness.<name>.ignore` (a list, without the built-in entries);
+The keys: `after_save` (a string); `tui.group_by_source` and `plugin.offer`
+(`true` or `false`); `projects.roots`, `projects.exclude` and
+`projects.owners` (lists); `harness.<name>.ignore` (a list, without the
+built-in entries);
 `source.<name>.subdir` (a string) and `source.<name>.harnesses` (a list) for
 any source; `source.<name>.ref` (a string) for a git source; and
 `source.<name>.autocommit` and `source.<name>.autopush` (`true` or `false`;

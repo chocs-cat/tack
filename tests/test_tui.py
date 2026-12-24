@@ -49,6 +49,8 @@ from tests.standin import Standins
 from tests.test_plugin_plan import PI
 from tests.test_status import BOTH, FIXTURES, NPM, WHEN, plugin_source, run_sync
 
+pytestmark = pytest.mark.usefixtures("no_offer")
+
 Scenario = Callable[[TackApp, Pilot[None]], Awaitable[None]]
 
 

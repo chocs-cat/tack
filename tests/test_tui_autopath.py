@@ -1,0 +1,162 @@
+"""The automatic path at TUI start (design.md *Offering, switching and
+refreshing*, *The TUI*)."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from textual.pilot import Pilot
+
+from tack import autopath, config, deploy, sources, sync
+from tack.tui.app import TackApp
+from tack.tui.dialogs import OfferScreen
+from tests.helpers import load, write
+from tests.standin import Standins
+from tests.test_autopath import BOTH, NEITHER, SHIPPED, installed, manifest, tack_on_github
+from tests.test_tui import rows, settle
+
+
+def run_app(scenario: Callable[[TackApp, Pilot[None]], Awaitable[None]]) -> list[tuple[str, str]]:
+    """Run the app; the notifications it made, as (severity, message)."""
+    said: list[tuple[str, str]] = []
+
+    class Recording(TackApp):
+        def notify(self, message: str, **kwargs: Any) -> None:
+            said.append((kwargs.get("severity", "information"), message))
+            super().notify(message, **kwargs)
+
+    async def main() -> None:
+        app = Recording()
+        async with app.run_test(size=(160, 48)) as pilot:
+            await scenario(app, pilot)
+
+    asyncio.run(main())
+    return said
+
+
+def answering(key: str) -> Callable[[TackApp, Pilot[None]], Awaitable[None]]:
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+        assert isinstance(app.screen, OfferScreen)
+        await pilot.press(key)
+        await settle(pilot)
+        assert not isinstance(app.screen, OfferScreen)
+
+    return scenario
+
+
+def test_the_offer_installs(home: Path, standins: Standins) -> None:
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await answering("i")(app, pilot)
+        assert [r[0] for r in rows(app, "sources")] == ["tack"]
+
+    said = run_app(scenario)
+
+    assert manifest(home).read_text() == SHIPPED
+    assert installed(standins) == BOTH
+    assert any("installed tack's plugin" in m for _, m in said)
+
+
+def test_not_now_asks_at_each_start(home: Path, standins: Standins) -> None:
+    autopath.record_asked(config.load(), datetime.now(UTC))  # the daily limit is commands'
+    run_app(answering("n"))
+    run_app(answering("escape"))
+    assert (manifest(home).exists(), installed(standins)) == (False, NEITHER)
+
+
+def test_dont_ask_again(home: Path, standins: Standins) -> None:
+    run_app(answering("d"))
+    assert not config.load().plugin_offer
+    assert installed(standins) == NEITHER
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+        assert not isinstance(app.screen, OfferScreen)
+
+    run_app(scenario)
+
+
+def test_the_switch(home: Path, standins: Standins) -> None:
+    checkout = tack_on_github(home)
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+        assert rows(app, "sources")[0][:2] == ["own", "shipped"]
+
+    said = run_app(scenario)
+
+    assert installed(standins) == BOTH
+    assert not checkout.exists()
+    assert any("source 'own' is now tack's own plugin" in m for _, m in said)
+
+
+def test_a_failed_switch_is_a_notification(home: Path, standins: Standins) -> None:
+    tack_on_github(home)
+    before = manifest(home).read_text()
+    standins.fail("claude", ["plugin", "install"], "no room")
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+        assert rows(app, "sources")[0][:2] == ["own", "git"]
+
+    said = run_app(scenario)
+
+    assert manifest(home).read_text() == before
+    assert [s for s, m in said if "couldn't switch" in m] == ["error"]
+
+
+def test_a_refresh(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = load(home, SHIPPED)
+    sync.sync(cfg)
+    package = tmp_path / "package"
+    write(package / ".claude-plugin" / "plugin.json", '{"name": "tack", "version": "9"}')
+    write(
+        package / ".claude-plugin" / "marketplace.json",
+        (sources.SHIPPED / ".claude-plugin" / "marketplace.json").read_text(),
+    )
+    write(package / "skills" / "tack" / "SKILL.md", "---\nname: tack\ndescription: New.\n---\n")
+    monkeypatch.setattr(sources, "SHIPPED", package)
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+
+    run_app(scenario)
+
+    copy = cfg.paths.marketplace_dir / "plugins" / "tack" / "skills" / "tack" / "SKILL.md"
+    assert "New." in copy.read_text()
+
+
+def test_quitting_does_not_cut_it_short(
+    home: Path, standins: Standins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tack_on_github(home)
+    started, waited = threading.Event(), []
+    real = sync.own_plugin
+    apps: list[TackApp] = []
+
+    def held(*args: Any) -> sync.Result:
+        started.set()
+        waited.append(apps[0].closing.wait(30))  # go on only once the app is quitting
+        return real(*args)
+
+    monkeypatch.setattr(sync, "own_plugin", held)
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        apps.append(app)
+        assert await asyncio.to_thread(started.wait, 30)
+        await pilot.press("s")  # an action waits: it would read the old manifest
+        await pilot.press("q")
+
+    said = run_app(scenario)
+
+    assert waited == [True]
+    assert config.load().sources[0].shipped
+    assert installed(standins) == BOTH
+    assert deploy.load_record(config.load().paths).keeper
+    assert any("try again" in m for _, m in said)

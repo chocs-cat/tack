@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
 from textual.pilot import Pilot
 from textual.widgets import Checkbox, Input, Switch, TextArea
 
@@ -13,6 +14,8 @@ from tack.tui.dialogs import ActionScreen, ChooseScreen
 from tack.tui.settings import SettingsScreen
 from tests.helpers import write
 from tests.test_tui import body, drive, machine, rows, settle
+
+pytestmark = pytest.mark.usefixtures("no_offer")
 
 
 def manifest(home: Path) -> dict[str, Any]:

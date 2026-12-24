@@ -1,6 +1,8 @@
 """The tack app: Skills & Plugins, Sources and Doctor tabs over the CLI's
 operations.
 
+Opening it runs the automatic path for tack's own plugin (tack.autopath).
+
 The local state (status and the audit) and the upstream fetch load in
 background threads. Actions run through ActionScreen, which previews them as
 a dry run first; an action and a fetch share a lock, so they never work in
@@ -15,6 +17,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -31,6 +34,7 @@ from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, Ta
 from tack import (
     __version__,
     agents,
+    autopath,
     commit,
     config,
     deploy,
@@ -49,7 +53,14 @@ from tack.doctor.findings import SEVERITIES, Finding
 from tack.sync import Result
 from tack.text import plural, tilde
 from tack.tui import render
-from tack.tui.dialogs import Action, ActionScreen, AddScreen, ChooseScreen, page
+from tack.tui.dialogs import (
+    Action,
+    ActionScreen,
+    AddScreen,
+    ChooseScreen,
+    OfferScreen,
+    page,
+)
 from tack.tui.settings import SettingsScreen
 
 # Each tab's id and title. Skills and plugins share the first (DEC-32).
@@ -188,6 +199,7 @@ class TackApp(App[None]):
         self._fetch_stop = threading.Event()
         self.view = _View()
         self._grouping_set = False
+        self.automating = False  # the automatic path is changing things
 
     def format_title(self, title: str, sub_title: str) -> Content:
         if not sub_title:
@@ -209,7 +221,73 @@ class TackApp(App[None]):
 
     def on_mount(self) -> None:
         self.title = f"tack {__version__}"
+        self._open()
+
+    def _open(self) -> None:
+        """Load the tabs, and take the automatic path (design.md *Offering,
+        switching and refreshing*): a switch or a refresh before the fetch
+        starts, so the two never work in one checkout at once; the offer as a
+        dialog."""
+        cfg = due = None
+        try:
+            cfg = config.load(self.config_dir)
+            due = autopath.due(cfg)
+        except ConfigError:
+            pass  # the refresh reports it
+        except Exception as e:  # the app opens whatever is wrong here
+            self.notify(f"couldn't check tack's plugin: {e}", severity="error", timeout=30)
+        if cfg is not None and due in ("switch", "refresh"):
+            act = autopath.switch if due == "switch" else autopath.refresh
+            # The tabs load once the path is done, so they show the result.
+            for tab in TABS:
+                self._detail(tab, Text("updating tack's plugin...", style="dim"))
+            self._start_automatic(act, cfg)
+            return
         self.action_refresh()
+        if cfg is not None and due == "offer":
+            self._offer(cfg)
+
+    def _offer(self, cfg: Config) -> None:
+        autopath.record_asked(cfg, datetime.now(UTC))  # commands then wait a day
+
+        def answered(answer: str | None) -> None:
+            if answer == "install":
+                self._start_automatic(autopath.install, cfg)
+            elif answer == "never":
+                self._start_automatic(autopath.never, cfg)
+
+        self.push_screen(OfferScreen(), answered)
+
+    def _start_automatic(self, act: Callable[[Config], autopath.Report], cfg: Config) -> None:
+        self.automating = True
+        self._automatic(act, cfg)
+
+    @work(thread=True, group="automatic")
+    def _automatic(self, act: Callable[[Config], autopath.Report], cfg: Config) -> None:
+        # Not cut short by quitting: the app waits for the thread. One still
+        # waiting for the fetch then doesn't start (DEC-29).
+        with self.checkouts:
+            if self.closing.is_set():
+                return
+            report = act(cfg)
+        if not self.closing.is_set():
+            self.call_from_thread(self._automated, report)
+
+    def _automated(self, report: autopath.Report) -> None:
+        self.automating = False
+        if report.notice:
+            self.notify(report.notice, title="tack's plugin", timeout=15)
+        if report.failure:
+            self.notify(report.failure, title="tack's plugin", severity="error", timeout=30)
+        with contextlib.suppress(NoMatches):  # the app is closing
+            self.action_refresh()  # the tabs show the result
+
+    def _busy(self) -> bool:
+        """Whether an action must wait: the automatic path is changing the
+        manifest the action would have read."""
+        if self.automating:
+            self.notify("tack is updating its plugin; try again when it has finished")
+        return self.automating
 
     def on_unmount(self) -> None:
         # Every way out passes here before the app waits for its threads.
@@ -594,11 +672,15 @@ class TackApp(App[None]):
         )
 
     def action_sync(self) -> None:
+        if self._busy():
+            return
         cfg = self.cfg
         if cfg is not None:
             self._act("Sync", lambda dry: sync.sync(cfg, dry_run=dry), idle="already in sync")
 
     def action_update(self) -> None:
+        if self._busy():
+            return
         name, cfg = self._selected("sources"), self.cfg
         if name is None or cfg is None:
             return
@@ -615,6 +697,8 @@ class TackApp(App[None]):
         )
 
     def action_add(self) -> None:
+        if self._busy():
+            return
         cfg = self.cfg
         if cfg is None:
             return
@@ -627,11 +711,15 @@ class TackApp(App[None]):
         self.push_screen(AddScreen(), added)
 
     def action_remove(self) -> None:
+        if self._busy():
+            return
         name, cfg = self._selected("sources"), self.cfg
         if name is not None and cfg is not None:
             self._act(f"Remove {name}", lambda dry: edit.remove(cfg, name, dry_run=dry))
 
     def action_fix(self) -> None:
+        if self._busy():
+            return
         f, cfg = self._finding(), self.cfg
         if f is None or cfg is None:
             return
@@ -660,6 +748,8 @@ class TackApp(App[None]):
             fixed(None)
 
     def action_settings(self) -> None:
+        if self._busy():
+            return
         cfg = self.cfg
         if cfg is None:
             self.notify("fix tack.toml first", severity="error")
