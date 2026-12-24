@@ -26,14 +26,17 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import sysconfig
+import threading
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -435,21 +438,35 @@ def run(install: Install, planned: UpgradeResult, *, stdout: int | None = None) 
     is a file descriptor for their output (the CLI gives stderr's with --json).
 
     It is "upgraded" only when the installed tack then says a newer version: an
-    installer can succeed having done nothing, as uv does for a pinned install."""
+    installer can succeed having done nothing, as uv does for a pinned install.
+
+    Ctrl-C is the installer's to act on: tack waits for it to end, starts no
+    further command, and still asks which version is installed now."""
     result = UpgradeResult("failed", planned.commands, planned.before, None, planned.latest)
     result.via = install.via
     env = {**os.environ, "PWD": NEUTRAL, **install.env}
-    for argv in planned.commands:
-        try:
-            proc = subprocess.run(argv, stdout=stdout, env=env, cwd=NEUTRAL, check=False)
-        except OSError as e:
-            result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
-        else:
+    with ctrl_c_noted() as pressed:
+        for argv in planned.commands:
+            if pressed:
+                result.error = f"interrupted before {shlex.join(argv)}"
+                break
+            try:
+                proc = subprocess.run(argv, stdout=stdout, env=env, cwd=NEUTRAL, check=False)
+            except OSError as e:
+                result.error = f"couldn't run {shlex.join(argv)}: {e.strerror or e}"
+                break
             if proc.returncode != 0:
-                result.error = f"{shlex.join(argv)} exited with status {proc.returncode}"
-        if result.error:
-            break
-    result.after = _installed_version(install.ask)
+                result.error = (
+                    f"{shlex.join(argv)} was interrupted"
+                    if pressed
+                    else f"{shlex.join(argv)} exited with status {proc.returncode}"
+                )
+                break
+        interrupted = bool(result.error and pressed)
+        result.after = _installed_version(install.ask)
+    if interrupted:
+        now = f"tack {result.after} is" if result.after else "no tack that says its version is"
+        result.error += f"; {now} installed now"
     if result.error:
         return result
     before = result.before or ""
@@ -466,8 +483,28 @@ def run(install: Install, planned: UpgradeResult, *, stdout: int | None = None) 
     return result
 
 
+@contextmanager
+def ctrl_c_noted() -> Generator[list[int]]:
+    """Ctrl-C reaches every program in the terminal's foreground, tack too. Within
+    this it only adds to the list, so that tack outlives the installer. A program
+    started meanwhile still gets Ctrl-C as usual: exec resets a handler. Where
+    tack was told to ignore Ctrl-C, or outside the main thread, which gets no
+    signals, nothing changes."""
+    pressed: list[int] = []
+    before = signal.getsignal(signal.SIGINT)
+    if before is signal.SIG_IGN or threading.current_thread() is not threading.main_thread():
+        yield pressed
+        return
+    signal.signal(signal.SIGINT, lambda number, _: pressed.append(number))
+    try:
+        yield pressed
+    finally:
+        signal.signal(signal.SIGINT, before or signal.SIG_DFL)
+
+
 def _installed_version(ask: tuple[str, ...]) -> str | None:
-    """The version of the tack that is installed now, or None when it can't say."""
+    """The version of the tack that is installed now, or None when it can't say.
+    It is asked out of Ctrl-C's reach: pressing it again mustn't lose the answer."""
     try:
         out = subprocess.run(
             ask,
@@ -478,6 +515,7 @@ def _installed_version(ask: tuple[str, ...]) -> str | None:
             cwd=NEUTRAL,
             check=True,
             stdin=subprocess.DEVNULL,
+            start_new_session=True,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return None

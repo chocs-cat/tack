@@ -379,6 +379,64 @@ def test_a_real_python_running_another_environments_tack(machine: Machine) -> No
     assert str(ours.package.parent) in seen
 
 
+INTERRUPTED = """
+import json, os, signal, sys
+from tack import cli, selfupgrade
+# A shell ignores it in what it runs in the background, such as these tests.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+os.environ["GROUP"] = str(os.getpgrp())  # what Ctrl-C reaches
+install = json.loads(sys.argv[1])
+selfupgrade.detect = lambda: selfupgrade.Install(**install)
+selfupgrade.latest = lambda install: sys.argv[2]
+sys.exit(cli.main(["upgrade", "--json"]))
+"""
+
+
+@pytest.mark.parametrize(
+    ("then", "code", "action", "after", "runs"),
+    [
+        # It dies of it: the command left isn't started.
+        ("kill -INT -$GROUP; exec sleep 30", 1, "failed", __version__, 1),
+        # It finishes anyway, and the command left still isn't started.
+        ("trap : INT; kill -INT -$GROUP; {new}", 1, "failed", NEW, 1),
+        # The same as the last command: the upgrade is as good as any.
+        (
+            '[ "$1" = first ] && exit; trap : INT; kill -INT -$GROUP; {new}',
+            0,
+            "upgraded",
+            NEW,
+            2,
+        ),
+    ],
+    ids=["dies", "finishes-first", "finishes-last"],
+)
+def test_ctrl_c_while_an_installer_runs(
+    machine: Machine, then: str, code: int, action: str, after: str, runs: int
+) -> None:
+    """In a process group of its own, which the stubs interrupt as the terminal
+    would. `ended` is written only by an installer that ended by itself."""
+    stub, says = machine.top / "path/stub", machine.top / "says"
+    machine.installer(stub, then.format(new=machine.sets_new) + f'\necho > "{machine.top}/ended"')
+    # Ctrl-C is often pressed again, which must not lose the answer after the upgrade.
+    again = f'[ -f "{machine.top}/log" ] && kill -INT -$GROUP'
+    machine.script(says, f'{again}\necho "tack $(cat "{machine.top}/version")"')
+    install = {"via": "uv", "commands": [["stub", "first"], ["stub", "last"]], "ask": [str(says)]}
+    done = subprocess.run(
+        [sys.executable, "-c", INTERRUPTED, json.dumps(install), NEW],
+        capture_output=True,
+        text=True,
+        check=False,
+        start_new_session=True,
+        timeout=30,
+    )
+    assert "Traceback" not in done.stderr
+    result = json.loads(done.stdout)
+    assert (done.returncode, result["action"], result["after"]) == (code, action, after)
+    assert ("interrupted" in result["error"]) == (action == "failed")
+    assert len(machine.runs) == runs
+    assert (machine.top / "ended").exists() == ("trap" in then)
+
+
 DEPENDENCIES = Path(textual.__file__).parent.parent
 DRIVER = f"""
 import sys
