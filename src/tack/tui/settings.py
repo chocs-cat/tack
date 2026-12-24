@@ -148,7 +148,10 @@ class SettingsScreen(ModalScreen[bool]):
                     classes="note",
                 )
                 for i, (src, raw) in enumerate(zip(self.cfg.sources, self._sources(), strict=True)):
-                    where = tilde(src.path) if src.path is not None else str(src.git)
+                    if src.shipped:
+                        where = "tack's own plugin"
+                    else:
+                        where = tilde(src.path) if src.path is not None else str(src.git)
                     yield Static(Text.assemble(src.name, "  ", (where, "dim")), classes="source")
                     if src.git is not None:
                         with Horizontal(classes="row"):
@@ -158,9 +161,12 @@ class SettingsScreen(ModalScreen[bool]):
                                 placeholder="(the remote's default branch)",
                                 id=f"ref-{i}",
                             )
-                    with Horizontal(classes="row"):
-                        yield Label("subdir")
-                        yield Input(raw.get("subdir", ""), placeholder="skills", id=f"subdir-{i}")
+                    if not src.shipped:
+                        with Horizontal(classes="row"):
+                            yield Label("subdir")
+                            yield Input(
+                                raw.get("subdir", ""), placeholder="skills", id=f"subdir-{i}"
+                            )
                     with Horizontal(classes="row"):
                         yield Label("harnesses")
                         chosen = raw.get("harnesses", self.harnesses)
@@ -228,7 +234,8 @@ class SettingsScreen(ModalScreen[bool]):
         for i, src in enumerate(self.cfg.sources):
             if src.git is not None:
                 put(("source", i, "ref"), text(f"ref-{i}"), "")
-            put(("source", i, "subdir"), text(f"subdir-{i}") or "skills", "skills")
+            if not src.shipped:
+                put(("source", i, "subdir"), text(f"subdir-{i}") or "skills", "skills")
             chosen = [
                 h
                 for j, h in enumerate(self.harnesses)

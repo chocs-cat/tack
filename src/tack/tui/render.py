@@ -148,6 +148,11 @@ def plugin_detail(p: PluginStatus, source: SourceStatus | None, about: PluginAbo
 
 def source_state(s: SourceStatus, up: outdated.SourceReport | None, *, fetching: bool) -> Text:
     """A source's state, briefly, for its row."""
+    if s.kind == "shipped":
+        # Its version stands where a git source shows its pin.
+        if s.state != "ok":
+            return Text(s.state, style="red")
+        return Text(f"version {s.version}", style="green")
     if s.kind == "path":
         if s.state != "ok":
             return Text(s.state, style="red")
@@ -169,6 +174,8 @@ def source_state(s: SourceStatus, up: outdated.SourceReport | None, *, fetching:
 
 
 def _location(s: SourceStatus) -> str:
+    if s.kind == "shipped":
+        return f"tack's own plugin (version {s.version})"
     return tilde(s.location) if s.kind == "path" else f"{s.location} ({s.ref or 'default branch'})"
 
 

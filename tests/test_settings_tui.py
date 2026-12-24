@@ -200,3 +200,17 @@ def test_needs_a_manifest_that_loads(home: Path) -> None:
         assert not isinstance(app.screen, SettingsScreen)
 
     drive(scenario)
+
+
+def test_the_shipped_source_has_only_harnesses(home: Path) -> None:
+    write(home / ".config" / "tack" / "tack.toml", '[[source]]\nname = "tack"\nshipped = true\n')
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        screen = await open_settings(app, pilot)
+        for wid in ("#subdir-0", "#ref-0", "#autocommit-0"):
+            assert not screen.query(wid)
+        assert screen.changes() == {}
+        screen.query_one("#harness-0-0", Checkbox).value = False
+        assert screen.changes() == {("source", 0, "harnesses"): ["codex"]}
+
+    drive(scenario)

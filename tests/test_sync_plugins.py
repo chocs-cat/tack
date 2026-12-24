@@ -449,6 +449,38 @@ def test_a_disabled_plugin_is_neither_installed_again_nor_enabled(
     assert installed(standins, "codex")["a@tack"]["user"]["enabled"] is False
 
 
+@pytest.mark.parametrize("unregistered", [False, True])
+def test_a_changed_plugin_off_in_codex_is_reinstalled_once_it_is_on(
+    home: Path, standins: Standins, unregistered: bool
+) -> None:
+    one = source(home, "one", "a")
+    cfg = configure(home, "one", one="*")
+    run(cfg)
+    before = record(cfg)["codex"]["a"].hash
+    standins.plugin("codex", "a@tack", enabled=False)
+    write(one / "plugins" / "a" / "skills" / "a" / "SKILL.md", "Changed.\n")
+    if unregistered:
+        assert agents.run(agents.unregister("codex"), cfg.paths).ok
+    calls = len(standins.calls())
+
+    first, second = run(cfg), run(cfg)
+
+    assert (first.problems, second.problems, second.changes) == ([], [], [])
+    assert h(cfg.paths.marketplace_dir / "plugins" / "a") == h(one / "plugins" / "a") != before
+    market_add = codex("marketplace", "add", str(cfg.paths.marketplace_dir))
+    assert ran(standins, since=calls) == ([market_add] if unregistered else [])
+    assert installed(standins, "codex")["a@tack"]["user"]["enabled"] is False
+    assert record(cfg)["codex"]["a"].hash == before
+
+    standins.plugin("codex", "a@tack", enabled=True)
+    calls = len(standins.calls())
+    result = run(cfg)
+
+    assert [c.action for c in result.changes] == ["reinstall"]
+    assert ran(standins, since=calls) == [codex("add", "a@tack")]
+    assert record(cfg)["codex"]["a"].hash == h(one / "plugins" / "a")
+
+
 def test_a_claude_code_install_at_another_scope_is_not_tacks(
     home: Path, standins: Standins
 ) -> None:

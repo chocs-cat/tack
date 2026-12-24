@@ -1069,3 +1069,20 @@ def test_bare_tack_outside_a_terminal_prints_usage(home: Path) -> None:
     r = subprocess.run([sys.executable, "-m", "tack"], capture_output=True, text=True)
     assert r.returncode == 2
     assert "usage: tack" in r.stderr
+
+
+def test_the_sources_tab_shows_the_shipped_source(home: Path) -> None:
+    sync.sync(load(home, '[[source]]\nname = "tack"\nshipped = true\n'))
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        assert rows(app, "sources") == [["tack", "shipped", f"version {__version__}"]]
+        await pilot.press("2")
+        await settle(pilot)
+        lines = detail(app, "sources").splitlines()
+        assert lines[0] == f"tack  tack's own plugin (version {__version__})"
+        assert "1 plugin: tack" in lines
+        await pilot.press("u")  # nothing to update
+        await settle(pilot)
+        assert not isinstance(app.screen, ActionScreen)
+
+    drive(scenario)

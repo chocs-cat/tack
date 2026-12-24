@@ -11,7 +11,9 @@ tack deploys **skills** and selected **plugins** to coding agents (a
 so both agents see the same instructions, skills and hooks.
 
 - A **source** is a `path` (a local directory the user edits, linked in
-  place) or a `git` repository (cloned by tack, pinned to a commit).
+  place) or a `git` repository (cloned by tack, pinned to a commit). One more
+  kind, `shipped = true`, is tack's own plugin (these skills), taken from the
+  installed tack: it has no pin, and upgrading tack is what updates it.
 - A **skill** is a directory holding `SKILL.md`, inside the source's `subdir`
   (`skills/` by default). Its directory name is its name.
 - A **deployment** is a symlink `<harness skills dir>/<name> -> <skill dir>`:
@@ -64,7 +66,9 @@ a state is `linked`, `missing`, `stale` (a link pointing elsewhere),
 sources offer that name). A source's `state` is `ok`, `missing`,
 `not pinned`, `manifest changed`, `not checked out`, `local changes` or
 `off its pin`; `uncommitted` and `unpushed` list pending edits to a path
-source's skills, and `plugins` the plugins it selects.
+source's skills, and `plugins` the plugins it selects. Its `kind` is `path`,
+`git` or `shipped`; `version` is tack's for the shipped one and null for the
+others.
 
 `status` also lists each selected plugin with `name`, `source`, `harnesses`
 (`{"claude-code": "installed", ...}`, for the harnesses it targets),
@@ -123,6 +127,7 @@ tack sync --adopt                   # also take over conflicting entries
 tack add https://github.com/org/skills.git --skill a b   # a git source, only skills a and b
 tack add ~/Code/my-skills           # a local directory of the user's own skills
 tack add https://github.com/org/plugins.git --plugin p q   # only plugins p and q (skills = [])
+tack add --shipped                  # tack's own plugin, tack@tack (takes no other source option)
 tack update SOURCE                  # move a git source's pin to the tip of its ref, then sync
 tack remove SOURCE                  # its manifest table, lock entry, links, checkout and plugin clones
 ```
@@ -135,7 +140,8 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   After skills it copies selected plugins into tack's marketplace, registers
   it and installs `<name>@tack` through `claude plugin` and `codex plugin`.
   Changed files refresh the copy and reinstall in Codex; Claude Code loads
-  tack's copy in place. Deselected plugins are uninstalled. The `claude` or
+  tack's copy in place. One turned off in Codex is reinstalled only once the
+  user turns it on, since reinstalling would turn it on. Deselected plugins are uninstalled. The `claude` or
   `codex` executable is needed on `PATH` only when a selected plugin targets
   that agent: a missing CLI or failed command is an `agent` problem (exit
   `1`), and the other plugins and skills carry on. A dry run runs only the
@@ -156,6 +162,13 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   one `sync` couldn't deploy (with the reason `sync` gives), and a plugin
   another source already selects. A git source's dry run checks neither its
   skills nor its plugins: it isn't cloned.
+- The **shipped source** (`tack add --shipped`) installs `tack@tack` into both
+  agents and links no skills. `add` refuses a second one, or a source already
+  named `tack`. `outdated` and `update` skip it and refuse it by name. After a
+  tack upgrade, `tack sync` refreshes it. An agent whose CLI is missing is
+  passed over unless the entry's `harnesses` names it. A manifest that uses
+  this repository as a git source moves over with `tack remove tack`, then
+  `tack add --shipped`.
 - **`update`** takes in upstream changes; run `outdated SOURCE --diff` first
   and let the user see what they are taking. A source whose `git` or `ref`
   changed in the manifest shows `manifest changed` until `update` re-pins it.
@@ -186,7 +199,8 @@ The keys: `after_save` (a string); `tui.group_by_source` (`true` or
 `source.<name>.subdir` (a string) and `source.<name>.harnesses` (a list) for
 any source; `source.<name>.ref` (a string) for a git source; and
 `source.<name>.autocommit` and `source.<name>.autopush` (`true` or `false`;
-`autopush` needs `autocommit`) for a `path` source.
+`autopush` needs `autocommit`) for a `path` source. The shipped source has
+only `harnesses`.
 
 `get --json` gives `{"key", "value", "set"}`, or `{"settings": [...]}` without
 a key. `set` and `unset` give a result shaped like `add`'s, with the

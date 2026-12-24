@@ -17,7 +17,7 @@ and 3.14 (macOS is checked by local runs); change the matrix in
 `[repokit.ci]` in `.agents/repokit.toml`, and keep it small: a job needs a
 reason there.
 
-Keep `README.md` and `skills/tack/SKILL.md` in step with any behavior change,
+Keep `README.md` and `src/tack/plugin/skills/tack/SKILL.md` in step with any behavior change,
 in the same pull request. To write, check or update `README.md`, use repokit's
 readme skill (`repokit:readme`).
 
@@ -162,7 +162,7 @@ the code site and in the doc that carries the rule.
   uninstall or register plugins. A `relay:quick` that touches one goes to
   `relay:review` instead of merging itself.
 - **Authority:** `docs/design.md`; its contents list gives the reading order.
-  `README.md` and `skills/tack/SKILL.md` describe what it specifies and follow
+  `README.md` and `src/tack/plugin/skills/tack/SKILL.md` describe what it specifies and follow
   it.
 - **Status:** `.relay/status.md` (local)
 - **Chunks:** `.relay/chunks/<ID>.md` (local)
@@ -180,7 +180,7 @@ the code site and in the doc that carries the rule.
   - Nothing assumes the maintainer's setup: no dotfiles tool, home-directory
     path, or agent beyond the built-in harness defaults.
   - A change to a command, flag, `--json` shape, or manifest field updates
-    `README.md` and `skills/tack/SKILL.md` in the same chunk.
+    `README.md` and `src/tack/plugin/skills/tack/SKILL.md` in the same chunk.
   - A new or changed assumption about how Claude Code or Codex behaves is
     recorded in design.md's *Harness facts tack relies on*, with the versions
     it was verified against.

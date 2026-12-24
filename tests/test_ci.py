@@ -184,7 +184,13 @@ def test_a_docs_only_change_skips_the_checks(tmp_path: Path, event: str) -> None
 
 @EVENTS
 @pytest.mark.parametrize(
-    "path", ["src/tack/cli.py", "skills/tack/SKILL.md", ".github/workflows/ci.yml", "uv.lock"]
+    "path",
+    [
+        "src/tack/cli.py",
+        "src/tack/plugin/skills/tack/SKILL.md",
+        ".github/workflows/ci.yml",
+        "uv.lock",
+    ],
 )
 def test_any_other_file_runs_the_checks(tmp_path: Path, event: str, path: str) -> None:
     assert _code(tmp_path, event, "docs/design.md", path) == "code=true"

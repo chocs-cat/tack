@@ -1,0 +1,11 @@
+{
+  "name": "tack",
+  "owner": { "name": "tack" },
+  "plugins": [
+    {
+      "name": "tack",
+      "source": "./",
+      "description": "Skills that teach coding agents to run tack and to set up a project's agent instructions."
+    }
+  ]
+}

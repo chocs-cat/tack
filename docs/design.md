@@ -417,7 +417,7 @@ everything else in the manifest is edited by hand.
 | `projects.owners` | a list |
 | `harness.<name>.ignore` | a list: the manifest's own entries, without the built-in ones |
 | `source.<name>.ref` | a string (git sources) |
-| `source.<name>.subdir` | a string |
+| `source.<name>.subdir` | a string (not the shipped source) |
 | `source.<name>.harnesses` | a list of harnesses |
 | `source.<name>.autocommit`, `source.<name>.autopush` | `true` or `false` (path sources) |
 
@@ -439,7 +439,10 @@ nothing and is no error. A path is read as `add` reads one, relative to the
 current directory, and written with `~` when it is under the home directory;
 entries are compared by the directory they name, however they are written.
 
-**`unset`** removes the key. So does setting a value to its default.
+**`unset`** removes the key. So does setting a value to its default. On the
+shipped source, a list of every harness counts as the default too, though
+naming an agent there also means it [isn't passed over](#the-shipped-source):
+requiring both is written by hand (#132).
 
 Both write as [Writing the manifest](#writing-the-manifest) says, creating the
 file if there is none, and refuse a value that would make the manifest invalid
@@ -612,9 +615,11 @@ manifest without plugins never needs either agent installed (DEC-3). Problems
 Some plugins are **kept** exactly as they are, not copied, installed,
 reinstalled or uninstalled (DEC-12): those that a source `sync` holds, a
 source whose root isn't there or one whose catalog is broken selects or is
-recorded as supplying; a collided name; a plugin whose copy fails; and one
-from another repository whose clone isn't `ok`. So an unreachable remote or an
-upstream typo never uninstalls anything.
+recorded as supplying; a collided name; a plugin whose copy fails; one
+from another repository whose clone isn't `ok`; and tack's own, where an agent
+that has it is [passed over](#the-shipped-source) and no other gets it. So an
+unreachable remote, an upstream typo or a shorter `PATH` never uninstalls
+anything.
 
 tack never enables or disables a plugin (DEC-5). Turning one off in an agent
 is the user's choice, which `status` shows as `disabled` and `doctor` reports;
@@ -1090,7 +1095,8 @@ tack is published to PyPI as `tack-agents` and to Homebrew as `tack`, from the
   change while tack is below 1.0; `fix` and `perf` bump the patch; the other
   types release nothing on their own. Merging its release pull request tags
   `vX.Y.Z` and creates the GitHub release. The version is in `pyproject.toml`,
-  `src/tack/__init__.py` and `uv.lock`.
+  `src/tack/__init__.py`, `uv.lock` and the shipped plugin's
+  `src/tack/plugin/.claude-plugin/plugin.json`.
 - **PyPI.** The release workflow builds the sdist and wheel and uploads them
   by trusted publishing (no token) from a `pypi` environment.
 - **Homebrew.** It then pushes a formula to the tap, built from the PyPI sdist

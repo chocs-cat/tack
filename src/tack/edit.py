@@ -118,6 +118,32 @@ def add(
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
 
 
+def add_shipped(cfg: Config, *, dry_run: bool = False, now: datetime | None = None) -> Result:
+    """Add tack's own plugin as the source `tack`, then sync (design.md *The
+    shipped source*)."""
+    name = config.SHIPPED_PLUGIN
+    for s in cfg.sources:
+        if s.shipped:
+            raise UsageError(f"tack's own plugin is already source {s.name!r}")
+        if s.name == name:
+            raise UsageError(f"there is already a source named {name!r}; remove it first")
+
+    fields: dict[str, Any] = {"name": name, "shipped": True}
+    file = cfg.manifest or cfg.paths.manifest
+    text = file.read_text(encoding="utf-8") if cfg.manifest else ""
+    expected = copy.deepcopy(tomllib.loads(text))
+    expected.setdefault("source", []).append(fields)
+    new_text = _checked(append_source(text, _table(fields)), expected, file)
+    new_cfg = config.parse(expected, file, cfg.paths)
+    src = next(s for s in new_cfg.sources if s.name == name)
+
+    if refusals := _refusals(new_cfg, src, dry_run=dry_run):
+        raise UsageError(f"can't add {name}: " + "; ".join(refusals))
+    result = Result(dry_run)
+    _write(cfg, file, new_text, result)
+    return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now))
+
+
 def _refusals(cfg: Config, src: Source, *, dry_run: bool) -> list[str]:
     """What makes a new source unfit to add: its skills, unless it takes none
     (only plugins), then its plugins. A git source's dry run checks neither:

@@ -10,7 +10,8 @@ failure forms (Claude Code's JSON `message` and `failureCode`, Codex's
 `Error:` line), Claude Code's `marketplace remove` uninstalling and Codex's
 not, Codex's `plugin list` hiding a plugin whose catalog entry or
 marketplace is gone and listing it again once the marketplace is registered
-again (DEC-14), a second directory under a registered name (Claude Code
+again (DEC-14), `plugin add` turning a disabled
+plugin back on, a second directory under a registered name (Claude Code
 repoints the name, Codex refuses), and Codex reading its own catalog before
 Claude Code's. Claude Code lists the plugins it ships (`<name>@builtin`) even in
 a fresh HOME: their `scope` and `enabled` are checked, and the other checks
@@ -291,6 +292,24 @@ def codex_facts(a: Agent, mkt: Path) -> None:
         has(f"add {n}", out, {"pluginId": lambda v, n=n: v == f"{n}@tack", "version": is_str,
                               "installedPath": is_str})  # fmt: skip
     a.fails_with_error_line("add a missing plugin", "add", "nope@tack")
+    # There is no command to disable one, so turn it off as the user would.
+    path = a.home / ".codex" / "config.toml"
+    on = '[plugins."foo@tack"]\nenabled = true\n'
+    config = codex_config(a)
+    check("config.toml has foo@tack turned on", on in config, config)
+    if on in config:
+        path.write_text(config.replace(on, on.replace("true", "false")))
+
+    def foo_enabled(label: str) -> Any:
+        listed = a.json(label, "list")
+        entries = listed.get("installed") if isinstance(listed, dict) else None
+        return next((p.get("enabled") for p in entries or [] if p.get("name") == "foo"), None)
+
+    got = foo_enabled("list with foo turned off")
+    check("list shows foo@tack disabled", got is False, got)
+    a.json("add foo while it is off", "add", "foo@tack")
+    got = foo_enabled("list after adding it again")
+    check("add turns a disabled plugin back on", got is True, got)
     listed = a.json("list", "list")
     installed = listed.get("installed") if isinstance(listed, dict) else None
     by_id = {p.get("pluginId"): p for p in installed or [] if isinstance(p, dict)}

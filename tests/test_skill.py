@@ -1,4 +1,4 @@
-"""The agent skills tack ships in `skills/`."""
+"""The agent skills tack ships, in the plugin its package carries."""
 
 from __future__ import annotations
 
@@ -8,10 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from tack import sources
 from tack.cli import build_parser
 from tack.doctor.skills import frontmatter, skill_problem
 
-SKILLS = Path(__file__).parent.parent / "skills"
+SKILLS = sources.SHIPPED / "skills"
 ALL = sorted(p for p in SKILLS.iterdir() if p.is_dir())
 
 

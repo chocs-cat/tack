@@ -20,6 +20,7 @@
       "package-name": "tack-agents",
       "extra-files": [
         { "type": "generic", "path": "src/tack/__init__.py" },
+        { "type": "json", "path": "src/tack/plugin/.claude-plugin/plugin.json", "jsonpath": "$.version" },
         {
           "type": "toml",
           "path": "uv.lock",
