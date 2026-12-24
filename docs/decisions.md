@@ -290,7 +290,11 @@ conventions `doctor` checks.
 Changed 2026-10: the skill creates no decision log, because one belongs to a
 workflow that uses it (DEC-30).
 
-*Where:* design.md, *The agent skills*.
+Changed 2026-12: both skills are deployed as one plugin that tack's package
+carries (DEC-34), because skills pinned to a commit of the repository didn't
+follow the installed tack.
+
+*Where:* design.md, *tack's own plugin*.
 
 ## DEC-25: tack runs the agents' CLIs in a session of their own (2026-10)
 
@@ -384,7 +388,7 @@ The alternatives: keeping the log here, where it was the one part of the skill
 `doctor` does not check, and moving it to a repository-setup skill as an
 optional piece, which would have repeated what the relay's setup already does.
 
-*Where:* design.md, *The agent skills*; `skills/instructions-setup/SKILL.md`.
+*Where:* design.md, *tack's own plugin*; the `instructions-setup` skill.
 
 ## DEC-31: An empty `harnesses` list is a configuration error (2026-12)
 
@@ -431,3 +435,51 @@ risks dropping some; and syncing after each change as `add` and `remove` do,
 which would still leave a new `ref` waiting for `tack update`.
 
 *Where:* design.md, *Settings*, *The TUI*.
+
+## DEC-34: tack ships its agent plugin, and the manifest turns it on (2026-12)
+
+tack's package carries its own skills as one plugin, `tack`, and a source of
+its own kind, `shipped = true`, deploys it. It has no pin: it is whatever the
+running tack carries, and tack refreshes it after an upgrade without asking,
+because skills that describe another version's commands mislead the agents. The
+TUI and interactive commands offer it once; a yes writes the entry. So the
+manifest still says everything tack deploys (principle 4), the yes travels to
+the user's other machines, and the plugin is removed like any source.
+
+The alternatives: asking on each machine and keeping the answer out of the
+manifest, which would deploy something no source accounts for; and installing
+it without asking unless a setting says no, which would also do that to people
+who never chose it. Keeping the repository as a pinned source was what this
+replaces: the skills followed the pin, not the installed tack. The cost is that
+a tack too old to know `shipped` refuses the manifest.
+
+*Where:* design.md, *tack's own plugin*.
+
+## DEC-35: A manifest that takes tack's skills from GitHub is switched without asking (2026-12)
+
+A source that is tack's GitHub repository becomes the shipped source the first
+time the TUI or an interactive command runs, with one line saying so. This is
+the one time tack edits the manifest and lockfile without a confirmation: the
+user already chose these skills, and until the switch they would stay at an old
+pin and describe an older tack. A source narrowed to one of the two skills gets
+the whole plugin.
+
+The alternatives: showing the change and waiting for a yes, which leaves the
+skills stale until the answer; and leaving the entry with a `doctor` finding,
+which most users would never see.
+
+*Where:* design.md, *Offering, switching and refreshing*.
+
+## DEC-36: tack notices its own releases and upgrades itself with `tack upgrade` (2026-12)
+
+tack looks for its own new releases at most once a day, shows a notice rather
+than a question, and upgrades only when asked, with the tool that installed it.
+Looking is on by default, and `[upgrade] check = false` turns it off. This
+follows corral, a sibling tool, so the two behave alike.
+
+The command is `tack upgrade`, one word from `tack update`, which moves the
+pins of sources. Homebrew users know the same pair, and each command's help
+points to the other. `tack self-upgrade` couldn't be mistaken for `update`, but
+is longer and differs from corral.
+
+*Where:* design.md, *Upgrading tack*.
