@@ -12,7 +12,9 @@ not, Codex's `plugin list` hiding a plugin whose catalog entry or
 marketplace is gone and listing it again once the marketplace is registered
 again (DEC-14), a second directory under a registered name (Claude Code
 repoints the name, Codex refuses), and Codex reading its own catalog before
-Claude Code's.
+Claude Code's. Claude Code lists the plugins it ships (`<name>@builtin`) even in
+a fresh HOME: their `scope` and `enabled` are checked, and the other checks
+leave them out.
 
 It also verifies the project plugin facts `doctor`'s `plugin-one-harness`
 rests on: Claude Code's `plugin install --scope project` setting the plugin
@@ -126,6 +128,23 @@ def is_bool(v: Any) -> bool:
     return isinstance(v, bool)
 
 
+def own(plugins: Any) -> list[Any]:
+    """The entries of Claude Code's `plugin list` for the plugins it ships."""
+    return [
+        p
+        for p in (plugins if isinstance(plugins, list) else [])
+        if isinstance(p, dict) and str(p.get("id")).endswith("@builtin")
+    ]
+
+
+def without_own(plugins: Any) -> Any:
+    """`plugin list` without them; anything but a list as it is, for the check to fail on."""
+    if not isinstance(plugins, list):
+        return plugins
+    shipped = own(plugins)
+    return [p for p in plugins if p not in shipped]
+
+
 def marketplace(root: Path, names: list[str]) -> None:
     entries = [
         {"name": n, "source": f"./plugins/{n}", "description": f"The {n} plugin"} for n in names
@@ -148,7 +167,11 @@ def claude_facts(a: Agent, mkt: Path) -> None:
     check(
         "marketplace list is [] at first", a.json("marketplace list", "marketplace", "list") == []
     )
-    check("plugin list is [] at first", a.json("list", "list") == [])
+    listed = a.json("list", "list")
+    rest = without_own(listed)
+    check("plugin list has only Claude Code's own plugins at first", rest == [], rest)
+    for p in own(listed):
+        has(f"list entry {p['id']}", p, {"scope": lambda v: v == "user", "enabled": is_bool})
     for label in ("marketplace add", "marketplace add again"):
         out = a.json(label, "marketplace", "add", str(mkt), "--scope", "user")
         has(f"{label}: outcome ok", out, {"outcome": lambda v: v == "ok", "message": is_str})
@@ -186,7 +209,7 @@ def claude_facts(a: Agent, mkt: Path) -> None:
          "failureCode": lambda v: v == "not_found"},
     )  # fmt: skip
     a.json("disable bar", "disable", "bar@tack", "--scope", "user")
-    plugins = a.json("list", "list")
+    plugins = without_own(a.json("list", "list"))
     by_id = {p.get("id"): p for p in plugins or [] if isinstance(p, dict)}
     check("list shows foo@tack and bar@tack", set(by_id) == {"foo@tack", "bar@tack"}, by_id)
     for pid, enabled in (("foo@tack", True), ("bar@tack", False)):
@@ -208,7 +231,8 @@ def claude_facts(a: Agent, mkt: Path) -> None:
     has("uninstall again: not_installed", out, {"failureCode": lambda v: v == "not_installed"})
     out = a.json("marketplace remove", "marketplace", "remove", "tack", "--scope", "user")
     has("marketplace remove: outcome ok", out, {"outcome": lambda v: v == "ok"})
-    check("marketplace remove uninstalled foo", a.json("list", "list") == [])
+    rest = without_own(a.json("list", "list"))
+    check("marketplace remove uninstalled foo", rest == [], rest)
     out = a.json(
         "marketplace remove again", "marketplace", "remove", "tack", "--scope", "user", code=1
     )
