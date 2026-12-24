@@ -245,8 +245,9 @@ configuration error.
 ### Writing the manifest
 
 tack edits `tack.toml` only through `add`/`remove`, `config set`/`unset` and
-the TUI's Settings, and as text, so comments and layout survive: every line it isn't changing stays as
-it was, and a removed source takes the comment lines directly above it along.
+the TUI's Settings, and as text, so comments and layout survive: every line it
+isn't changing stays as it was, and a removed source takes the comment lines
+directly above it along.
 A key that is absent and set to its default stays absent. The edit is kept
 only if the new text parses to the old manifest with exactly those changes;
 otherwise tack writes nothing and asks for the change to be made by hand (exit
@@ -390,7 +391,8 @@ source's directory is never touched.
 ### Settings
 
 `tack config` reads and changes the manifest's settings, the same ones as the
-TUI's Settings (DEC-33). Everything else in the manifest is edited by hand.
+TUI's Settings (DEC-33). `add` and `remove` change which sources there are;
+everything else in the manifest is edited by hand.
 
 | Key | Value |
 |---|---|
