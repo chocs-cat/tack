@@ -17,15 +17,16 @@ structure. Choices that had real alternatives are in
 7. [Commands](#commands)
 8. [Ownership and conflicts](#ownership-and-conflicts)
 9. [Plugins](#plugins)
-10. [Auto-commit](#auto-commit)
-11. [`doctor` checks](#doctor-checks)
-12. [Scaffolding](#scaffolding)
-13. [The TUI](#the-tui)
-14. [The agent skills](#the-agent-skills)
-15. [Releasing](#releasing)
-16. [Harness facts tack relies on](#harness-facts-tack-relies-on)
-17. [Implementation](#implementation)
-18. [Open questions](#open-questions)
+10. [tack's own plugin](#tacks-own-plugin)
+11. [Auto-commit](#auto-commit)
+12. [`doctor` checks](#doctor-checks)
+13. [Scaffolding](#scaffolding)
+14. [The TUI](#the-tui)
+15. [Upgrading tack](#upgrading-tack)
+16. [Releasing](#releasing)
+17. [Harness facts tack relies on](#harness-facts-tack-relies-on)
+18. [Implementation](#implementation)
+19. [Open questions](#open-questions)
 
 ## What tack is
 
@@ -77,6 +78,7 @@ It does three jobs:
    same way. Adding a private skills repo later is one more entry.
 3. **Nothing changes under you.** Git sources are pinned in a lockfile; an
    upstream change arrives only through `tack update`, after you have seen it.
+   tack's own plugin is the exception: it follows the tack you run (DEC-34).
 4. **tack only touches what it owns.** It never overwrites or deletes a path it
    did not create, and never edits a project repository on its own.
 5. **One writer per file.** Where another program owns a file, tack stays out
@@ -91,7 +93,7 @@ It does three jobs:
 | Term | Meaning |
 |---|---|
 | **Harness** | A coding agent tack deploys to. Built in: `claude-code`, `codex`. Each has a user skills directory, a project skills directory, a user instructions file, and hook files. |
-| **Source** | Where skills (and plugins) come from: a `path` (a local checkout, linked in place) or a `git` repository (cloned by tack, pinned to a commit). |
+| **Source** | Where skills (and plugins) come from: a `path` (a local checkout, linked in place) or a `git` repository (cloned by tack, pinned to a commit). One more kind, the *shipped* source, is [tack's own plugin](#tacks-own-plugin). |
 | **Skill** | A directory containing `SKILL.md`, found inside a source's skills directory (`skills/` by default). Its directory name is its name. |
 | **Deployment** | A symlink `<harness skills dir>/<name> → <skill directory>`. |
 | **Plugin** | A bundle an agent installs as one unit (skills, commands, agents, hooks, MCP servers…), listed in a source's *catalog*: its marketplace file. Its name is its catalog entry's name. |
@@ -112,6 +114,7 @@ tack follows the XDG base directory spec, with the usual fallbacks.
 | tack's marketplace | `$XDG_DATA_HOME/tack/marketplace/` | `TACK_DATA` |
 | Plugins from other repositories | `$XDG_DATA_HOME/tack/plugins/<source>/<plugin>/` | `TACK_DATA` |
 | Ownership record | `$XDG_STATE_HOME/tack/state.json` (`~/.local/state/tack/…`) | `TACK_STATE` |
+| When tack last offered its plugin, and last looked for a release and what it found | beside the ownership record | `TACK_STATE` |
 
 Checkouts live under *data*, not *cache*: deployed links point into them, so
 deleting them breaks skills. The same goes for tack's marketplace: Claude Code
@@ -189,8 +192,9 @@ Paths expand `~`, and a relative path is relative to the manifest's directory.
 | Field | Applies to | Default | Meaning |
 |---|---|---|---|
 | `name` | all | required | Identifier used in the lockfile, the checkout path, and commands. Unique. |
-| `path` | path | — | A local directory, linked in place. Exactly one of `path`/`git`. `~` expands; a relative path is relative to the manifest's directory. |
+| `path` | path | — | A local directory, linked in place. Exactly one of `path`/`git`/`shipped`. `~` expands; a relative path is relative to the manifest's directory. |
 | `git` | git | — | A clone URL. |
+| `shipped` | shipped | — | `true`: the plugin this tack carries. Takes only `name` and `harnesses` beside it, and at most one source has it; see [tack's own plugin](#tacks-own-plugin). |
 | `ref` | git | the remote's default branch | The branch or tag `update` follows. |
 | `subdir` | all | `skills` | Where the skill directories are, relative to the source root. |
 | `skills` | all | `"*"` | Which skills to deploy: `"*"`, or a list. A list entry is a name, or `{ name = "…", harnesses = ["claude-code"] }` to limit that skill. A source with `skills = []` needs no skills directory: it is missing (a `status` state, a `doctor` finding, a source `sync` holds) only when its root isn't there. |
@@ -242,10 +246,18 @@ configuration error.
 |---|---|---|
 | `group_by_source` | `true` | Whether the Skills & Plugins tab opens grouped by source (see [The TUI](#the-tui)). |
 
+### Plugin and upgrade fields
+
+| Field | Default | Meaning |
+|---|---|---|
+| `[plugin] offer` | `true` | Whether tack offers [its own plugin](#tacks-own-plugin) when the manifest doesn't have it. |
+| `[upgrade] check` | `true` | Whether tack looks for its own [new releases](#upgrading-tack) by itself. |
+
 ### Writing the manifest
 
-tack edits `tack.toml` only through `add`/`remove`, `config set`/`unset` and
-the TUI's Settings, and as text, so comments and layout survive: every line it
+tack edits `tack.toml` only through `add`/`remove`, `config set`/`unset`, the
+TUI's Settings, and the offer of [its own plugin](#tacks-own-plugin) and the
+switch to it, and as text, so comments and layout survive: every line it
 isn't changing stays as it was, and a removed source takes the comment lines
 directly above it along.
 A key that is absent and set to its default stays absent. The edit is kept
@@ -282,7 +294,8 @@ locked = 2026-09-27T12:00:00Z
   entry, `sync` refuses that source until `tack update <source>` re-pins it.
 - `sync` never drops an entry, so a source commented out and later restored
   comes back at the same pin; `tack remove` drops it.
-- `path` sources are not locked: they are whatever is checked out.
+- `path` sources are not locked: they are whatever is checked out. Nor is the
+  shipped source, which is whatever the running tack carries.
 - Plugins add no entries. A plugin inside a source is pinned with
   it, and one from another repository is pinned by the commit its catalog
   names at the source's pin (DEC-4).
@@ -306,12 +319,14 @@ partial failure, `2` usage or configuration error.
 | `tack outdated [SOURCE…] [--diff]` | Fetch each git source's `ref` and show how far its pin is behind: commits, and which *selected* skills changed. `--diff` prints the diff limited to those skills. |
 | `tack update [SOURCE…] [--dry-run] [--no-commit]` | Move pins to the current tip of `ref`, write the lock, then `sync`. |
 | `tack add GIT_URL\|PATH [--name N] [--skill S…] [--plugin P…] [--ref R] [--subdir D] [--dry-run] [--no-commit]` | Add a source to the manifest (then `sync`). |
+| `tack add --shipped [--dry-run] [--no-commit]` | Add [tack's own plugin](#tacks-own-plugin) to the manifest (then `sync`). |
 | `tack remove SOURCE [--dry-run] [--no-commit]` | Remove a source from the manifest and its links (then `sync`). |
 | `tack config get [KEY]` | One setting's value, or every setting's; see [Settings](#settings). Read-only. |
 | `tack config set KEY VALUE… [--dry-run]`, `tack config set KEY [--add VALUE…] [--remove VALUE…] [--dry-run]` | Change a setting in the manifest. Doesn't sync. |
 | `tack config unset KEY [--dry-run]` | Put a setting back to its default. Doesn't sync. |
 | `tack doctor [PATH…] [--global-only\|--projects-only]` | Audit; see [`doctor` checks](#doctor-checks). Read-only. |
 | `tack scaffold FIX PATH [--from HARNESS] [--dry-run] [--no-commit]` | Apply one `doctor` fix to one project; see [Scaffolding](#scaffolding). |
+| `tack upgrade [--dry-run]` | Upgrade tack itself; see [Upgrading tack](#upgrading-tack). `update` is the one that moves sources' pins. |
 | `tack` (no arguments, in a terminal) | Launch the TUI; see [The TUI](#the-tui). |
 
 `sync`, `update`, `add`, `remove` and `scaffold` also commit pending edits to
@@ -327,7 +342,7 @@ manifest and lock in place, `tack sync`.
 
 ### Tracking upstream
 
-Only git sources are tracked; naming a `path` source, or a name the manifest
+Only git sources are tracked; naming a `path` source, the shipped one, or a name the manifest
 doesn't have, to `outdated` or `update` is a usage error. With no names, both
 take every git source.
 
@@ -397,7 +412,7 @@ everything else in the manifest is edited by hand.
 | Key | Value |
 |---|---|
 | `after_save` | a string |
-| `tui.group_by_source` | `true` or `false` |
+| `tui.group_by_source`, `plugin.offer`, `upgrade.check` | `true` or `false` |
 | `projects.roots`, `projects.exclude` | a list of paths |
 | `projects.owners` | a list |
 | `harness.<name>.ignore` | a list: the manifest's own entries, without the built-in ones |
@@ -559,7 +574,9 @@ agent. In each harness:
    after registering there `sync` reads it again if the record lists any; a
    dry run takes the recorded ones as installed.
 3. **Reinstall** in Codex each plugin whose files changed since tack installed
-   it there: Codex keeps a copy of its own and doesn't refresh it. Claude Code
+   it there: Codex keeps a copy of its own and doesn't refresh it. One turned
+   off in Codex waits until the user turns it on, because reinstalling would
+   (DEC-5). Claude Code
    loads tack's copy in place, so there is nothing to run. Either agent picks
    up a change at its next session.
 4. **Uninstall** each of tack's plugins (listed by the agent or the record)
@@ -707,6 +724,89 @@ changed plugin, sorted by name, with `name`, `change` and `version` (`{"from":
 …, "to": …}`, either null); and `plugins_error`, why its plugins couldn't be
 compared, or null. Each commit has `plugins` beside `skills`, the selected
 plugins it touches, sorted.
+
+## tack's own plugin
+
+tack's package carries one agent plugin, `tack`, which holds tack's own
+skills. They describe the CLI, so they come from the same build as the CLI and
+nothing is downloaded (DEC-34):
+
+- **`tack`** teaches coding agents to run tack for the user: the `--json` CLI
+  rather than the TUI, and a dry run shown before every change.
+- **`instructions-setup`** sets up, or reorganizes, a project's agent
+  instructions in the layout `doctor` audits: `AGENTS.md` as the one
+  instructions file, `CLAUDE.md` importing it, project skills in
+  `.agents/skills` behind a `.claude/skills` link, and a git-ignored
+  `CLAUDE.local.md` for one machine's notes. It uses `tack scaffold` and `tack
+  doctor` when `tack` is on `PATH` and makes the same moves by hand otherwise.
+  It never drops a rule silently. It creates no decision log (DEC-30), and
+  other repository conventions (releases, issues, CI) are out of its scope.
+
+Both are generic like tack (DEC-24). Every skill in the plugin must pass
+`bad-skill`, and every `tack` command in its shell blocks must parse with
+tack's own argument parser, so a renamed command or flag fails CI until the
+skills follow. The repository itself is no longer meant as a source: its
+skills can describe commands no release has.
+
+### The shipped source
+
+```toml
+[[source]]
+name = "tack"
+shipped = true
+```
+
+This entry deploys the plugin through tack's marketplace like any other, as
+`tack@tack`, and shows among the sources in `status` and the TUI with tack's
+own version instead of a pin. It differs from other sources in three ways:
+
+- It has no lock entry, and `outdated` and `update` don't take it: upgrading
+  tack is what updates it.
+- An agent that isn't installed is passed over, not a problem, unless the
+  entry's `harnesses` names it. So one manifest suits a machine with one agent.
+  As for any plugin, `harnesses` must include one that takes plugins (DEC-10).
+- `status --json` gives its `kind` as `shipped` and adds `version`.
+
+A tack older than this kind of source refuses the manifest, as it does any key
+it doesn't know, so machines sharing one manifest need to be upgraded together.
+
+### Offering, switching and refreshing
+
+The *automatic path* runs when the TUI starts and before a command run
+interactively: with stdin, stdout and stderr all terminals, and without
+`--json` or `--dry-run`. It touches tack's own plugin and nothing else, never
+syncs other sources and never auto-commits. A script or an agent driving tack
+never triggers it; there, `tack sync` deploys the plugin as it does any other.
+
+- **Offer.** With no shipped source in the manifest, tack asks: install, not
+  now, or don't ask again. Install adds the entry and deploys the plugin.
+  Don't ask again sets `[plugin] offer = false`, and so does `tack remove` of
+  the shipped source. A command asks at most once a day, the TUI at each start.
+  tack doesn't ask when neither agent is installed, or when another source
+  already deploys a skill or plugin named `tack`, such as a contributor's
+  checkout.
+- **Switch.** A git source that is tack's own GitHub repository is replaced by
+  the shipped source without asking, and one line says so (DEC-35). The new
+  entry takes the old one's place, name and source-level `harnesses`. The
+  plugin is installed first, in at least one agent and in every installed one
+  the source targets; only then are the manifest and lockfile written and the
+  old links and checkout removed, as `remove` does. A failure leaves the old
+  source as it was. A source that also targets a harness that takes no plugins
+  is left alone, since the switch would take the skills away there. `offer`
+  doesn't matter here.
+- **Refresh.** When tack's copy of the plugin, or Codex's, isn't what this tack
+  carries, tack brings it up to date without asking. The files are compared,
+  not only the version. A plugin turned off in an agent stays off.
+
+One tack keeps the plugin up to date: the one that last deployed it, which the
+ownership record names. Another, such as a checkout tried once, leaves it alone
+on the automatic path unless the first is gone; its own `tack sync` takes the
+plugin over. Otherwise two versions would keep replacing each other's skills.
+
+A failure on the automatic path is one line on stderr, or a notification in the
+TUI. The command then runs on with its exit code unchanged, and tack tries
+again at the next run. Every write of the manifest or lockfile here runs
+`after_save`, as always.
 
 ## Auto-commit
 
@@ -923,9 +1023,11 @@ The app never moves you to another tab. The audit and the upstream fetch
 tab as they finish; each run lists each agent's plugins once.
 
 **Actions.** The app changes nothing the CLI can't: it syncs, updates, adds
-and removes sources, applies `doctor`'s fixes, and edits settings. Every
+and removes sources, applies `doctor`'s fixes, edits settings, and
+[upgrades tack](#upgrading-tack). Every
 action first shows its dry run, auto-commit included, and does nothing until
-you confirm. Opening the app commits nothing. An action waits for a running
+you confirm. Opening the app commits nothing, and changes nothing but
+[tack's own plugin](#offering-switching-and-refreshing). An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,
 which moves no checkout, but never cuts an action short; an action still
 waiting for the fetch doesn't start (DEC-29). Refreshing stops a running fetch
@@ -936,28 +1038,40 @@ the same way, so the new one need not wait for it.
 until you confirm. Skill and plugin selections, `ignore_marketplaces`, harness
 paths and new harnesses are edited by hand.
 
-## The agent skills
+## Upgrading tack
 
-tack ships two skills of its own, in `skills/`, generic like tack and
-versioned with the code (DEC-24):
+tack looks for a newer release of itself, says so, and upgrades only when the
+user asks (DEC-36).
 
-- **`tack`** teaches coding agents to run tack for the user: the `--json` CLI
-  rather than the TUI, and a dry run shown before every change.
-- **`instructions-setup`** sets up, or reorganizes, a project's agent
-  instructions in the layout `doctor` audits: `AGENTS.md` as the one
-  instructions file, `CLAUDE.md` importing it, project skills in
-  `.agents/skills` behind a `.claude/skills` link, and a git-ignored
-  `CLAUDE.local.md` for one machine's notes. It uses `tack scaffold` and `tack
-  doctor` when `tack` is on `PATH` and makes the same moves by hand otherwise.
-  It never drops a rule silently. It creates no decision log (DEC-30), and
-  other repository conventions (releases, issues, CI) are out of its scope.
+- **The notice.** The TUI shows a notification at start and a lasting mark on
+  the main screen; an interactive command (as on the
+  [automatic path](#offering-switching-and-refreshing)) prints one line on
+  stderr, at most once a day. Neither asks anything. A `--json` or non-terminal
+  run neither looks nor says anything.
+- **The look** happens at most once a day for the TUI and the command line
+  together, in the background, and delays nothing. What it found is kept, so a
+  later start shows it without looking again. A look that fails says nothing.
+  `[upgrade] check = false` turns looking off; `tack upgrade` still works and
+  always looks.
+- **How tack was installed** decides both where it looks and how it upgrades:
+  Homebrew goes by the formula in tack's tap, refreshed first; uv, pipx and pip
+  by PyPI, leaving out releases that were yanked or need a newer Python than
+  the install has. So tack never names a version the upgrade can't get yet. An
+  editable or source install, or one tack can't tell, gets no notice.
+- **`tack upgrade`** upgrades at once; `--dry-run` shows the commands. `--json`
+  gives `{action, commands, before, after, latest, via, error}`, where `action`
+  is `upgraded`, `current`, `planned`, `failed` or `unsupported`. It exits `1`
+  when the upgrade fails, when this install can't be upgraded (saying why), or
+  when the old version is still in place afterwards.
+- **From the TUI**, the upgrade shows its commands and runs once confirmed, like
+  every action, and not while another action runs. The TUI then restarts itself
+  as the new version, with the same manifest; a failed upgrade doesn't restart
+  it.
+- **tack's plugin follows** on the next interactive run or `sync`.
 
-The repository is itself a source, so `tack add
-https://github.com/chocs-cat/tack.git` deploys both like any other skill. They
-aren't deployed without a manifest entry: tack deploys only what the manifest
-selects (principle 4). Every skill under `skills/` must pass `bad-skill`, and
-every `tack` command in its shell blocks must parse with tack's own argument
-parser, so a renamed command or flag fails CI until the skills follow.
+The installer and the look never run in the user's current directory, whose
+files Python could import. The look sends nothing but the request, with tack's
+version as its user agent.
 
 ## Releasing
 
@@ -1066,7 +1180,9 @@ skills, and symlinked plugin directories:
   `~/.codex/plugins/cache/<m>/<p>/local/`, records `[plugins."<p>@<m>"]
   enabled = true`, and turns a Claude Code plugin's `commands/` into skills;
   it accepts a plugin with only `.claude-plugin/plugin.json`. Running `add`
-  again refreshes the copy; changing the plugin's files doesn't. `remove`
+  again refreshes the copy; changing the plugin's files doesn't. It also turns
+  a plugin the user disabled back on (checked 2026-12-24 against codex-cli
+  0.180.0, in a scratch `HOME`). `remove`
   succeeds whether or not the plugin is installed, and `marketplace remove`
   leaves the marketplace's plugins installed. Codex rewrites `config.toml`
   itself.
@@ -1195,7 +1311,8 @@ codex-cli 0.160.1 as above, all but the stdin wait:
 - Nothing in the test suite touches the real home directory, and no test runs
   a real agent: stand-in `claude` and `codex` executables, first on `PATH`,
   behave as [Harness facts](#harness-facts-tack-relies-on) describes, and any
-  real ones further along it are hidden.
+  real ones further along it are hidden. Nor does any reach the network or run
+  a real installer.
 
 ## Open questions
 
