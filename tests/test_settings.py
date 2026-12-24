@@ -1,0 +1,208 @@
+"""`tack config` (design.md *Settings*, DEC-33), through the CLI."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tack.cli import main
+from tests.helpers import link, load, skill, tree, write
+
+MANIFEST = """\
+# How it gets back to my dotfiles.
+after_save = "true"
+
+[projects]
+roots = ["~/Code", "../work"]   # mine
+
+[harness.codex]
+ignore = ["theirs"]
+
+[[source]]
+name = "mine"
+path = "~/mine"
+
+[[source]]
+name = "v.endor"
+git = "https://example.com/vendor.git"
+ref = "main"
+"""
+
+
+@pytest.fixture
+def file(home: Path) -> Path:
+    return write(home / ".config" / "tack" / "tack.toml", MANIFEST)
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    code = main(["config", *argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def data(file: Path) -> dict[str, Any]:
+    return tomllib.loads(file.read_text())
+
+
+def test_get_prints_the_bare_value(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for key, text in {
+        "after_save": "true\n",
+        "tui.group_by_source": "true\n",
+        "projects.roots": "~/Code\n../work\n",
+        "projects.owners": "",
+        "harness.codex.ignore": "theirs\n",
+        "harness.claude-code.ignore": "",  # not the built-in entries
+        "source.v.endor.ref": "main\n",
+        "source.mine.subdir": "skills\n",
+        "source.mine.harnesses": "claude-code\ncodex\n",
+        "source.mine.autopush": "false\n",
+    }.items():
+        assert run(capsys, "get", key) == (0, text, ""), key
+
+
+def test_get_json(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _, out, _ = run(capsys, "get", "source.v.endor.ref", "--json")
+    assert json.loads(out) == {"key": "source.v.endor.ref", "value": "main", "set": True}
+    _, out, _ = run(capsys, "get", "--json")
+    every = {s["key"]: (s["value"], s["set"]) for s in json.loads(out)["settings"]}
+    assert every == {
+        "after_save": ("true", True),
+        "tui.group_by_source": (True, False),
+        "projects.roots": (["~/Code", "../work"], True),
+        "projects.exclude": ([], False),
+        "projects.owners": ([], False),
+        "harness.claude-code.ignore": ([], False),
+        "harness.codex.ignore": (["theirs"], True),
+        "source.mine.subdir": ("skills", False),
+        "source.mine.harnesses": (["claude-code", "codex"], False),
+        "source.mine.autocommit": (False, False),
+        "source.mine.autopush": (False, False),
+        "source.v.endor.ref": ("main", True),
+        "source.v.endor.subdir": ("skills", False),
+        "source.v.endor.harnesses": (["claude-code", "codex"], False),
+    }
+    code, out, _ = run(capsys, "get")
+    assert code == 0
+    assert len(out.splitlines()) == len(every)
+
+
+def test_without_a_manifest(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Defaults are read, putting one back writes nothing, and a change
+    creates the file."""
+    file = home / ".config" / "tack" / "tack.toml"
+    _, out, _ = run(capsys, "get", "after_save", "--json")
+    assert json.loads(out) == {"key": "after_save", "value": None, "set": False}
+    assert run(capsys, "unset", "projects.roots")[0] == 0
+    assert run(capsys, "set", "tui.group_by_source", "true")[0] == 0
+    assert not file.exists()
+    assert run(capsys, "set", "projects.owners", "me", "you")[0] == 0
+    assert file.read_text() == '[projects]\nowners = ["me", "you"]\n'
+
+
+def test_set_changes_only_its_line(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = run(capsys, "set", "source.v.endor.ref", "v2", "--dry-run", "--json")
+    dry = json.loads(out)
+    assert code == 0
+    assert file.read_text() == MANIFEST
+    assert set(dry) == {"dry_run", "changes", "problems", "notes"}
+    assert '-ref = "main"\n+ref = "v2"\n' in dry["changes"][0]["diff"]
+    assert "tack update v.endor" in dry["notes"][0]["message"]
+    assert run(capsys, "set", "source.v.endor.ref", "v2")[0] == 0
+    assert file.read_text() == MANIFEST.replace('"main"', '"v2"')
+
+
+def test_a_list_is_replaced_or_edited(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def owners(*argv: str) -> Any:
+        assert run(capsys, "set", "projects.owners", *argv)[0] == 0
+        return data(file)["projects"].get("owners")
+
+    assert owners("a", "b", "a") == ["a", "b"]
+    assert owners("--add", "c", "a", "--remove", "b", "z") == ["a", "c"]
+    before = file.read_text()
+    assert owners("--add", "a", "--remove", "z") == ["a", "c"]
+    assert file.read_text() == before
+    assert owners("--remove", "a", "c") is None  # back at the default
+
+
+def test_harnesses_start_from_every_harness(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    key = "source.mine.harnesses"
+    assert run(capsys, "set", key, "--remove", "codex")[0] == 0
+    assert data(file)["source"][0]["harnesses"] == ["claude-code"]
+    assert run(capsys, "set", key, "codex", "claude-code")[0] == 0  # all, in any order
+    assert file.read_text() == MANIFEST
+
+
+def test_paths(
+    file: Path, home: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read from the current directory, written with `~`, and matched by the
+    directory they name: `../work` is relative to the manifest's."""
+    here = home / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    key = "projects.roots"
+    assert run(capsys, "set", key, "--add", str(home / "Code"), str(home / ".config/work"))[0] == 0
+    assert file.read_text() == MANIFEST
+    assert run(capsys, "set", key, "--add", "sub", "/srv/x/", "--remove", "~/.config/work")[0] == 0
+    assert data(file)["projects"]["roots"] == ["~/Code", "~/here/sub", "/srv/x"]
+
+
+def test_unset(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, "unset", "source.v.endor.ref")[0] == 0
+    assert file.read_text() == MANIFEST.replace('ref = "main"\n', "")
+    before = file.read_text()
+    code, out, _ = run(capsys, "unset", "source.v.endor.ref", "--json")
+    assert (code, json.loads(out)["changes"], json.loads(out)["notes"]) == (0, [], [])
+    assert file.read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "why"),
+    [
+        (["get", "projects"], "isn't a setting"),
+        (["get", "source.mine.skills"], "isn't a setting"),
+        (["get", "source.gone.ref"], "no source named 'gone'"),
+        (["get", "harness.gone.ignore"], "no harness named 'gone'"),
+        (["get", "source.mine.ref"], "is a path source"),
+        (["set", "source.v.endor.autocommit", "true"], "is a git source"),
+        (["set", "source.mine.autopush", "true"], "needs autocommit"),
+        (["set", "source.mine.autocommit", "yes"], "true or false"),
+        (["set", "source.mine.harnesses", "gone"], "no harness named 'gone'"),
+        (["set", "source.mine.harnesses", "--remove", "codex", "claude-code"], "at least one"),
+        (["set", "source.mine.subdir", "../x"], "inside the source"),
+        (["set", "source.mine.subdir", "a", "b"], "takes one value"),
+        (["set", "source.mine.subdir", "--add", "a"], "isn't a list"),
+        (["set", "projects.owners"], "needs a value"),
+        (["set", "projects.owners", "a", "--add", "b"], "not both"),
+        (["set", "projects.roots", ""], "can't be empty"),
+        (["set", "projects.roots", "~nosuchuser/x"], "~nosuchuser"),
+    ],
+)
+def test_refusals_write_nothing(
+    file: Path, capsys: pytest.CaptureFixture[str], argv: list[str], why: str
+) -> None:
+    code, out, err = run(capsys, *argv)
+    assert (code, out) == (2, "")
+    assert why in err
+    assert file.read_text() == MANIFEST
+
+
+def test_it_never_syncs(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Taking a harness from a source leaves its links, and the note says what
+    removes them; a setting that deploys nothing gets no note."""
+    a = skill(home / "mine" / "skills", "a")
+    load(home, '[[source]]\nname = "mine"\npath = "~/mine"\nautocommit = true\n')
+    for d in (".claude", ".agents"):
+        link(home / d / "skills" / "a", a)
+    before = {d: tree(home / d) for d in (".claude", ".agents", "mine")}
+    _, out, _ = run(capsys, "set", "source.mine.harnesses", "codex", "--json")
+    result = json.loads(out)
+    assert [c["action"] for c in result["changes"]] == ["write"]
+    assert [(n["source"], "tack sync" in n["message"]) for n in result["notes"]] == [("mine", True)]
+    _, out, _ = run(capsys, "set", "source.mine.autopush", "true", "--json")
+    assert json.loads(out)["notes"] == []
+    assert {d: tree(home / d) for d in before} == before

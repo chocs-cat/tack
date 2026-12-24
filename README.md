@@ -10,8 +10,8 @@ skills, and hooks.
 
 `tack sync` deploys skills and selected plugins from the manifest's sources,
 `tack status` shows which skills and plugins are where, `tack outdated` and
-`tack update` track upstream, `tack add` and `tack remove` edit the manifest,
-`tack doctor` audits, and `tack scaffold` applies the fixes it suggests. A
+`tack update` track upstream, `tack add`, `tack remove` and `tack config` edit
+the manifest, `tack doctor` audits, and `tack scaffold` applies the fixes it suggests. A
 `path` source with `autocommit = true` (and `autopush`) has its skill edits
 committed, and pushed, whenever a command that changes things runs. A bare
 `tack` opens a TUI over all of it: Skills & Plugins (grouped by source, and
@@ -56,6 +56,8 @@ tack status               # sources, pins, and where skills and plugins are depl
 tack outdated --diff      # what upstream changed in the skills and plugins you deploy
 tack update cloudflare    # take it: move the pin, then sync
 tack remove cloudflare    # its table, pin, links, checkout and plugin clones
+tack config get           # the manifest's settings, and which are defaults
+tack config set projects.roots --add ~/Code   # change one; `unset` restores its default
 tack doctor               # audit the harnesses and the projects under projects.roots
 tack doctor --json        # for scripts; exit 1 when there is an error or warning
 tack scaffold hooks ~/Code/app --dry-run   # the diff a doctor fix would make
@@ -222,6 +224,35 @@ two files and runs no agent, so it runs under `--projects-only` too. There
 is no `scaffold` fix: only you know the other agent's name for the
 marketplace. A settings file that can't be parsed is `unreadable-file`, and
 the project's plugin settings go unchecked until it is fixed.
+
+`tack config` reads and changes the settings the TUI's Settings screen
+edits; skill and plugin selections, `ignore_marketplaces`, harness paths and
+new harnesses are edited by hand.
+
+| Key | Value |
+|---|---|
+| `after_save` | A command run after tack writes the manifest or the lockfile; `{path}` is the file. |
+| `tui.group_by_source` | `true` or `false` |
+| `projects.roots`, `projects.exclude` | A list of paths. |
+| `projects.owners` | A list. |
+| `harness.<name>.ignore` | A list, without the built-in entries. |
+| `source.<name>.ref` | A string (git sources). |
+| `source.<name>.subdir` | A string. |
+| `source.<name>.harnesses` | A list of harnesses. |
+| `source.<name>.autocommit`, `source.<name>.autopush` | `true` or `false` (path sources). |
+
+`tack config get KEY` prints the bare value in effect, a list one entry per
+line; `--json` gives `{"key", "value", "set"}`, where `set` says whether the
+manifest has the key, and without a key `{"settings": […]}`. `tack config
+set KEY VALUE…` replaces the value, for a list with all the values given;
+`--add` and `--remove` change a list's entries instead. A path is relative to
+the current directory and written with `~` when it is under your home
+directory. `tack config unset KEY` removes the key, as does setting a value
+to its default. Both take `--dry-run`, which shows the manifest's diff, and
+refuse a value that would make the manifest invalid (exit `2`, nothing
+written). Neither syncs or auto-commits: when the change affects what is
+deployed, a note names the command that applies it, `tack sync`, or `tack
+update <source>` for a `ref`.
 
 Built-in harnesses need no table; `[harness.claude-code]` or
 `[harness.codex]` appears only to change a setting. Their

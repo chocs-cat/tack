@@ -1,6 +1,6 @@
 ---
 name: tack
-description: Manage agent skills and plugins and audit agent setup with the `tack` CLI — deploy skills and selected plugins to Claude Code and Codex from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, see which skills are deployed where, check what changed upstream and take it, and audit projects so both agents see the same instructions (AGENTS.md / CLAUDE.md), skills (.agents/skills / .claude/skills) and hooks. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, asks what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so Claude Code and Codex read the same instructions, skills and hooks.
+description: Manage agent skills and plugins and audit agent setup with the `tack` CLI — deploy skills and selected plugins to Claude Code and Codex from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, change a setting (project roots, a source's ref or harnesses, auto-commit), see which skills are deployed where, check what changed upstream and take it, and audit projects so both agents see the same instructions (AGENTS.md / CLAUDE.md), skills (.agents/skills / .claude/skills) and hooks. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, asks what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so Claude Code and Codex read the same instructions, skills and hooks.
 ---
 
 # tack
@@ -32,7 +32,7 @@ error (nothing was changed).
 
 | File | Where | Who writes it |
 |---|---|---|
-| Manifest `tack.toml` | `$TACK_CONFIG/tack.toml`, else `~/.config/tack/tack.toml` | the user, or `tack add`/`remove` |
+| Manifest `tack.toml` | `$TACK_CONFIG/tack.toml`, else `~/.config/tack/tack.toml` | the user, or `tack add`/`remove`/`config` |
 | Lockfile `tack.lock` | beside the manifest | tack only: never edit it |
 | Git checkouts | `$XDG_DATA_HOME/tack/sources/<source>/` (`~/.local/share/tack/…`) | tack only |
 | Plugin marketplace | `$XDG_DATA_HOME/tack/marketplace/` | tack only |
@@ -55,6 +55,7 @@ tack doctor --json            # audit the harnesses and the projects under [proj
 tack doctor --json ~/Code/app # audit one project (or search one directory)
 tack outdated --json          # how far each git source is behind upstream
 tack outdated SOURCE --diff   # the diff of the skills and plugins that changed
+tack config get --json        # the manifest's settings (value in effect; set: whether the manifest has the key)
 ```
 
 `status` lists each skill with `harnesses: {"claude-code": "linked", ...}`;
@@ -169,9 +170,38 @@ skill directories are committed. If the user is mid-edit and doesn't want
 that yet, pass `--no-commit` (or set `TACK_NO_COMMIT=1`). A dry run says what
 it would commit and push.
 
+### Changing settings
+
+```sh
+tack config get source.mine.harnesses          # one value, bare; a list one entry per line
+tack config set source.vendor.ref v2           # then `tack update vendor`
+tack config set projects.roots --add ~/Code --remove ~/Old   # change a list's entries
+tack config set source.mine.harnesses codex    # replace a list with the values given
+tack config unset projects.owners              # back to the default
+```
+
+The keys: `after_save` (a string); `tui.group_by_source` (`true` or
+`false`); `projects.roots`, `projects.exclude` and `projects.owners` (lists);
+`harness.<name>.ignore` (a list, without the built-in entries);
+`source.<name>.subdir` (a string) and `source.<name>.harnesses` (a list) for
+any source; `source.<name>.ref` (a string) for a git source; and
+`source.<name>.autocommit` and `source.<name>.autopush` (`true` or `false`;
+`autopush` needs `autocommit`) for a `path` source.
+
+`get --json` gives `{"key", "value", "set"}`, or `{"settings": [...]}` without
+a key. `set` and `unset` give a result shaped like `add`'s, with the
+manifest's `diff` in its change, and refuse (exit `2`, nothing written) an
+unknown key, one that doesn't apply to that kind of source, and a value that
+would make the manifest invalid. Adding an entry already there or removing one
+that isn't changes nothing. A path is relative to the current directory. **They
+never sync**: when the change affects what is deployed, `notes` names the
+command that applies it (`tack sync`, or `tack update SOURCE` for a `ref`).
+
 ### Editing the manifest by hand
 
-`add` and `remove` cover sources; for anything else, edit `tack.toml` and
+`add`, `remove` and `config` cover sources and settings; for anything else
+(skill and plugin selections, `ignore_marketplaces`, harness paths, new
+harnesses), edit `tack.toml` and
 then run `tack sync --dry-run`. The source fields, for a git source and a
 `path` source:
 
