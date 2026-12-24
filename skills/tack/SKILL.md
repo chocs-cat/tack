@@ -135,7 +135,8 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   After skills it copies selected plugins into tack's marketplace, registers
   it and installs `<name>@tack` through `claude plugin` and `codex plugin`.
   Changed files refresh the copy and reinstall in Codex; Claude Code loads
-  tack's copy in place. Deselected plugins are uninstalled. The `claude` or
+  tack's copy in place. One turned off in Codex is reinstalled only once the
+  user turns it on, since reinstalling would turn it on. Deselected plugins are uninstalled. The `claude` or
   `codex` executable is needed on `PATH` only when a selected plugin targets
   that agent: a missing CLI or failed command is an `agent` problem (exit
   `1`), and the other plugins and skills carry on. A dry run runs only the

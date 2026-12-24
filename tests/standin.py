@@ -11,7 +11,8 @@ tack doesn't know it is under test.
 The quirks it copies, each pinned by a test in `tests/test_agents.py`:
 Claude Code fails with a JSON object on stdout (and `✘ …` on stderr), Codex
 with `Error: …` on stderr and nothing on stdout; registering a marketplace
-again succeeds; installing an installed plugin succeeds; installing a plugin
+again succeeds; installing an installed plugin succeeds, and `codex plugin add`
+turns a disabled one back on; installing a plugin
 the marketplace's catalog lacks fails; Claude Code's `uninstall` of a plugin
 that isn't installed fails, `codex plugin remove` always succeeds; Claude
 Code's `marketplace remove` uninstalls the marketplace's plugins, Codex's
@@ -395,7 +396,7 @@ def codex(agent: Agent, args: list[str]) -> Any:
             name, market = _split(plugin_id)
             if name not in (agent.catalog(market) or {}):
                 raise Failed(f"plugin `{name}` was not found in marketplace `{market}`")
-            p.setdefault(plugin_id, {"user": {"enabled": True}})
+            p[plugin_id] = {"user": {"enabled": True}}  # a disabled one too
             version = agent.version(plugin_id)
             return {
                 "pluginId": plugin_id,

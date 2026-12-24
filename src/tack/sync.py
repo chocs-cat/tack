@@ -459,20 +459,20 @@ class _Plugins:
                 )
             return True
         registered = market is not None
-        installed = set(agents.tack_plugins(h, inv))
+        installed = agents.tack_plugins(h, inv)  # name -> enabled
 
         # 1. Register; 2. install; 3. reinstall in Codex.
         if not targeted or registered or self._run(agents.register(h, self.paths.marketplace_dir)):
             if h == "codex" and targeted and not registered and recorded:
                 # The first list hid these installs while unregistered (DEC-14).
                 if self.dry_run:
-                    installed.update(recorded)
+                    installed.update(dict.fromkeys(recorded, True))
                 else:
                     refreshed = agents.inventory(h, self.paths)
                     if isinstance(refreshed, agents.Outcome):
                         self._failed(refreshed)
                         return False
-                    installed = set(agents.tack_plugins(h, refreshed))
+                    installed = agents.tack_plugins(h, refreshed)
             for name, sel in wanted.items():
                 now = Install(sel.source.name, hashes[name])
                 if name not in installed:
@@ -485,13 +485,18 @@ class _Plugins:
                     recorded[name] = now if was is None else Install(now.source, was.hash)
                 elif name not in recorded or recorded[name].hash != now.hash:
                     # Codex's copy is stale, or of an age the record doesn't know.
-                    if self._run(agents.install(h, name), name, sel.source.name, "reinstall"):
+                    # Reinstalling a plugin turned off there would turn it on
+                    # (DEC-5): it waits, the record keeping the hash that says so.
+                    if not installed[name]:
+                        was = recorded.get(name)
+                        recorded[name] = Install(now.source, was.hash if was else "")
+                    elif self._run(agents.install(h, name), name, sel.source.name, "reinstall"):
                         recorded[name] = now
                 else:
                     recorded[name] = now
 
         # 4. Uninstall the rest of tack's plugins there, but kept ones.
-        for name in sorted((installed | set(recorded)) - set(wanted) - kept):
+        for name in sorted((set(installed) | set(recorded)) - set(wanted) - kept):
             was = recorded.get(name)
             if h == "claude-code" and name not in installed:
                 del recorded[name]  # its list shows every install: this one is gone
@@ -501,7 +506,7 @@ class _Plugins:
             # isn't installed succeeds.
             if self._run(agents.uninstall(h, name), name, was.source if was else None):
                 recorded.pop(name, None)
-                installed.discard(name)
+                installed.pop(name, None)
             else:
                 self.failed_uninstalls.add(name)
 
@@ -511,7 +516,7 @@ class _Plugins:
             return False
         if not registered:
             return True
-        if h == "claude-code" and installed & kept:
+        if h == "claude-code" and set(installed) & kept:
             return False
         return self._run(agents.unregister(h))
 

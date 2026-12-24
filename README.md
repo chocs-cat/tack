@@ -109,7 +109,8 @@ plugin`. `claude` or `codex` is needed on `PATH` only when a selected plugin
 targets that agent; a missing CLI or a failed command is an `agent` problem
 (exit `1`), and skills and the other agent's plugins still deploy. Changed
 files are copied again, with Codex reinstalled; Claude Code loads tack's
-copy in place. Deselected plugins are uninstalled, including through
+copy in place. A plugin turned off in Codex is reinstalled only once you turn
+it on, since reinstalling would turn it on. Deselected plugins are uninstalled, including through
 `tack remove`.
 
 `tack add SOURCE --plugin P…` selects plugins from the source's catalog,
