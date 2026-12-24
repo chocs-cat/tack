@@ -39,8 +39,9 @@ Releases are automated with
 
 1. Merge Conventional Commits to `master`.
 2. release-please opens or updates a **release pull request** that bumps the
-   version (in `pyproject.toml`, `src/tack/__init__.py` and `uv.lock`) and
-   adds a section to `CHANGELOG.md`.
+   version (in `pyproject.toml`, `src/tack/__init__.py`, `uv.lock` and the
+   shipped plugin's `src/tack/plugin/.claude-plugin/plugin.json`) and adds a
+   section to `CHANGELOG.md`.
 3. Merging it tags `vX.Y.Z` and creates the GitHub release. The `publish` job
    then builds the package and uploads it to PyPI, and the `formula` workflow
    writes the Homebrew formula, pushes it to
