@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any, ClassVar
 
 from rich.text import Text
@@ -42,6 +43,7 @@ class ActionScreen(ModalScreen[bool]):
         run: Action,
         lock: threading.Lock,
         closing: threading.Event,
+        at_work: Callable[[], AbstractContextManager[None]],
         *,
         idle: str = "nothing to do",
     ) -> None:
@@ -50,6 +52,7 @@ class ActionScreen(ModalScreen[bool]):
         self.action = run
         self.checkouts = lock
         self.closing = closing  # set as the app closes
+        self.at_work = at_work  # held by each thread: closing the dialog doesn't end one
         self.idle = idle
         # previewing -> ready (to confirm) or idle (nothing to do); ready -> running -> done
         self.state = "previewing"
@@ -69,6 +72,10 @@ class ActionScreen(ModalScreen[bool]):
 
     @work(thread=True, exclusive=True)
     def _run(self, *, dry_run: bool) -> None:
+        with self.at_work():
+            self._work(dry_run=dry_run)
+
+    def _work(self, *, dry_run: bool) -> None:
         if not self.checkouts.acquire(blocking=False):
             self.app.call_from_thread(self._show, Text("waiting for the fetch to finish..."))
             self.checkouts.acquire()

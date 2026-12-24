@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
@@ -276,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
         if _terminal(sys.stdin, sys.stdout):
             from tack import tui
 
-            return tui.run()
+            restart = tui.run()
+            return EXIT_OK if restart is None else _restart(restart)
         parser.print_help(sys.stderr)
         return EXIT_USAGE
     if args.command == "upgrade":
@@ -303,6 +306,25 @@ def main(argv: list[str] | None = None) -> int:
     if cfg is not None and cfg.upgrade_check and _interactive(args) and not _settles(args, CHECK):
         _releases()
     return code
+
+
+def _restart(command: list[str]) -> int:
+    """Become the tack that has just replaced this one, with the same environment
+    and folder, and so the same manifest (design.md *Upgrading tack*). This one's
+    files may be gone, so nothing here may import anything."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    selfupgrade.forget_typing()
+    try:
+        os.execv(command[0], command)
+    except OSError as e:
+        again = "tack" if len(command) == 1 else shlex.join(command)
+        print(
+            f"tack: tack was upgraded, but couldn't restart ({command[0]}: {e.strerror}); "
+            f"run `{again}` to start it",
+            file=sys.stderr,
+        )
+    return EXIT_FINDINGS
 
 
 def _releases() -> None:
@@ -498,18 +520,10 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         result = selfupgrade.run(install, result, stdout=2 if args.json else None)
     if args.json:
         _print_json(result)
-    elif result.action == "upgraded":
-        print(f"upgraded tack {result.before} -> {result.after}")
-    elif result.action == "current":
-        print(f"tack {result.before} is up to date (newest: {result.latest})")
-        if result.before != __version__:
-            print(f"this is an older copy, {__version__}: start the installed tack instead")
-    elif result.action == "planned":
-        for argv in result.commands:
-            print(f"would run  {selfupgrade.by_hand(install, argv)}")
-        print(f"tack {result.before} -> {result.latest}")
+    elif result.ok:
+        print(selfupgrade.told(install, result))
     else:
-        print(f"tack: {result.error}", file=sys.stderr)
+        print(f"tack: {selfupgrade.told(install, result)}", file=sys.stderr)
     return EXIT_OK if result.ok else EXIT_FINDINGS
 
 

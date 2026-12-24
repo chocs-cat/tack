@@ -141,3 +141,9 @@ def uv(machine: Machine, use: Callable[..., None]) -> layouts.Layout:
     at = layouts.layout("uv", machine)
     use(at)
     return at
+
+
+@pytest.fixture(autouse=True)
+def _no_exec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The TUI's restart would replace the process running the tests."""
+    monkeypatch.setattr(os, "execv", lambda *args: pytest.fail(f"a test would become {args}"))

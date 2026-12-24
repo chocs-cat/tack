@@ -1136,9 +1136,9 @@ user asks (DEC-36).
   meanwhile: the upgrade waits for a running action or fetch, and none starts.
   The TUI then restarts itself as the new version, with the same manifest and by
   the command it was started with, so the plugin's [keeper](#plugin-ownership)
-  stays the same; if the upgrade removed that path, by the installed tack's. If
-  it can't start, one line says that tack was upgraded and how to start it, and
-  it exits `1`. A failed upgrade says why, and doesn't restart it.
+  stays the same; if the upgrade removed that path, or it still starts an older
+  copy, by the installed tack's. If it can't start, one line says that tack was
+  upgraded and how to start it, and it exits `1`. A failed upgrade says why, and doesn't restart it.
 - **tack's plugin follows** on the next interactive run or `sync`.
 
 The installer and the look never run in the user's current directory, whose

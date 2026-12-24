@@ -287,7 +287,7 @@ harness; with a list, add the name to it first.
 
 ## Upgrading tack
 
-Upgrade tack only when the user asks. Show them the dry run first, and run the
+Upgrade tack only when the user asks; a new release being out isn't asking. Show them the dry run first, and run the
 upgrade once they agree.
 
 ```sh
@@ -310,7 +310,8 @@ manifest. It gives `{action, commands, before, after, latest, via, error}`:
   that isn't on `PATH`, and a version that is still the old one afterwards.
 
 By itself tack only looks for a release, at most once a day, and tells the
-person using it in a terminal; you see none of that with `--json`. If they want
+person using it, in a terminal or the TUI, where `U` upgrades it; you see none of
+that with `--json`. If they want
 it to stop, `tack config set upgrade.check false`; `upgrade` still works.
 
 The installer's output goes to stderr and it may ask for a password on the

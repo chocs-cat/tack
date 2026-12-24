@@ -8,14 +8,18 @@ background threads. Actions run through ActionScreen, which previews them as
 a dry run first; an action and a fetch share a lock, so they never work in
 one checkout at once. Quitting stops the fetch rather than waiting for it,
 and so does a refresh that replaces it.
+
+It also shows tack's own new releases (tack.notice) and upgrades it
+(tack.tui.upgrade), after which it exits with the command to restart as.
 """
 
 from __future__ import annotations
 
 import contextlib
+import subprocess
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +33,8 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
 from textual.events import Click
+from textual.screen import Screen
+from textual.timer import Timer
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
 from tack import (
@@ -41,9 +47,11 @@ from tack import (
     doctor,
     edit,
     git,
+    notice,
     outdated,
     plugins,
     scaffold,
+    selfupgrade,
     status,
     sync,
     update,
@@ -62,6 +70,7 @@ from tack.tui.dialogs import (
     page,
 )
 from tack.tui.settings import SettingsScreen
+from tack.tui.upgrade import UpgradeScreen
 
 # Each tab's id and title. Skills and plugins share the first (DEC-32).
 TABS = {"skills": "Skills & Plugins", "sources": "Sources", "doctor": "Doctor"}
@@ -82,6 +91,7 @@ _STATE_ORDER = {
     "conflict": 0, "collision": 0, "stale": 1, "disabled": 2, "unavailable": 3, "missing": 4,
     "linked": 5, "installed": 5,
 }  # fmt: skip
+LOOK_POLL_S = 0.2  # how often the app asks whether the look for a release has ended
 _FINE = ("linked", "installed")  # the states a source's row doesn't count
 
 _Item = status.SkillStatus | status.PluginStatus
@@ -178,6 +188,7 @@ class TackApp(App[None]):
         Binding("g", "group", "Group"),
         Binding("r", "refresh", "Refresh"),
         Binding("comma", "settings", "Settings"),
+        Binding("U", "upgrade", "Upgrade tack"),
         Binding("1", "tab('skills')", "Skills & Plugins", show=False),
         Binding("2", "tab('sources')", "Sources", show=False),
         Binding("3", "tab('doctor')", "Doctor", show=False),
@@ -200,6 +211,18 @@ class TackApp(App[None]):
         self.view = _View()
         self._grouping_set = False
         self.automating = False  # the automatic path is changing things
+        self.started = deploy.own_command()  # before an upgrade changes what is there
+        self.restart: list[str] | None = None  # the command, once tack was upgraded
+        try:
+            self.install = selfupgrade.detect()
+        except Exception as e:  # the app opens whatever is wrong here
+            self.install = selfupgrade.Install(None, f"couldn't tell how it was installed: {e}")
+        self.release: str | None = None  # the newer release shown, if any
+        self._checking = False  # whether `upgrade.check` was on when last read
+        self._look: subprocess.Popen[bytes] | None = None
+        self._look_timer: Timer | None = None
+        self._working = 0  # threads at work
+        self._count = threading.Lock()
 
     def format_title(self, title: str, sub_title: str) -> Content:
         if not sub_title:
@@ -236,6 +259,7 @@ class TackApp(App[None]):
             pass  # the refresh reports it
         except Exception as e:  # the app opens whatever is wrong here
             self.notify(f"couldn't check tack's plugin: {e}", severity="error", timeout=30)
+        self._check_releases(cfg)
         if cfg is not None and due in ("switch", "refresh"):
             act = autopath.switch if due == "switch" else autopath.refresh
             # The tabs load once the path is done, so they show the result.
@@ -266,7 +290,7 @@ class TackApp(App[None]):
     def _automatic(self, act: Callable[[Config], autopath.Report], cfg: Config) -> None:
         # Not cut short by quitting: the app waits for the thread. One still
         # waiting for the fetch then doesn't start (DEC-29).
-        with self.checkouts:
+        with self.at_work(), self.checkouts:
             if self.closing.is_set():
                 return
             report = act(cfg)
@@ -294,6 +318,84 @@ class TackApp(App[None]):
         self.closing.set()
         self._fetch_stop.set()
 
+    # --- tack's own releases ---------------------------------------------------
+
+    def _check_releases(self, cfg: Config | None) -> None:
+        """Follow `upgrade.check` (design.md *Upgrading tack*). At start, and when
+        it is turned on, start the day's look; what one found is shown at once.
+        With a manifest that can't be read, the setting is unknown: say nothing."""
+        on = cfg is not None and cfg.upgrade_check
+        if on and not self._checking and self._look is None:
+            self._look = notice.look_if_due(self.install)
+            if self._look is not None:
+                self._look_timer = self.set_interval(LOOK_POLL_S, self._looked)
+        self._checking = on
+        self._show_release()
+
+    def _looked(self) -> None:
+        if self._look is None or self._look.poll() is None:
+            return
+        self._look = None
+        if self._look_timer is not None:
+            self._look_timer.stop()
+        self._show_release()
+
+    def _show_release(self, *, notify: bool = True) -> None:
+        """The mark in the title, which stays, and a notification when it is new."""
+        found = notice.news(self.install) if self._checking else None
+        if found == self.release:
+            return
+        self.release = found
+        self.title = f"tack {__version__}" + (f" ({found} is out: U upgrades)" if found else "")
+        if found is None:
+            self.clear_notifications()  # the setting was turned off
+        elif notify:
+            self.notify(
+                f"version {found} is out (this is {__version__}); press U to upgrade",
+                title="tack",
+                timeout=15,
+            )
+
+    def action_upgrade(self) -> None:
+        """Works without a manifest tack can read, which can be the reason to."""
+        if self._busy():
+            return
+
+        def closed(command: list[str] | None) -> None:
+            if command is not None:
+                self.restart = command
+                self.exit()
+
+        self.push_screen(
+            UpgradeScreen(
+                self.install,
+                self.started,
+                self.at_work,
+                self._others_at_work,
+                lambda: self._show_release(notify=False),
+            ),
+            closed,
+        )
+
+    @contextlib.contextmanager
+    def at_work(self) -> Generator[None]:
+        """Around what a thread does. A worker that was cancelled is gone at once,
+        and its thread goes on."""
+        with self._count:
+            self._working += 1
+        try:
+            yield
+        finally:
+            with self._count:
+                self._working -= 1
+
+    def _others_at_work(self, screen: Screen[Any]) -> bool:
+        """Whether a thread is at work, or a worker about to start one, but for
+        `screen`'s own."""
+        return self._working > 0 or any(
+            not w.is_finished and w.node is not screen for w in self.workers
+        )
+
     # --- loading --------------------------------------------------------------
 
     def action_refresh(self) -> None:
@@ -303,10 +405,12 @@ class TackApp(App[None]):
             self.cfg = config.load(self.config_dir)
         except ConfigError as e:
             self.cfg = None
+            self._check_releases(None)
             self.notify(str(e), title="tack.toml", severity="error", timeout=30)
             for tab in TABS:
                 self._detail(tab, Text(str(e), style="red"))
             return
+        self._check_releases(self.cfg)
         if not self._grouping_set:  # g changes it from then on
             self.view.grouped = self.cfg.tui.group_by_source
             self._grouping_set = True
@@ -320,6 +424,10 @@ class TackApp(App[None]):
 
     @work(thread=True, exclusive=True, group="local")
     def _load_local(self, cfg: Config) -> None:
+        with self.at_work():
+            self._read_local(cfg)
+
+    def _read_local(self, cfg: Config) -> None:
         try:
             # Each agent's plugins are listed once, and the plugin plan made
             # once (it reads each plugin clone's state), for the plugins'
@@ -337,7 +445,7 @@ class TackApp(App[None]):
 
     @work(thread=True, exclusive=True, group="upstream")
     def _load_upstream(self, cfg: Config, stop: threading.Event) -> None:
-        with self.checkouts:
+        with self.at_work(), self.checkouts:
             try:
                 # Quitting or a refresh ends the fetch's git, not an
                 # action's (DEC-29).
@@ -668,7 +776,8 @@ class TackApp(App[None]):
                 then(bool(ran))
 
         self.push_screen(
-            ActionScreen(title, with_commit, self.checkouts, self.closing, idle=idle), done
+            ActionScreen(title, with_commit, self.checkouts, self.closing, self.at_work, idle=idle),
+            done,
         )
 
     def action_sync(self) -> None:

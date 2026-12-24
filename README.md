@@ -69,13 +69,20 @@ to stderr. tack's plugin follows on your next `tack` run in a terminal, or
 
 tack also notices new releases. When you use it in a terminal it looks for one
 at most once a day, in the background and in the same place as `tack upgrade`,
-and says so in one line after a command, also once a day. It never upgrades by
+and says so in one line after a command, also once a day. The TUI shows a notice
+when it starts, and the new version stays in its title. tack never upgrades by
 itself. Scripts and `--json` runs neither look nor say anything, nor does an
 install tack can't upgrade. To turn it off (`tack upgrade` still works):
 
 ```sh
 tack config set upgrade.check false
 ```
+
+In the TUI, `U` upgrades tack, whether or not there is a notice. It shows the
+commands and runs them once you confirm, in the terminal, so an installer can ask
+for your password. It first waits for what the TUI is doing. Then tack restarts as
+the new version, with the same manifest and in the same folder; after a failed
+upgrade the TUI says why and carries on.
 
 ## Use
 

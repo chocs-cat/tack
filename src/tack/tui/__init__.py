@@ -9,9 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def run(config_dir: Path | None = None) -> int:
-    """Run the app until it quits."""
+def run(config_dir: Path | None = None) -> list[str] | None:
+    """Run the app until it quits. After an upgrade of tack: the command that
+    starts the new one, which the caller becomes."""
     from tack.tui.app import TackApp
 
-    TackApp(config_dir).run()
-    return 0
+    app = TackApp(config_dir)
+    app.run()
+    return app.restart

@@ -31,12 +31,13 @@ import site
 import subprocess
 import sys
 import sysconfig
+import termios
 import threading
 import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Collection, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -407,6 +408,21 @@ def _from_neutral(line: str) -> str:
     return f"(cd {NEUTRAL} && {line})"
 
 
+def told(install: Install, result: UpgradeResult) -> str:
+    """What came of `plan` or `run`, for people: the CLI and the TUI say the same."""
+    if result.action == "upgraded":
+        return f"upgraded tack {result.before} -> {result.after}"
+    if result.action == "current":
+        text = f"tack {result.before} is up to date (newest: {result.latest})"
+        if result.before != __version__:
+            text += f"\nthis is an older copy, {__version__}: start the installed tack instead"
+        return text
+    if result.action == "planned":
+        lines = [f"would run  {by_hand(install, argv)}" for argv in result.commands]
+        return "\n".join([*lines, f"tack {result.before} -> {result.latest}"])
+    return result.error
+
+
 def plan(install: Install) -> UpgradeResult:
     """What upgrading `install` would do; runs no installer. "planned" when
     there is a newer version to get.
@@ -513,6 +529,26 @@ def ctrl_c_noted() -> Generator[list[int]]:
         yield pressed
     finally:
         signal.signal(signal.SIGINT, before or signal.SIG_DFL)
+
+
+def forget_typing() -> None:
+    """Drop what was typed while an installer ran: meant for it, or for nothing,
+    it would act in the TUI that comes back."""
+    with suppress(OSError, ValueError, AttributeError, termios.error):
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+
+def restart_command(install: Install, started: Sequence[str], after: str | None) -> list[str]:
+    """What starts the installed tack, now at version `after`, once it has replaced
+    this one, which `started` runs. By that same command when it leads to the
+    installed tack: the plugin's keeper is known by it (design.md *Plugin
+    ownership*). The path can be gone, or still be an old copy's, such as a keg
+    Homebrew hasn't cleaned up."""
+    # -P: not a `tack` folder in the current directory, where it starts.
+    same = [started[0], "-P", *started[1:]] if len(started) > 1 else list(started)
+    if after is not None and _installed_version((*same, "--version")) == after:
+        return same
+    return list(install.ask[:-1])
 
 
 def _installed_version(ask: tuple[str, ...]) -> str | None:
