@@ -61,6 +61,9 @@ BUILTIN_HARNESSES: dict[str, dict[str, Any]] = {
 # The harnesses that take plugins: the built-in ones, whose CLIs tack drives
 # (DEC-8). `agents.CLIS` names the CLI of each.
 PLUGIN_HARNESSES = tuple(BUILTIN_HARNESSES)
+PLUGIN_CLIS = {"claude-code": "claude", "codex": "codex"}
+# The plugin tack's package carries (design.md *tack's own plugin*, DEC-34).
+SHIPPED_PLUGIN = "tack"
 
 _HARNESS_REQUIRED = (
     "skills_dir",
@@ -82,7 +85,9 @@ _SOURCE_KEYS = {
     "harnesses",
     "autocommit",
     "autopush",
+    "shipped",
 }
+_SHIPPED_KEYS = {"name", "shipped", "harnesses"}
 _TOP_KEYS = {"after_save", "projects", "harness", "source", "tui"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 
@@ -181,6 +186,13 @@ class Source:
     harnesses: tuple[str, ...] | None = None  # None: every harness
     autocommit: bool = False
     autopush: bool = False
+    shipped: bool = False  # tack's own plugin, in place of `path` and `git` (DEC-34)
+
+    @property
+    def kind(self) -> Literal["path", "git", "shipped"]:
+        if self.shipped:
+            return "shipped"
+        return "path" if self.path is not None else "git"
 
 
 @dataclass(frozen=True)
@@ -243,6 +255,8 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         source = _source(raw, i, file, base, harnesses)
         if any(s.name == source.name for s in sources):
             raise ConfigError(f"{file}: two sources are named {source.name!r}")
+        if source.shipped and any(s.shipped for s in sources):
+            raise ConfigError(f"{file}: two sources have `shipped`; at most one may")
         sources.append(source)
 
     return Config(
@@ -334,8 +348,10 @@ def _source(raw: Any, i: int, file: Path, base: Path, harnesses: dict[str, Harne
     _no_unknown(raw, _SOURCE_KEYS, file, where)
 
     path, git = raw.get("path"), raw.get("git")
+    if "shipped" in raw:
+        return _shipped_source(raw, name, file, harnesses, where)
     if (path is None) == (git is None):
-        raise ConfigError(f"{file}: {where} needs exactly one of `path` or `git`")
+        raise ConfigError(f"{file}: {where} needs exactly one of `path`, `git` or `shipped`")
     for key in ("path", "git", "ref", "subdir"):
         if key in raw and (not isinstance(raw[key], str) or not raw[key]):
             raise ConfigError(f"{file}: {where} {key} must be a non-empty string")
@@ -365,6 +381,27 @@ def _source(raw: Any, i: int, file: Path, base: Path, harnesses: dict[str, Harne
         harnesses=source_harnesses,
         autocommit=raw.get("autocommit", False),
         autopush=raw.get("autopush", False),
+    )
+
+
+def _shipped_source(
+    raw: dict[str, Any], name: str, file: Path, harnesses: dict[str, Harness], where: str
+) -> Source:
+    """`shipped = true`: tack's own plugin, and no skill links."""
+    if raw["shipped"] is not True:
+        raise ConfigError(f"{file}: {where} shipped must be true")
+    if others := sorted(set(raw) - _SHIPPED_KEYS):
+        raise ConfigError(
+            f"{file}: {where} is the shipped source, which takes only `name` and "
+            f"`harnesses` beside `shipped`, not {', '.join(map(repr, others))}"
+        )
+    chosen = _harness_names(raw.get("harnesses"), harnesses, file, f"{where} harnesses")
+    return Source(
+        name=name,
+        skills=(),
+        plugins=parse_plugins([SHIPPED_PLUGIN], chosen, harnesses, file, where),
+        harnesses=chosen,
+        shipped=True,
     )
 
 

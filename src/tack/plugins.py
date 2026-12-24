@@ -18,6 +18,7 @@ plugin's copy only after uninstalling it.
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import json
@@ -402,6 +403,8 @@ class SourceState:
     selected: list[Selected]
     missing: list[str]  # listed in the manifest but not in the catalog
     ignored: tuple[catalog.Ignored, ...]  # catalog entries that name no plugin
+    # The harnesses the shipped source passes over, their CLI not on PATH.
+    passed_over: tuple[str, ...] = ()
 
 
 @dataclass
@@ -484,6 +487,17 @@ def kept(plan: Plan, record: deploy.Record, held: Collection[str] = ()) -> set[s
     )
     for by_name in plan.plugins.values():
         out.update(name for name, sel in by_name.items() if sel.directory is None)
+    # What a passed-over agent has installed, and no other agent gets, stays
+    # as it is: Claude Code loads tack's copy in place, so dropping it because
+    # one run had a shorter PATH would break it.
+    wanted = {name for by_name in plan.plugins.values() for name in by_name}
+    out.update(
+        name
+        for state in plan.sources
+        for h in state.passed_over
+        for name, install in record.plugins.get(h, {}).items()
+        if install.source == state.source.name and name not in wanted
+    )
     return out
 
 
@@ -580,7 +594,19 @@ def _source_state(src: Source, cfg: Config) -> SourceState:
         for p, hs in chosen
     ]
     missing = [s.name for s in listed if s.name not in first]
-    return SourceState(src, root, "found", None, selected, missing, found.ignored)
+    passed: tuple[str, ...] = ()
+    if src.shipped and src.harnesses is None:
+        # An agent that isn't installed counts as not selected (design.md
+        # *The shipped source*).
+        passed = tuple(
+            h for h in config.PLUGIN_HARNESSES if shutil.which(config.PLUGIN_CLIS[h]) is None
+        )
+        selected = [
+            dataclasses.replace(sel, harnesses=left)
+            for sel in selected
+            if (left := tuple(h for h in sel.harnesses if h not in passed))
+        ]
+    return SourceState(src, root, "found", None, selected, missing, found.ignored, passed)
 
 
 def _files(

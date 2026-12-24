@@ -272,9 +272,9 @@ ignore_marketplaces = ["company-tools"]
 
 tack ships two skills for coding agents:
 
-- [`tack`](skills/tack/SKILL.md) teaches them to run tack for you through
+- [`tack`](src/tack/plugin/skills/tack/SKILL.md) teaches them to run tack for you through
   its `--json` CLI.
-- [`instructions-setup`](skills/instructions-setup/SKILL.md) sets up, or
+- [`instructions-setup`](src/tack/plugin/skills/instructions-setup/SKILL.md) sets up, or
   reorganizes, a project's agent instructions: `AGENTS.md` as the one
   instructions file, `CLAUDE.md` importing it, project skills in
   `.agents/skills`. It applies that layout with

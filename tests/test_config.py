@@ -195,8 +195,11 @@ def test_builtin_harness_override(home: Path) -> None:
         ("after_save = 1", "after_save must be a string"),
         ("[[source]]\npath = '/x'", "needs a `name`"),
         ("[[source]]\nname = '../x'\npath = '/x'", "needs a `name`"),
-        ("[[source]]\nname = 'x'", "exactly one of `path` or `git`"),
-        ("[[source]]\nname = 'x'\npath = '/x'\ngit = 'u'", "exactly one of `path` or `git`"),
+        ("[[source]]\nname = 'x'", "exactly one of `path`, `git` or `shipped`"),
+        (
+            "[[source]]\nname = 'x'\npath = '/x'\ngit = 'u'",
+            "exactly one of `path`, `git` or `shipped`",
+        ),
         ("[[source]]\nname = 'x'\npath = '/x'\nref = 'main'", "`ref` applies to git"),
         ("[[source]]\nname = 'x'\ngit = 'u'\nautocommit = true", "auto-commit applies to path"),
         ("[[source]]\nname = 'x'\npath = '/x'\nautopush = 'yes'", "autopush must be true"),

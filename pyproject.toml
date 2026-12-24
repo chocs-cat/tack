@@ -32,11 +32,17 @@ tack = "tack.cli:main"
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+# The root `skills` link points into the package. Hatchling follows links and
+# walks each directory once, so walking it first would leave the skills out.
+exclude = ["/skills"]
+skip-excluded-dirs = true  # without it an excluded directory is still walked
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tack"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "skills", "docs", "README.md", "LICENSE"]
+include = ["src", "tests", "docs", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

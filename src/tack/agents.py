@@ -29,11 +29,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from tack import deploy, plugins
+from tack import config, deploy, plugins
 from tack.config import Paths
 
 # The harnesses that take plugins, and their CLIs (DEC-8): config.PLUGIN_HARNESSES.
-CLIS = {"claude-code": "claude", "codex": "codex"}
+CLIS = config.PLUGIN_CLIS
 # How each agent says a marketplace is a local directory.
 _LOCAL = {"claude-code": "directory", "codex": "local"}
 

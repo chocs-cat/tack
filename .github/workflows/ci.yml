@@ -31,7 +31,7 @@ jobs:
           # the manifest examples in README.md and docs/design.md; one a
           # docs-only change breaks fails on the next code change instead.
           # Never list this workflow, which tests/test_ci.py reads and a change
-          # must prove, or skills/, which tack ships.
+          # must prove, or src/tack/plugin/, which tack ships.
           SKIP: '^(docs/|[^/]+\.md$|LICENSE$|\.agents/[^/]+\.toml$|\.github/dependabot\.yml$|\.github/workflows/(formula|pr-title|release)\.yml$|\.release-please-manifest\.json$|release-please-config\.json$)'
         run: |
           # Both sides of a rename count, so moving code into docs/ still runs.
@@ -112,6 +112,9 @@ jobs:
             uv venv -q "$env"
             uv pip install -q --python "$env" "$dist"
             "$env/bin/tack" --version
+            # The plugin tack ships is in the install, every file of it.
+            shipped=$("$env/bin/python" -c 'from tack import sources; print(sources.SHIPPED)')
+            diff <(cd src/tack/plugin && find . -type f | sort) <(cd "$shipped" && find . -type f | sort)
             "$env/bin/tack" doctor --json "$RUNNER_TEMP/demo" | "$env/bin/python" -c \
               'import json, sys; assert json.load(sys.stdin)["projects"] == [sys.argv[1]]' \
               "$RUNNER_TEMP/demo"

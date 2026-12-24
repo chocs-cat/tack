@@ -412,7 +412,9 @@ def _status_text(st: status.Status, cfg: Config) -> str:
     selecting = {src.name for src in cfg.sources if src.plugins != ()}
     lines = ["sources"]
     for s in st.sources:
-        if s.kind == "path":
+        if s.kind == "shipped":
+            lines.append(f"  {s.name:<{width}}  tack's own plugin (version {s.version})")
+        elif s.kind == "path":
             lines.append(f"  {s.name:<{width}}  {tilde(s.location)}")
         else:
             lines.append(f"  {s.name:<{width}}  {s.location} ({s.ref or 'default branch'})")

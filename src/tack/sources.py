@@ -28,7 +28,14 @@ class SourceError(Exception):
     """A source sync can't bring up to date; its links are left alone."""
 
 
+# The plugin tack's package carries, the shipped source's root (design.md
+# *tack's own plugin*).
+SHIPPED = Path(__file__).parent / "plugin"
+
+
 def root(source: Source, paths: Paths) -> Path:
+    if source.shipped:
+        return SHIPPED
     return source.path if source.path is not None else paths.sources_dir / source.name
 
 

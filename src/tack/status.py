@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from tack import agents, catalog, config, deploy, plugins, sources
+from tack import __version__, agents, catalog, config, deploy, plugins, sources
 from tack.config import Config
 
 SourceState = Literal[
@@ -35,8 +35,8 @@ PluginState = Literal[
 @dataclass
 class SourceStatus:
     name: str
-    kind: Literal["path", "git"]
-    location: str  # the path, or the clone URL
+    kind: Literal["path", "git", "shipped"]
+    location: str  # the path, the clone URL, or the plugin in tack's package
     ref: str | None
     root: Path
     state: SourceState
@@ -46,6 +46,7 @@ class SourceStatus:
     plugins: list[str] = field(default_factory=list)  # the names it selects
     uncommitted: list[str] = field(default_factory=list)
     unpushed: list[str] = field(default_factory=list)
+    version: str | None = None  # tack's, for the shipped source; None otherwise
 
 
 @dataclass
@@ -107,18 +108,19 @@ def status(
         src = ss.source
         s = SourceStatus(
             name=src.name,
-            kind="path" if src.path is not None else "git",
-            location=str(src.path) if src.path is not None else str(src.git),
+            kind=src.kind,
+            location=src.git if src.git is not None else str(ss.root),
+            version=__version__ if src.shipped else None,
             ref=src.ref,
             root=ss.root,
             state="ok",
             skills=[sel.name for sel in ss.selected],
             plugins=selects.get(src.name, []),
         )
-        if src.path is not None:
+        if src.git is None:
             if not ss.present:
                 s.state = "missing"
-            else:
+            elif src.path is not None:
                 s.uncommitted, s.unpushed = sources.edits(src, cfg.paths)
         else:
             entry = lock.get(src.name)

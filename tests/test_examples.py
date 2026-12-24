@@ -1,4 +1,4 @@
-"""The manifest examples in `README.md` and `skills/tack/SKILL.md` parse (#35)."""
+"""The manifest examples in `README.md` and `src/tack/plugin/skills/tack/SKILL.md` parse (#35)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from tack.config import ConfigError
 from tests.helpers import load
 
 ROOT = Path(__file__).parent.parent
-FILES = ("README.md", "skills/tack/SKILL.md")
+FILES = ("README.md", "src/tack/plugin/skills/tack/SKILL.md")
 
 
 def _blocks() -> list[tuple[str, int, str]]:

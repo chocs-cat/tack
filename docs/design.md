@@ -1090,7 +1090,8 @@ tack is published to PyPI as `tack-agents` and to Homebrew as `tack`, from the
   change while tack is below 1.0; `fix` and `perf` bump the patch; the other
   types release nothing on their own. Merging its release pull request tags
   `vX.Y.Z` and creates the GitHub release. The version is in `pyproject.toml`,
-  `src/tack/__init__.py` and `uv.lock`.
+  `src/tack/__init__.py`, `uv.lock` and the shipped plugin's
+  `src/tack/plugin/.claude-plugin/plugin.json`.
 - **PyPI.** The release workflow builds the sdist and wheel and uploads them
   by trusted publishing (no token) from a `pypi` environment.
 - **Homebrew.** It then pushes a formula to the tap, built from the PyPI sdist
