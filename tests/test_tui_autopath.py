@@ -136,19 +136,22 @@ def test_quitting_does_not_cut_it_short(
     home: Path, standins: Standins, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tack_on_github(home)
-    started, waited = threading.Event(), []
-    real = sync.own_plugin
-    apps: list[TackApp] = []
+    started, quitting, waited = threading.Event(), threading.Event(), []
+    real, unmount = sync.own_plugin, TackApp.on_unmount
+
+    def unmounted(app: TackApp) -> None:
+        unmount(app)
+        quitting.set()
 
     def held(*args: Any) -> sync.Result:
         started.set()
-        waited.append(apps[0].closing.wait(30))  # go on only once the app is quitting
+        waited.append(quitting.wait(30))  # go on only once the app is quitting
         return real(*args)
 
     monkeypatch.setattr(sync, "own_plugin", held)
+    monkeypatch.setattr(TackApp, "on_unmount", unmounted)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        apps.append(app)
         assert await asyncio.to_thread(started.wait, 30)
         await pilot.press("s")  # an action waits: it would read the old manifest
         await pilot.press("q")
