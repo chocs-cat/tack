@@ -1,5 +1,5 @@
-"""`tack add` and `tack remove`, the TUI's Settings, and the manifest edits
-they make.
+"""`tack add` and `tack remove`, and the manifest edits they, `tack config`
+and the TUI's Settings make.
 
 The manifest is edited as text so that its comments and layout survive: a new
 `[[source]]` table goes after the last one, and a removed table is cut out
@@ -291,8 +291,9 @@ Key = tuple[str | int, ...]  # a value's place: ("after_save",), ("source", 0, "
 
 
 def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> Result:
-    """Set values in the manifest, or remove them (a value of None): what the
-    TUI's Settings saves. The change is shown as a diff; nothing is synced."""
+    """Set values in the manifest, or remove them (a value of None): what
+    `tack config` and the TUI's Settings save. The change is shown as a diff;
+    nothing is synced."""
     file = cfg.manifest or cfg.paths.manifest
     text = file.read_text(encoding="utf-8") if cfg.manifest else ""
     old = tomllib.loads(text)

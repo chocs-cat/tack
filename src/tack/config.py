@@ -250,8 +250,8 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         manifest=file,
         harnesses=harnesses,
         sources=tuple(sources),
-        roots=tuple(_path(r, base) for r in roots),
-        exclude=tuple(_path(e, base) for e in exclude),
+        roots=tuple(manifest_path(r, base) for r in roots),
+        exclude=tuple(manifest_path(e, base) for e in exclude),
         owners=tuple(owners),
         after_save=after_save,
         tui=Tui(group_by_source=group),
@@ -356,7 +356,7 @@ def _source(raw: Any, i: int, file: Path, base: Path, harnesses: dict[str, Harne
     source_harnesses = _harness_names(raw.get("harnesses"), harnesses, file, f"{where} harnesses")
     return Source(
         name=name,
-        path=_path(path, base) if path is not None else None,
+        path=manifest_path(path, base) if path is not None else None,
         git=git,
         ref=raw.get("ref"),
         subdir=subdir,
@@ -474,7 +474,8 @@ def _no_unknown(table: dict[str, Any], allowed: set[str], file: Path, where: str
         raise ConfigError(f"{file}: unknown key {', '.join(map(repr, unknown))} in {where}")
 
 
-def _path(value: str, base: Path) -> Path:
+def manifest_path(value: str, base: Path) -> Path:
+    """The path a manifest in `base` means by `value`."""
     p = Path(value).expanduser()
     return p if p.is_absolute() else base / p
 

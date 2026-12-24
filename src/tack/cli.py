@@ -6,6 +6,9 @@
     tack update [SOURCE...] [--dry-run]                     move pins to upstream's tip
     tack add GIT_URL|PATH [--name N] [--skill S...] ...     add a source
     tack remove SOURCE [--dry-run]                          remove a source
+    tack config get [KEY]                                   show the manifest's settings
+    tack config set KEY VALUE... [--dry-run]                change one (--add, --remove: a list's)
+    tack config unset KEY [--dry-run]                       put one back to its default
     tack doctor [PATH...] [--global-only|--projects-only]   audit
     tack scaffold FIX PATH [--from HARNESS] [--dry-run]     apply a doctor fix to a project
     tack                                                    the TUI (in a terminal)
@@ -38,6 +41,7 @@ from tack import (
     edit,
     outdated,
     scaffold,
+    settings,
     status,
     sync,
     text,
@@ -59,11 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="the directory holding tack.toml (default: $TACK_CONFIG, else ~/.config/tack)",
     )
 
-    # For the commands that change things, and so auto-commit.
-    changes = argparse.ArgumentParser(add_help=False)
-    changes.add_argument(
-        "--dry-run", action="store_true", help="say what would change; change nothing"
-    )
+    dry = argparse.ArgumentParser(add_help=False)
+    dry.add_argument("--dry-run", action="store_true", help="say what would change; change nothing")
+
+    # For the commands that change what is deployed or a project, and so auto-commit.
+    changes = argparse.ArgumentParser(add_help=False, parents=[dry])
     changes.add_argument(
         "--no-commit",
         action="store_true",
@@ -166,6 +170,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("source", metavar="SOURCE")
     p.set_defaults(func=cmd_remove)
+
+    p = sub.add_parser(
+        "config",
+        help="show or change the manifest's settings",
+        description="Read and change the manifest's settings, under the keys `tack config get` "
+        "lists. Changes don't sync; the result names the command that applies them.",
+    )
+    actions = p.add_subparsers(dest="action", metavar="ACTION", required=True)
+
+    p = actions.add_parser(
+        "get", parents=[common], help="a setting's value, or every setting's (read-only)"
+    )
+    p.add_argument("key", nargs="?", metavar="KEY", help="the setting (default: all of them)")
+    p.set_defaults(func=cmd_config_get)
+
+    p = actions.add_parser(
+        "set",
+        parents=[common, dry],
+        help="change a setting (doesn't sync)",
+        description="Set a setting to a value, or a list to all the values given. --add and "
+        "--remove change a list's entries instead.",
+    )
+    p.add_argument("key", metavar="KEY")
+    p.add_argument("values", nargs="*", metavar="VALUE", help="the value, or a list's entries")
+    for flag, what in (("add", "add these entries to a list"), ("remove", "take these out of it")):
+        p.add_argument(
+            f"--{flag}", metavar="VALUE", nargs="+", action="extend", default=[], help=what
+        )
+    p.set_defaults(func=cmd_config_set)
+
+    p = actions.add_parser(
+        "unset", parents=[common, dry], help="put a setting back to its default (doesn't sync)"
+    )
+    p.add_argument("key", metavar="KEY")
+    p.set_defaults(func=cmd_config_unset)
 
     p = sub.add_parser(
         "doctor",
@@ -301,6 +340,56 @@ def _report(args: argparse.Namespace, result: sync.Result, idle: str = "already 
     else:
         print(text.result_text(result, idle))
     return EXIT_FINDINGS if result.problems else EXIT_OK
+
+
+# --- config ----------------------------------------------------------------------
+
+
+def cmd_config_get(args: argparse.Namespace, cfg: Config) -> int:
+    if args.key is None:
+        every = settings.get_all(cfg)
+        if args.json:
+            _print_json({"settings": every})
+        else:
+            print(_settings_text(every))
+        return EXIT_OK
+    setting = settings.get(cfg, args.key)
+    if args.json:
+        _print_json(setting)
+    else:
+        for line in _value_lines(setting.value):
+            print(line)
+    return EXIT_OK
+
+
+def _value_lines(value: str | bool | list[str] | None) -> list[str]:
+    """A setting's value, a list one entry per line; nothing for no value."""
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return ["true" if value else "false"]
+    return [value] if isinstance(value, str) else value
+
+
+def _settings_text(every: Sequence[settings.Setting]) -> str:
+    width = max(len(s.key) for s in every)
+    return "\n".join(
+        f"{s.key:<{width}}  {', '.join(_value_lines(s.value)) or '-'}"
+        + ("" if s.set else "  (default)")
+        for s in every
+    )
+
+
+def cmd_config_set(args: argparse.Namespace, cfg: Config) -> int:
+    result = settings.set_value(
+        cfg, args.key, args.values, add=args.add, remove=args.remove, dry_run=args.dry_run
+    )
+    return _report(args, result, idle="nothing to change")
+
+
+def cmd_config_unset(args: argparse.Namespace, cfg: Config) -> int:
+    result = settings.unset(cfg, args.key, dry_run=args.dry_run)
+    return _report(args, result, idle="nothing to change")
 
 
 # --- status ----------------------------------------------------------------------
