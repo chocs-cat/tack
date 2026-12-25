@@ -135,11 +135,13 @@ def own_plugin(cfg: Config, source: str, harnesses: Sequence[str]) -> Result:
     result = Result(dry_run=False)
     record = deploy.load_record(cfg.paths)
     before = (_installs(record), record.keeper)
-    _Plugins(cfg, record, result, set(), dry_run=False).own(source, harnesses)
-    if not result.problems:
-        _keep(cfg, record, {config.SHIPPED_PLUGIN})
-    if (_installs(record), record.keeper) != before:
-        deploy.save_record(cfg.paths, record)
+    try:
+        _Plugins(cfg, record, result, set(), dry_run=False).own(source, harnesses)
+        if not result.problems:
+            _keep(cfg, record, {config.SHIPPED_PLUGIN})
+    finally:  # after Ctrl-C too, as in `sync`
+        if (_installs(record), record.keeper) != before:
+            deploy.save_record(cfg.paths, record)
     return result
 
 

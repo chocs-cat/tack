@@ -63,14 +63,11 @@ def run(cwd: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _call(args: list[str], input: Any, *, text: bool) -> subprocess.CompletedProcess[Any]:
-    """`subprocess.run(args)` capturing output, or, under a stop, git run so
-    the stop can end it (DEC-29)."""
+    """`subprocess.run(args)` capturing output, but whatever cuts it short, a
+    stop (DEC-29) or Ctrl-C, git has exited by the time it raises, so the
+    caller can tidy up what git was writing."""
     stop: threading.Event | None = getattr(_stops, "stop", None)
-    if stop is None:
-        return subprocess.run(
-            args, input=input, capture_output=True, text=text, check=False, env=_env()
-        )
-    if stop.is_set():
+    if stop is not None and stop.is_set():
         raise Stopped
     p = subprocess.Popen(
         args,
@@ -81,25 +78,28 @@ def _call(args: list[str], input: Any, *, text: bool) -> subprocess.CompletedPro
         env=_env(),
     )
     with p:
-        while True:
-            try:
-                # Retried after a timeout, communicate loses no output; the
-                # input goes with the first call only.
-                out, err = p.communicate(input, timeout=_POLL)
-                return subprocess.CompletedProcess(args, p.returncode, out, err)
-            except subprocess.TimeoutExpired:
-                input = None
-            if stop.is_set():
-                # git removes its lock files on SIGTERM. Its children
-                # (a remote helper, ssh) lose their pipes to it and exit;
-                # neither they nor the rest of the output are waited for.
-                p.terminate()
+        try:
+            while True:
                 try:
-                    p.wait(_GRACE)
+                    # Retried after a timeout, communicate loses no output;
+                    # the input goes with the first call only.
+                    out, err = p.communicate(input, timeout=None if stop is None else _POLL)
+                    return subprocess.CompletedProcess(args, p.returncode, out, err)
                 except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
-                raise Stopped
+                    input = None
+                if stop is not None and stop.is_set():
+                    raise Stopped
+        except BaseException:
+            # git removes its lock files on SIGTERM. Its children (a remote
+            # helper, ssh) lose their pipes to it and exit; neither they nor
+            # the rest of the output are waited for.
+            p.terminate()
+            try:
+                p.wait(_GRACE)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            raise
 
 
 def _env() -> dict[str, str]:
@@ -145,6 +145,17 @@ def log(repo: Path, fmt: str, *args: str) -> list[tuple[str, list[str]]]:
             files = commits[-1][1]
             files.append(field if files else field.removeprefix("\n"))
     return commits
+
+
+def added(repo: Path, old: str, new: str) -> list[Path]:
+    """The files `new` has and `old` doesn't, relative to `repo`'s root; none
+    when git fails. Read as bytes: a name needn't be UTF-8."""
+    args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", old, new]
+    try:
+        r = _call(["git", "-C", str(repo), *args], None, text=False)
+    except FileNotFoundError:
+        return []
+    return [Path(os.fsdecode(n)) for n in r.stdout.split(b"\0") if n] if r.returncode == 0 else []
 
 
 def tracked(repo: Path, *paths: str) -> set[str]:

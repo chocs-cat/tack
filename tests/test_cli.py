@@ -606,3 +606,39 @@ def test_ctrl_c_stops_without_a_traceback_and_leaves_no_half_made_clone(
     assert (p.returncode, out, err.strip()) == (130, "", "tack: interrupted")
     assert not (home / ".local" / "share" / "tack" / "sources" / "up").exists()
     assert run(capsys, "sync")[0] == 0
+
+
+def test_ctrl_c_while_a_checkout_moves_leaves_one_the_next_command_can_move(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    up = upstream(tmp_path / "up", "a")
+    manifest(home, f'[[source]]\nname = "up"\ngit = "{up}"\n')
+    assert run(capsys, "sync")[0] == 0
+    checkout = home / ".local" / "share" / "tack" / "sources" / "up"
+    write(checkout / "skills" / "mine.txt", "the user's")
+    before = {k: v for k, v in tree(checkout).items() if not k.startswith(".git")}
+    new = commit(up, {"skills/a/SKILL.md": "changed\n", "skills/b/SKILL.md": skill_md("b")})
+
+    part = (
+        f'cd "{checkout}/skills" && echo changed > a/SKILL.md && mkdir b && echo part > b/SKILL.md'
+    )
+    with monkeypatch.context() as slowed:
+        slow = slow_git(tmp_path, slowed, "checkout", first=part)
+        p = subprocess.Popen(
+            [sys.executable, "-c", INTERRUPTIBLE, "update"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        slow.wait_for(1)
+        assert (checkout / "skills" / "b" / "SKILL.md").exists()
+        os.killpg(p.pid, signal.SIGINT)
+        _, err = p.communicate(timeout=20)
+
+    assert (p.returncode, err.strip()) == (130, "tack: interrupted")
+    assert {k: v for k, v in tree(checkout).items() if not k.startswith(".git")} == before
+    assert run(capsys, "sync")[0] == 0
+    assert run(capsys, "update")[0] == 0
+    assert git(checkout, "rev-parse", "HEAD").strip() == new
+    assert git(checkout, "status", "--porcelain").split() == ["??", "skills/mine.txt"]

@@ -309,7 +309,10 @@ A checkout is tack's, but `sync` still refuses to move one with local changes
 (it reports them instead of discarding them). A checkout that has gone missing
 is cloned again at its pin. One `sync` clones and then can't bring to its pin
 is deleted again, Ctrl-C included: a clone with nothing checked out reads as
-one with local changes, which every later `sync` would refuse.
+one with local changes, which every later `sync` would refuse. For the same
+reason, a checkout that was already there goes back to the commit it was at
+when moving it is cut short, by Ctrl-C or an error; untracked files in it that
+tack didn't write stay.
 
 ## Commands
 
