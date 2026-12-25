@@ -231,18 +231,20 @@ def _check_out(d: Path, commit: str) -> None:
 
 
 def _move(d: Path, old: str | None, commit: str) -> None:
-    """Check `commit` out in a checkout at `old` without local changes. Cut
-    short, by Ctrl-C or an error, git leaves the files it had written and
-    `HEAD` where it was, which reads as local changes: put it back at `old`."""
-    if old is None:  # no commit to go back to
-        return _check_out(d, commit)
+    """Check `commit` out in a checkout at `old`, refusing one with local
+    changes. Cut short, by Ctrl-C or an error, git leaves the files it had
+    written and `HEAD` where it was, which reads as local changes: put it back
+    at `old`."""
     # git refuses to write over an untracked file, so one that is there now
     # and in the way is the user's; one that appears is git's.
-    new = [f for f in git.added(d, old, commit) if not _is_file(d / f)]
+    new = [f for f in git.added(d, old, commit) if not _is_file(d / f)] if old else []
+    # Again, last thing before the move: a fetch takes long enough for an edit
+    # to be made during it, and putting the checkout back would discard it.
+    _refuse(d)
     try:
         _check_out(d, commit)
     except BaseException:
-        if head(d) != commit:  # git moves HEAD last
+        if old is not None and head(d) != commit:  # git moves HEAD last
             _put_back(d, old, new)
         raise
 

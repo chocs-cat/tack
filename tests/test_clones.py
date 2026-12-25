@@ -305,3 +305,26 @@ def test_a_move_cut_short_puts_the_clone_back(
     (c.path / "taken").unlink()
     assert sources.sync_clone(c) == [("checkout", second[:12])]
     assert c.state() == "ok"
+
+
+def test_an_edit_made_during_the_fetch_is_kept(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new commit changes the edited file too, so git would refuse the
+    move, and putting the clone back after that would discard the edit."""
+    r = repo(tmp_path / "up", {"file": "one\n"})
+    sources.sync_clone(clone_of(r, git(r, "rev-parse", "HEAD").strip()))
+    c = clone_of(r, commit(r, {"file": "two\n"}))
+    real = sources.git.run
+
+    def edited(cwd: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
+        done = real(cwd, *args)
+        if args[0] == "fetch":
+            write(c.path / "file", "the user's")
+        return done
+
+    monkeypatch.setattr(sources.git, "run", edited)
+    with pytest.raises(SourceError, match="has local changes"):
+        sources.sync_clone(c)
+    assert (c.path / "file").read_text() == "the user's"
+    assert c.state() == "local changes"
