@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/chocs-cat/tack/compare/v0.9.0...v0.9.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* end in one line, not a traceback, on Ctrl-C, unwritable files and unknown homes ([#151](https://github.com/chocs-cat/tack/issues/151)) ([0470dd6](https://github.com/chocs-cat/tack/commit/0470dd6a85d46e6d447eb6707f5c29aea9614a14)), refs [#143](https://github.com/chocs-cat/tack/issues/143) [#136](https://github.com/chocs-cat/tack/issues/136) [#121](https://github.com/chocs-cat/tack/issues/121)
+
 ## [0.9.0](https://github.com/chocs-cat/tack/compare/v0.8.0...v0.9.0) (2026-12-24)
 
 
