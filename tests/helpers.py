@@ -207,11 +207,12 @@ class SlowGit:
 
 
 def slow_git(
-    root: Path, monkeypatch: Any, subcommand: str, *, ignore_term: bool = False
+    root: Path, monkeypatch: Any, subcommand: str, *, ignore_term: bool = False, first: str = ":"
 ) -> SlowGit:
     """Put a `SlowGit` sleeping on `subcommand` first on PATH. `exec sleep`
     keeps the recorded pid the sleeping process, so a test can see it end.
-    With `ignore_term`, once it has recorded its pid only SIGKILL ends it."""
+    With `ignore_term`, once it has recorded its pid only SIGKILL ends it.
+    `first` is shell it runs before that."""
     real = shutil.which("git")
     assert real is not None
     bin_dir = root / "slow-git"
@@ -220,7 +221,8 @@ def slow_git(
         bin_dir / "git",
         "#!/bin/sh\n"
         + ("trap '' TERM\n" if ignore_term else "")
-        + f'for a; do [ "$a" = {subcommand} ] && echo $$ >> "{pids}" && exec sleep 30; done\n'
+        + f'for a; do [ "$a" = {subcommand} ] && {{ {first}; }} '
+        f'&& echo $$ >> "{pids}" && exec sleep 30; done\n'
         f'exec "{real}" "$@"\n',
     ).chmod(0o755)
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), os.environ["PATH"]]))

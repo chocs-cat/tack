@@ -9,6 +9,7 @@ its id, and the test would prove nothing."""
 from __future__ import annotations
 
 import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -260,3 +261,70 @@ def test_the_state_and_a_dry_run_agree(home: Path, tmp_path: Path, state: CloneS
     else:
         with pytest.raises(SourceError):
             sources.sync_clone(c, dry_run=True)
+
+
+@pytest.mark.parametrize("cut", ["interrupted", "failed"])
+def test_a_move_cut_short_puts_the_clone_back(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """A part-done move can have put a directory where a file was, and a file
+    where a directory was; what the user has there untracked stays, even in
+    the way of a file of the new commit's."""
+    r = repo(tmp_path / "up", {"file": "f\n", "dir/x": "x\n", "same": "s\n"})
+    first = git(r, "rev-parse", "HEAD").strip()
+    git(r, "rm", "-q", "-r", "file", "dir")
+    second = commit(r, {"file/new": "n\n", "dir": "d\n", "taken": "t\n", "deep/er/new": "n\n"})
+    sources.sync_clone(clone_of(r, first))
+    c = clone_of(r, second)
+    write(c.path / "taken", "the user's")
+    before = worked(c.path)
+    real = sources.git.run
+
+    def part(cwd: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
+        if args[0] != "checkout":
+            return real(cwd, *args)
+        shutil.rmtree(c.path / "dir")
+        (c.path / "file").unlink()
+        write(c.path / "dir", "d\n")
+        write(c.path / "file" / "new", "n")
+        (c.path / "deep").mkdir()
+        if cut == "interrupted":
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess(args, 128, "", "fatal: disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(sources.git, "run", part)
+        with pytest.raises(KeyboardInterrupt if cut == "interrupted" else SourceError):
+            sources.sync_clone(c)
+    assert worked(c.path) == before
+    assert c.state() == "off its commit"
+
+    with pytest.raises(SourceError, match="can't check out"):  # git won't write over it
+        sources.sync_clone(c)
+    assert worked(c.path) == before
+    (c.path / "taken").unlink()
+    assert sources.sync_clone(c) == [("checkout", second[:12])]
+    assert c.state() == "ok"
+
+
+def test_an_edit_made_during_the_fetch_is_kept(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new commit changes the edited file too, so git would refuse the
+    move, and putting the clone back after that would discard the edit."""
+    r = repo(tmp_path / "up", {"file": "one\n"})
+    sources.sync_clone(clone_of(r, git(r, "rev-parse", "HEAD").strip()))
+    c = clone_of(r, commit(r, {"file": "two\n"}))
+    real = sources.git.run
+
+    def edited(cwd: Path | None, *args: str) -> subprocess.CompletedProcess[str]:
+        done = real(cwd, *args)
+        if args[0] == "fetch":
+            write(c.path / "file", "the user's")
+        return done
+
+    monkeypatch.setattr(sources.git, "run", edited)
+    with pytest.raises(SourceError, match="has local changes"):
+        sources.sync_clone(c)
+    assert (c.path / "file").read_text() == "the user's"
+    assert c.state() == "local changes"

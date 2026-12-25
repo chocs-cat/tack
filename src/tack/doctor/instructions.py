@@ -57,8 +57,10 @@ def import_tokens(text: str) -> list[tuple[int, str]]:
 
 def _resolve(token: str, base: Path) -> Path:
     def path(t: str) -> Path:
-        p = Path(t).expanduser()
-        return p if p.is_absolute() else base / p
+        try:
+            return base / Path(t).expanduser()
+        except RuntimeError:  # ~someone who isn't a user: a path that isn't there
+            return base / t
 
     # "see @AGENTS.md." -- punctuation after a path isn't part of it.
     p, trimmed = path(token), path(token.rstrip(".,;:!?)"))

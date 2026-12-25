@@ -21,7 +21,7 @@ scaffold also commit pending edits to the skills of path sources with `autocommi
 so it ignores --config.
 
 Exit codes: 0 ok / nothing to report, 1 findings or a partial failure,
-2 usage or configuration error.
+2 usage or configuration error, 130 interrupted by Ctrl-C.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ from tack.config import Config, ConfigError, UsageError
 from tack.doctor.findings import Finding
 from tack.text import tilde
 
-EXIT_OK, EXIT_FINDINGS, EXIT_USAGE = 0, 1, 2
+EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 CHECK = "upgrade.check"
 
 
@@ -272,6 +272,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("\ntack: interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
+
+
+def _main(argv: list[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None:
@@ -288,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_upgrade(args)
     cfg = None
     try:
-        directory = Path(args.config).expanduser() if args.config else None
+        directory = config.expand(args.config) if args.config else None
         cfg = config.load(directory)
         if _interactive(args):
             _automatic(args, cfg)
@@ -395,12 +403,7 @@ def _ask() -> str:
         file=sys.stderr,
         flush=True,
     )
-    try:
-        line = sys.stdin.readline()
-    except KeyboardInterrupt:
-        print(file=sys.stderr)
-        raise SystemExit(130) from None
-    answer = line.strip().lower()
+    answer = sys.stdin.readline().strip().lower()
     if answer in ("i", "install"):
         return "install"
     return "never" if answer in ("d", "don't ask again") else "later"
@@ -483,7 +486,7 @@ def cmd_remove(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_scaffold(args: argparse.Namespace, cfg: Config) -> int:
-    project = Path(args.path).expanduser().absolute()
+    project = config.expand(args.path).absolute()
     result = scaffold.scaffold(cfg, args.fix, project, source=args.source, dry_run=args.dry_run)
     return _report(args, _autocommit(args, cfg, result), idle="nothing to fix")
 
@@ -711,7 +714,7 @@ def _outdated_text(report: outdated.Report, with_plugins: set[str]) -> str:
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     report = doctor.run(
         cfg,
-        [Path(p).expanduser().absolute() for p in args.paths],
+        [config.expand(p).absolute() for p in args.paths],
         global_checks=not args.projects_only,
         project_checks=not args.global_only,
     )

@@ -107,15 +107,25 @@ def sync(
     record = deploy.load_record(cfg.paths)
     before = (dict(record.links), _installs(record), record.keeper)
     linker = _Linker(cfg, plan, record, held, result, dry_run=dry_run, adopt=adopt, now=now)
-    for h in cfg.harnesses.values():
-        linker.harness(h)
-    _prune(record)
-    pass_ = _Plugins(cfg, record, result, held, dry_run=dry_run)
-    pass_.run()
-    _keep(cfg, record, pass_.deployed)
-    if (record.links, _installs(record), record.keeper) != before and not dry_run:
-        deploy.save_record(cfg.paths, record)
+    try:
+        for h in cfg.harnesses.values():
+            linker.harness(h)
+        _prune(record)
+        pass_ = _Plugins(cfg, record, result, held, dry_run=dry_run)
+        pass_.run()
+        _keep(cfg, record, pass_.deployed)
+    finally:  # after Ctrl-C too: what was made so far is tack's
+        if (record.links, _installs(record), record.keeper) != before and not dry_run:
+            deploy.save_record(cfg.paths, record)
     return result
+
+
+def check_lockfile(cfg: Config, pins: dict[str, LockEntry]) -> None:
+    """Refuse, before anything is changed, a sync to `pins` that has to write
+    a lockfile it can't: they differ from the lockfile's, or lack a source's."""
+    unpinned = any(s.git is not None and s.name not in pins for s in cfg.sources)
+    if unpinned or pins != config.load_lock(cfg.paths):
+        config.check_writable(cfg.paths.lockfile)
 
 
 def own_plugin(cfg: Config, source: str, harnesses: Sequence[str]) -> Result:
@@ -125,11 +135,13 @@ def own_plugin(cfg: Config, source: str, harnesses: Sequence[str]) -> Result:
     result = Result(dry_run=False)
     record = deploy.load_record(cfg.paths)
     before = (_installs(record), record.keeper)
-    _Plugins(cfg, record, result, set(), dry_run=False).own(source, harnesses)
-    if not result.problems:
-        _keep(cfg, record, {config.SHIPPED_PLUGIN})
-    if (_installs(record), record.keeper) != before:
-        deploy.save_record(cfg.paths, record)
+    try:
+        _Plugins(cfg, record, result, set(), dry_run=False).own(source, harnesses)
+        if not result.problems:
+            _keep(cfg, record, {config.SHIPPED_PLUGIN})
+    finally:  # after Ctrl-C too, as in `sync`
+        if (_installs(record), record.keeper) != before:
+            deploy.save_record(cfg.paths, record)
     return result
 
 
@@ -162,6 +174,8 @@ def _sources(
     held: set[str] = set()
     on_disk = config.load_lock(cfg.paths)
     lock = on_disk if lock is None else lock
+    if not dry_run:
+        check_lockfile(cfg, lock)
     pins: dict[str, LockEntry] = dict(lock)
     for src in cfg.sources:
         if src.git is None:

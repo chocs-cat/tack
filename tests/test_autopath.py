@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tack import autopath, config, deploy, sources, sync
+from tack import agents, autopath, config, deploy, sources, sync
 from tests import standin
 from tests.helpers import load, market, repo, skill, tree, write
 from tests.standin import Standins
@@ -541,6 +541,27 @@ def test_a_link_into_a_read_only_place_installs_nothing(
     assert standins.calls() == []
     assert target.read_text() == before
     assert checkout.is_dir()
+
+
+def test_an_interrupted_install_is_recorded(
+    home: Path, standins: Standins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C between the two agents: the first one's install is tack's."""
+    inventory = agents.inventory
+
+    def interrupted(harness: str, paths: config.Paths) -> object:
+        if harness == "codex" and installed(standins)["claude"]:
+            raise KeyboardInterrupt
+        return inventory(harness, paths)
+
+    monkeypatch.setattr(agents, "inventory", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        autopath.install(config.load())
+    assert installed(standins) == {**NEITHER, "claude": BOTH["claude"]}
+    record = deploy.load_record(config.load().paths)
+    assert {h: list(by_name) for h, by_name in record.plugins.items() if by_name} == {
+        "claude-code": ["tack"]
+    }
 
 
 def edit_during_install(monkeypatch: pytest.MonkeyPatch, file: Path) -> None:

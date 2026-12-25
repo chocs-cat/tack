@@ -11,6 +11,7 @@ the same code that keeps a checkout at its pin (DEC-21).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 from collections.abc import Iterable, Sequence
@@ -194,34 +195,78 @@ def _bring(
 
     A clone this call made and then can't bring to `commit` is deleted
     again, so the path is `not cloned` rather than an empty index `git
-    status` reads as local changes (DEC-22); one that was `there` stays."""
-    steps: list[tuple[Step, str]] = []
-    if not there:
-        steps.append(("clone", url))
-        if not dry_run:
-            d.parent.mkdir(parents=True, exist_ok=True)
-            r = git.run(None, "clone", "--quiet", "--no-checkout", url, str(d))
-            if r.returncode != 0:
-                raise SourceError(f"can't clone {url}: {git.error(r)}")
-
+    status` reads as local changes (DEC-22); one that was `there` stays, at
+    the commit it was at."""
+    steps: list[tuple[Step, str]] = [] if there else [("clone", url)]
     if dry_run:
         if not there or head(d) != commit:
             steps.append(("checkout", commit[:12]))
         return steps
     try:
+        if not there:
+            d.parent.mkdir(parents=True, exist_ok=True)
+            r = git.run(None, "clone", "--quiet", "--no-checkout", url, str(d))
+            if r.returncode != 0:
+                raise SourceError(f"can't clone {url}: {git.error(r)}")
         if not _fetch(d, url, commit, by_id=by_id):
             raise SourceError(not_in(commit, url))
         # A fresh --no-checkout clone has HEAD at the tip but no files: always check out.
-        if not there or head(d) != commit:
-            r = git.run(d, "checkout", "--quiet", "--detach", commit)
-            if r.returncode != 0:
-                raise SourceError(f"can't check out {commit[:12]} in {tilde(d)}: {git.error(r)}")
+        if not there:
+            _check_out(d, commit)
             steps.append(("checkout", commit[:12]))
-    except SourceError:
+        elif (old := head(d)) != commit:
+            _move(d, old, commit)
+            steps.append(("checkout", commit[:12]))
+    except BaseException:  # Ctrl-C too
         if not there:
             shutil.rmtree(d, ignore_errors=True)
         raise
     return steps
+
+
+def _check_out(d: Path, commit: str) -> None:
+    r = git.run(d, "checkout", "--quiet", "--detach", commit)
+    if r.returncode != 0:
+        raise SourceError(f"can't check out {commit[:12]} in {tilde(d)}: {git.error(r)}")
+
+
+def _move(d: Path, old: str | None, commit: str) -> None:
+    """Check `commit` out in a checkout at `old`, refusing one with local
+    changes. Cut short, by Ctrl-C or an error, git leaves the files it had
+    written and `HEAD` where it was, which reads as local changes: put it back
+    at `old`."""
+    # git refuses to write over an untracked file, so one that is there now
+    # and in the way is the user's; one that appears is git's.
+    new = [f for f in git.added(d, old, commit) if not _is_file(d / f)] if old else []
+    # Again, last thing before the move: a fetch takes long enough for an edit
+    # to be made during it, and putting the checkout back would discard it.
+    _refuse(d)
+    try:
+        _check_out(d, commit)
+    except BaseException:
+        if old is not None and head(d) != commit:  # git moves HEAD last
+            _put_back(d, old, new)
+        raise
+
+
+def _is_file(path: Path) -> bool:
+    return path.is_symlink() or path.is_file()
+
+
+def _put_back(d: Path, old: str, new: Iterable[Path]) -> None:
+    """Undo a part-done move from `old`: remove the `new` files it wrote and
+    the directories that leaves empty, then restore the tracked files."""
+    base = d.resolve()
+    for f in new:
+        if (d / f).parent.resolve() != base / f.parent:
+            continue  # through a symlink `old` has there: not in the checkout
+        with contextlib.suppress(OSError):
+            if _is_file(d / f):
+                (d / f).unlink()
+        for parent in f.parents[:-1]:
+            with contextlib.suppress(OSError):  # it isn't empty, or isn't there
+                (d / parent).rmdir()
+    git.run(d, "reset", "--quiet", "--hard", old)
 
 
 def sync_git(
