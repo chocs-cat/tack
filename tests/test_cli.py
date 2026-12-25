@@ -1,16 +1,32 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from tack import __version__
 from tack.cli import main
-from tests.helpers import commit, git, link, market, repo, skill, skill_md, upstream, write
+from tests.helpers import (
+    commit,
+    git,
+    link,
+    market,
+    repo,
+    skill,
+    skill_md,
+    slow_git,
+    tree,
+    upstream,
+    write,
+)
 
 
 def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -481,3 +497,112 @@ def test_module_entry_point(home: Path) -> None:
     )
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("add", "~nosuchuser/x", "--dry-run"),
+        ("doctor", "~nosuchuser/x"),
+        ("scaffold", "agents-md", "~nosuchuser/x"),
+        ("status", "--config", "~nosuchuser/x"),
+    ],
+)
+def test_an_unknown_users_home_is_a_usage_error(
+    home: Path, capsys: pytest.CaptureFixture[str], argv: tuple[str, ...]
+) -> None:
+    code, out, err = run(capsys, *argv)
+    assert (code, out) == (2, "")
+    assert err.startswith("tack: ~nosuchuser/x: ")
+
+
+@contextmanager
+def read_only(directory: Path) -> Generator[None]:
+    directory.chmod(0o500)
+    try:
+        yield
+    finally:
+        directory.chmod(0o700)
+
+
+@pytest.mark.parametrize("name", ["tack.toml", "tack.lock"])
+@pytest.mark.parametrize("command", ["add", "add-path", "remove", "sync", "update", "config"])
+def test_a_file_that_cant_be_written_stops_the_command_first(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, name: str
+) -> None:
+    """One of the two is a link into a read-only place, as some dotfiles tools
+    make them; the other could be written, and must not be."""
+    up, more = upstream(tmp_path / "up", "a"), upstream(tmp_path / "more", "b")
+    manifest(home, f'[[source]]\nname = "up"\ngit = "{up}"\n')
+    assert run(capsys, "sync")[0] == 0
+    if command == "sync":  # a source without a pin yet
+        with (home / ".config" / "tack" / "tack.toml").open("a") as f:
+            f.write(f'[[source]]\nname = "more"\ngit = "{more}"\n')
+    commit(up, {"skills/c/SKILL.md": skill_md("c")})
+    skill(home / "mine" / "skills", "m")
+    argv = {
+        "add": ("add", more.as_uri()),
+        "add-path": ("add", str(home / "mine")),
+        "remove": ("remove", "up"),
+        "sync": ("sync",),
+        "update": ("update",),
+        "config": ("config", "set", "tui.group_by_source", "false"),
+    }[command]
+    file = home / ".config" / "tack" / name
+    store = home / "store"
+    store.mkdir()
+    file.rename(store / name)
+    file.symlink_to(store / name)
+    writes = {
+        "tack.toml": {"add", "add-path", "remove", "config"},
+        "tack.lock": {"add", "remove", "sync", "update"},
+    }[name]
+
+    before = tree(home)
+    with read_only(store):
+        code, out, err = run(capsys, *argv)
+
+    if command in writes:
+        assert (code, out) == (2, "")
+        assert err.startswith("tack: ")
+        assert err.endswith(f"can't write ~/.config/tack/{name}\n")
+        assert tree(home) == before
+    else:
+        assert code == 0, err
+
+
+INTERRUPTIBLE = """
+import signal, sys
+from tack import cli
+# A shell ignores it in what it runs in the background, such as these tests.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.parametrize("step", ["clone", "checkout"])
+def test_ctrl_c_stops_without_a_traceback_and_leaves_no_half_made_clone(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+) -> None:
+    up = upstream(tmp_path / "up", "a")
+    manifest(home, f'[[source]]\nname = "up"\ngit = "{up}"\n')
+    with monkeypatch.context() as slowed:
+        slow = slow_git(tmp_path, slowed, step)
+        p = subprocess.Popen(
+            [sys.executable, "-c", INTERRUPTIBLE, "sync", "--json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        slow.wait_for(1)
+        os.killpg(p.pid, signal.SIGINT)  # as the terminal does
+        out, err = p.communicate(timeout=20)
+
+    assert (p.returncode, out, err.strip()) == (130, "", "tack: interrupted")
+    assert not (home / ".local" / "share" / "tack" / "sources" / "up").exists()
+    assert run(capsys, "sync")[0] == 0

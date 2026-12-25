@@ -296,3 +296,24 @@ def test_dry_run_changes_nothing(home: Path, tmp_path: Path, mine: Path) -> None
     assert ("adopt", "claude-code") in done
     linked = {c.detail.split(" ")[0] for c in result.changes if c.action == "link"}
     assert linked == {"a", "b", "x"}  # y is unknown until `all` is fetched
+
+
+def test_an_interrupted_sync_records_the_links_it_made(
+    home: Path, mine: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_link = deploy.make_link
+
+    def second_interrupted(entry: Path, target: Path) -> None:
+        if entry.name == "b":
+            raise KeyboardInterrupt
+        make_link(entry, target)
+
+    monkeypatch.setattr(deploy, "make_link", second_interrupted)
+    cfg = load(home, MINE)
+    with pytest.raises(KeyboardInterrupt):
+        run(cfg)
+    made = home / ".claude" / "skills" / "a"
+    assert deploy.load_record(cfg.paths).links == {str(made): str(mine / "a")}
+
+    run(load(home, ""))  # so it is still tack's once its source is gone
+    assert not made.is_symlink()

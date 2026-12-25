@@ -146,3 +146,8 @@ def test_local_md_without_agents_md_is_fine(home: Path) -> None:
     p = repo(home / "p")
     write(p / "CLAUDE.local.md", "personal notes\n")
     assert project_ids(home, p) == []
+
+
+def test_an_import_from_an_unknown_users_home_is_one_that_is_not_there(home: Path) -> None:
+    f = write(home / "CLAUDE.md", "@~nosuchuser/x.md\n")
+    assert instructions.imports(f) == [home / "~nosuchuser" / "x.md"]

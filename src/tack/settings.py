@@ -8,7 +8,6 @@ import os
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal
 
 from tack import config, deploy, edit
@@ -207,10 +206,7 @@ def _entry(f: _Field, value: str) -> str:
         raise UsageError(f"an entry of {f.key} can't be empty")
     if f.kind != "paths":
         return value
-    try:
-        return tilde(os.path.normpath(Path(value).expanduser().absolute()))
-    except RuntimeError as e:  # ~someone who isn't a user
-        raise UsageError(f"{value}: {e}") from e
+    return tilde(os.path.normpath(config.expand(value).absolute()))
 
 
 def _same(cfg: Config, f: _Field, a: str, b: str) -> bool:

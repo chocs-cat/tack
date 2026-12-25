@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from tack import agents, config, deploy, edit, plugins, sources, sync
-from tack.config import Config, Source, UsageError
+from tack.config import Config, Source
 from tack.sync import Problem, Result
 from tack.text import tilde
 
@@ -202,7 +202,7 @@ def _manifest(cfg: Config) -> tuple[Path, str, dict[str, Any]]:
     write, so that nothing is installed for an entry that can't follow."""
     file = cfg.manifest or cfg.paths.manifest
     text = _read(file)
-    _writable(file)
+    config.check_writable(file)
     return file, text, tomllib.loads(text)
 
 
@@ -212,12 +212,6 @@ def _read(file: Path) -> str:
         return file.read_text(encoding="utf-8")
     except FileNotFoundError:
         return ""
-
-
-def _writable(file: Path) -> None:
-    where = next(d for d in config.real_file(file).parents if d.exists())
-    if not os.access(where, os.W_OK):
-        raise UsageError(f"can't write {tilde(file)}")
 
 
 def _unchanged(file: Path, text: str) -> None:
@@ -269,7 +263,7 @@ def _switch(cfg: Config) -> Report:
     new_text = edit.checked(edit.ship_source(text, index), expected, file)
     new_cfg = config.parse(expected, file, cfg.paths)
     lockfile = cfg.paths.lockfile
-    _writable(lockfile)
+    config.check_writable(lockfile)
     lock_text = _read(lockfile)
     config.load_lock(cfg.paths)  # one that doesn't load fails here
     deploy.load_record(cfg.paths)  # and so does the record

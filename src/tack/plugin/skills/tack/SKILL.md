@@ -28,7 +28,8 @@ so both agents see the same instructions, skills and hooks.
 human (outside a terminal it prints the usage and exits `2`). Every command
 takes `--json` and `--config DIR`. Exit codes: `0` success or nothing to
 report, `1` findings or a partial failure, `2` a usage or configuration
-error (nothing was changed).
+error, such as a manifest or lockfile tack can't write (nothing was changed),
+`130` interrupted by Ctrl-C (what was finished stays; run it again).
 
 ## Files
 

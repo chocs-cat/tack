@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from tack.text import tilde
+
 MANIFEST = "tack.toml"
 LOCKFILE = "tack.lock"
 LOCK_VERSION = 1
@@ -137,12 +139,20 @@ class Paths:
         )
 
 
+def expand(value: str) -> Path:
+    """`value` with a leading `~` or `~user` expanded."""
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as e:  # ~someone who isn't a user
+        raise UsageError(f"{value}: {e}") from e
+
+
 def _env_dir(own: str, xdg: str, fallback: str) -> Path:
     if value := os.environ.get(own):
-        return Path(value).expanduser().absolute()
+        return expand(value).absolute()
     base = os.environ.get(xdg, "")
     # The spec: a relative XDG path is invalid and should be ignored.
-    root = Path(base) if base and Path(base).is_absolute() else Path(fallback).expanduser()
+    root = Path(base) if base and Path(base).is_absolute() else expand(fallback)
     return root / "tack"
 
 
@@ -277,14 +287,22 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         manifest=file,
         harnesses=harnesses,
         sources=tuple(sources),
-        roots=tuple(manifest_path(r, base) for r in roots),
-        exclude=tuple(manifest_path(e, base) for e in exclude),
+        roots=tuple(base / _expand(r, file, "[projects] roots") for r in roots),
+        exclude=tuple(base / _expand(e, file, "[projects] exclude") for e in exclude),
         owners=tuple(owners),
         after_save=after_save,
         tui=Tui(group_by_source=group),
         plugin_offer=offer,
         upgrade_check=check,
     )
+
+
+def _expand(value: str, file: Path, where: str) -> Path:
+    """`expand` for a path the manifest holds at `where`."""
+    try:
+        return expand(value)
+    except UsageError as e:
+        raise ConfigError(f"{file}: {where}: {e}") from e
 
 
 def _harnesses(tables: dict[str, Any], file: Path) -> dict[str, Harness]:
@@ -328,12 +346,15 @@ def _harness(name: str, f: dict[str, Any], file: Path, where: str) -> Harness:
             raise ConfigError(f"{file}: {where} {key} must be a non-empty string")
         return v
 
+    def path(key: str, value: str) -> Path:
+        return _expand(value, file, f"{where} {key}")
+
     def strings(key: str) -> list[str]:
         v = f[key]
         return [v] if isinstance(v, str) else _str_list(v, file, f"{where} {key}")
 
     def relative(key: str, value: str) -> str:
-        if Path(value).expanduser().is_absolute():
+        if path(key, value).is_absolute():
             raise ConfigError(f"{file}: {where} {key} is relative to a project: {value!r}")
         return value
 
@@ -341,11 +362,11 @@ def _harness(name: str, f: dict[str, Any], file: Path, where: str) -> Harness:
         raise ConfigError(f"{file}: {where} imports must be true or false")
     return Harness(
         name=name,
-        skills_dir=Path(string("skills_dir")).expanduser(),
+        skills_dir=path("skills_dir", string("skills_dir")),
         project_skills_dir=relative("project_skills_dir", string("project_skills_dir")),
-        instructions=Path(string("instructions")).expanduser(),
+        instructions=path("instructions", string("instructions")),
         project_instructions=relative("project_instructions", string("project_instructions")),
-        hooks=tuple(Path(h).expanduser() for h in strings("hooks")),
+        hooks=tuple(path("hooks", h) for h in strings("hooks")),
         project_hooks=tuple(relative("project_hooks", h) for h in strings("project_hooks")),
         imports=f["imports"],
         ignore=frozenset(_str_list(f["ignore"], file, f"{where} ignore")),
@@ -387,7 +408,7 @@ def _source(raw: Any, i: int, file: Path, base: Path, harnesses: dict[str, Harne
     source_harnesses = _harness_names(raw.get("harnesses"), harnesses, file, f"{where} harnesses")
     return Source(
         name=name,
-        path=manifest_path(path, base) if path is not None else None,
+        path=base / _expand(path, file, f"{where} path") if path is not None else None,
         git=git,
         ref=raw.get("ref"),
         subdir=subdir,
@@ -528,8 +549,7 @@ def _no_unknown(table: dict[str, Any], allowed: set[str], file: Path, where: str
 
 def manifest_path(value: str, base: Path) -> Path:
     """The path a manifest in `base` means by `value`."""
-    p = Path(value).expanduser()
-    return p if p.is_absolute() else base / p
+    return base / expand(value)  # `base` counts only for a relative path
 
 
 # --- the lockfile -----------------------------------------------------------
@@ -601,7 +621,7 @@ def save_lock(paths: Paths, entries: dict[str, LockEntry]) -> bool:
             return False
     except FileNotFoundError:
         pass
-    write_atomic(real_file(file), text)
+    write_file(file, text)
     return True
 
 
@@ -618,6 +638,23 @@ def real_file(file: Path) -> Path:
     """The file a write of the manifest or lockfile goes to: what a symlink
     points to, so that it stays one."""
     return Path(os.path.realpath(file))
+
+
+def check_writable(file: Path) -> None:
+    """Refuse, before anything is changed, a manifest or lockfile that can't be
+    written. A write replaces the file, so its directory is what counts."""
+    where = next(d for d in real_file(file).parents if d.exists())
+    if not os.access(where, os.W_OK):
+        raise ConfigError(f"can't write {tilde(file)}")
+
+
+def write_file(file: Path, text: str) -> None:
+    """Write the manifest or the lockfile."""
+    check_writable(file)
+    try:
+        write_atomic(real_file(file), text)
+    except OSError as e:
+        raise ConfigError(f"can't write {tilde(file)}: {e.strerror or e}") from e
 
 
 def write_atomic(file: Path, text: str) -> None:

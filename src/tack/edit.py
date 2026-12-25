@@ -49,7 +49,7 @@ def add(
     written unless the source is reachable and deploys cleanly. Given
     `plugins` and no `skills`, it deploys only those plugins (`skills = []`)."""
     now = now or datetime.now(UTC)
-    directory = None if is_url(spec) else Path(os.path.normpath(Path(spec).expanduser().absolute()))
+    directory = None if is_url(spec) else Path(os.path.normpath(config.expand(spec).absolute()))
     if directory is not None:
         if not directory.is_dir():
             raise UsageError(
@@ -92,6 +92,11 @@ def add(
 
     result = Result(dry_run)
     pins = config.load_lock(cfg.paths)
+    if src.git is not None:
+        pins.pop(name, None)  # left by an earlier source of that name
+    if not dry_run:
+        config.check_writable(file)
+        sync.check_lockfile(new_cfg, pins)
     checkout = sources.root(src, cfg.paths)
     fresh = src.git is not None and not checkout.exists() and not dry_run
     if src.git is not None:
@@ -139,6 +144,9 @@ def add_shipped(cfg: Config, *, dry_run: bool = False, now: datetime | None = No
 
     if refusals := _refusals(new_cfg, src, dry_run=dry_run):
         raise UsageError(f"can't add {name}: " + "; ".join(refusals))
+    if not dry_run:
+        config.check_writable(file)
+        sync.check_lockfile(new_cfg, config.load_lock(cfg.paths))
     result = Result(dry_run)
     write(cfg, file, new_text, result)
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now))
@@ -251,6 +259,7 @@ def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | Non
     if index is None and name not in lock:
         raise UsageError(f"no source named {name!r} in {tilde(file)} or its lockfile")
 
+    pins: dict[str, LockEntry] = {k: v for k, v in lock.items() if k != name}
     result = Result(dry_run)
     new_cfg = cfg
     if index is not None:
@@ -268,8 +277,10 @@ def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | Non
                 new_text = set_values(new_text, {OFFER: False})
         new_text = checked(new_text, expected, file)
         new_cfg = config.parse(expected, file, cfg.paths)
+        if not dry_run:
+            config.check_writable(file)
+            sync.check_lockfile(new_cfg, pins)
         write(cfg, file, new_text, result)
-    pins: dict[str, LockEntry] = {k: v for k, v in lock.items() if k != name}
     result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
 
     delete_source_data(cfg.paths, name, result)
@@ -373,7 +384,7 @@ def write(cfg: Config, file: Path, text: str, result: Result, diff: str | None =
     result.changes.append(Change("write", tilde(file), path=file, diff=diff))
     if result.dry_run:
         return
-    config.write_atomic(config.real_file(file), text)
+    config.write_file(file, text)
     if error := config.run_after_save(cfg, file):
         result.problems.append(Problem("after-save", error, path=file))
 

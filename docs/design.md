@@ -268,7 +268,9 @@ table's leading comments in the table before it, so cutting a table moves its
 neighbours' comments.)
 
 A manifest or lockfile that is a symlink, as some dotfiles tools make them,
-stays one: tack writes the file it points to.
+stays one: tack writes the file it points to. When a command has to write one
+it can't, it says so and exits `2` before it clones, links or writes anything.
+A dry run doesn't check.
 
 After writing the manifest or the lockfile, tack runs `after_save` once per
 file changed, with `{path}` replaced by the absolute path (shell-quoted; the
@@ -306,14 +308,19 @@ locked = 2026-09-27T12:00:00Z
 A checkout is tack's, but `sync` still refuses to move one with local changes
 (it reports them instead of discarding them). A checkout that has gone missing
 is cloned again at its pin. One `sync` clones and then can't bring to its pin
-is deleted again: a clone with nothing checked out reads as one with local
-changes, which every later `sync` would refuse.
+is deleted again, Ctrl-C included: a clone with nothing checked out reads as
+one with local changes, which every later `sync` would refuse.
 
 ## Commands
 
 All commands take `--json` (machine-readable output, no prompts) and
 `--config DIR`. Exit codes: `0` success / nothing to report, `1` findings or a
-partial failure, `2` usage or configuration error.
+partial failure, `2` usage or configuration error, `130` interrupted.
+
+**Ctrl-C** stops a command with one line on stderr, nothing on stdout, and exit
+`130`. What it had finished stays, and the ownership record lists the links and
+plugins it had made, so the next `sync` carries on from there. `tack upgrade`
+[leaves it to the installer](#upgrading-tack) once that runs.
 
 | Command | What it does |
 |---|---|

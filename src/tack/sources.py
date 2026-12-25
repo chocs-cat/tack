@@ -195,20 +195,17 @@ def _bring(
     A clone this call made and then can't bring to `commit` is deleted
     again, so the path is `not cloned` rather than an empty index `git
     status` reads as local changes (DEC-22); one that was `there` stays."""
-    steps: list[tuple[Step, str]] = []
-    if not there:
-        steps.append(("clone", url))
-        if not dry_run:
-            d.parent.mkdir(parents=True, exist_ok=True)
-            r = git.run(None, "clone", "--quiet", "--no-checkout", url, str(d))
-            if r.returncode != 0:
-                raise SourceError(f"can't clone {url}: {git.error(r)}")
-
+    steps: list[tuple[Step, str]] = [] if there else [("clone", url)]
     if dry_run:
         if not there or head(d) != commit:
             steps.append(("checkout", commit[:12]))
         return steps
     try:
+        if not there:
+            d.parent.mkdir(parents=True, exist_ok=True)
+            r = git.run(None, "clone", "--quiet", "--no-checkout", url, str(d))
+            if r.returncode != 0:
+                raise SourceError(f"can't clone {url}: {git.error(r)}")
         if not _fetch(d, url, commit, by_id=by_id):
             raise SourceError(not_in(commit, url))
         # A fresh --no-checkout clone has HEAD at the tip but no files: always check out.
@@ -217,7 +214,7 @@ def _bring(
             if r.returncode != 0:
                 raise SourceError(f"can't check out {commit[:12]} in {tilde(d)}: {git.error(r)}")
             steps.append(("checkout", commit[:12]))
-    except SourceError:
+    except BaseException:  # Ctrl-C and a stop (DEC-29) too
         if not there:
             shutil.rmtree(d, ignore_errors=True)
         raise

@@ -398,3 +398,16 @@ def test_manifest_plugin_errors_name_the_manifest(home: Path, fields: str, messa
 def test_the_harnesses_that_take_plugins_are_those_with_a_cli() -> None:
     assert set(config.PLUGIN_HARNESSES) == set(agents.CLIS)
     assert set(config.PLUGIN_HARNESSES) == set(config.BUILTIN_HARNESSES)  # DEC-8
+
+
+@pytest.mark.parametrize(
+    ("manifest", "where"),
+    [
+        ('[projects]\nroots = ["~nosuchuser/x"]\n', "[projects] roots"),
+        ('[harness.codex]\nskills_dir = "~nosuchuser/x"\n', "[harness.codex] skills_dir"),
+        ('[[source]]\nname = "x"\npath = "~nosuchuser/x"\n', "source 'x' path"),
+    ],
+)
+def test_an_unknown_users_home_is_a_manifest_error(home: Path, manifest: str, where: str) -> None:
+    with pytest.raises(ConfigError, match=re.escape(f"tack.toml: {where}: ~nosuchuser/x")):
+        load(home, manifest)
