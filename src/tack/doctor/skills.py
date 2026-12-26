@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tack import commit, deploy, sources
-from tack.config import Config, Harness
+from tack.config import Config, Harness, Source
 from tack.deploy import Plan, Record, Selected, State
 from tack.doctor.commands import Remedies, explain, shown
 from tack.doctor.findings import Command, Finding
@@ -34,7 +34,10 @@ def check(cfg: Config) -> Iterator[Finding]:
     for state in plan.sources:
         for sel in state.selected:
             if sel.path.is_dir() and (problem := skill_problem(sel.path)):
-                message = f"agents may not load skill {sel.name!r}: {problem}"
+                message = explain(
+                    f"agents may not load skill {sel.name!r}: {problem}",
+                    _corrected(state.source),
+                )
                 yield Finding("bad-skill", "warn", message, path=sel.path, area="skills")
         if state.present and state.source.path is not None:
             uncommitted, unpushed = sources.edits(state.source, cfg.paths)
@@ -55,6 +58,17 @@ def check(cfg: Config) -> Iterator[Finding]:
                     area="sources",
                     command=remedies.sync if settled else None,
                 )
+
+
+def _corrected(src: Source) -> str:
+    """What to do about a bad skill: only its source can correct it, and tack
+    owns a git source's checkout."""
+    if src.shipped:
+        return "it comes with tack, so reinstall or upgrade tack"
+    off = "take it out of the source's skills in the manifest"
+    if src.git is not None:
+        return f"it has to be corrected upstream; until then, you can {off}"
+    return f"correct it in source {src.name!r}, or {off}"
 
 
 def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) -> Iterator[Finding]:

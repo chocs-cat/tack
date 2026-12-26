@@ -443,7 +443,8 @@ def test_a_harness_finding_leaves_out_an_unreadable_plugin(home: Path, standins:
             home / "one" / "plugins" / "a",
             None,
             "plugin 'a' from 'one' can't be copied, so tack leaves it as it is: "
-            "no plugin directory at ~/one/plugins/a; make its files readable in the source",
+            "no plugin directory at ~/one/plugins/a; add that directory to the source, or "
+            "correct the catalog entry that names it",
         ),
         (
             home / "one" / "plugins" / "b",

@@ -18,6 +18,7 @@ foreign `tack` included.
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterator, Mapping, Sequence
 
 from tack import agents, catalog, config, deploy, plugins, status
@@ -221,11 +222,30 @@ def _source(
             path = sel.clone.path
         elif sel.name in unreadable:
             message = f"{it} can't be copied, so tack leaves it as it is: {unreadable[sel.name]}; "
-            message += "make its files readable in the source"
+            message += _readable(sel)
             path = sel.directory
         else:
             continue
         yield Finding("not-synced", "warn", message, path=path, area="plugins")
+
+
+def _readable(sel: Selected) -> str:
+    """What to do about a plugin whose files can't be copied."""
+    try:
+        there = sel.directory is not None and stat.S_ISDIR(sel.directory.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        there = False
+    except OSError:  # it is there, and can't be read
+        there = True
+    if there:
+        return "make its files readable in the source"
+    if sel.source.git is not None:
+        return (
+            "it has to be corrected upstream; until then, you can take it out of the source's "
+            "plugins in the manifest"
+        )
+    entry = "correct the catalog entry that names it"
+    return entry if sel.clone is not None else f"add that directory to the source, or {entry}"
 
 
 def _unavailable(h: str, inv: agents.Outcome, stopped: Sequence[Selected]) -> Finding:

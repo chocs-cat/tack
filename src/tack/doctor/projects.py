@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from tack import git
 from tack.config import Config
+from tack.doctor.commands import shown
+from tack.text import tilde
 
 PRUNE = frozenset({"node_modules"})
 
@@ -55,12 +57,13 @@ def is_repo(path: Path) -> bool:
 def discover(starts: Iterable[Path], exclude: Iterable[Path] = ()) -> list[Path]:
     """Every repository at or below `starts`, not descending into a repository,
     a hidden directory, `node_modules`, or an excluded path."""
-    excluded = _identities(exclude)
-    found: list[Path] = []
+    return _once(_walk(starts, _identities(exclude)))
 
-    def walk(d: Path) -> None:
+
+def _walk(starts: Iterable[Path], excluded: set[Identity]) -> Iterator[Path]:
+    def walk(d: Path) -> Iterator[Path]:
         if is_repo(d):
-            found.append(d)
+            yield d
             return
         try:
             entries = sorted(os.scandir(d), key=lambda e: e.name)
@@ -72,12 +75,11 @@ def discover(starts: Iterable[Path], exclude: Iterable[Path] = ()) -> list[Path]
             if e.is_dir(follow_symlinks=False) and not (
                 excluded and _identity(Path(e.path)) in excluded
             ):
-                walk(Path(e.path))
+                yield from walk(Path(e.path))
 
     for start in starts:
         if start.is_dir() and (is_repo(start) or not _within(start, excluded)):
-            walk(Path(os.path.normpath(start)))
-    return _once(found)
+            yield from walk(Path(os.path.normpath(start)))
 
 
 def covered(cfg: Config, paths: Sequence[Path] = ()) -> tuple[list[Path], list[Path]]:
@@ -101,6 +103,36 @@ def covered(cfg: Config, paths: Sequence[Path] = ()) -> tuple[list[Path], list[P
         theirs = _identity(repo) not in named and is_clone(repo, cfg.owners)
         (clones if theirs else projects).append(repo)
     return projects, clones
+
+
+def uncovered(cfg: Config, paths: Sequence[Path] = ()) -> tuple[str, str]:
+    """Why `covered` finds no project and no clone, and what to do about it. An
+    exclusion is why wherever it leaves out a repository that is there
+    (DEC-42)."""
+    under = ", ".join(map(tilde, paths or cfg.roots))
+    left_out = any(True for _ in _walk(paths or cfg.roots, set()))
+    if paths:
+        if left_out:
+            why = f"projects.exclude leaves out every git repository under {under}"
+            return why, "name a repository itself to check it"
+        return f"no git repository under {under}", "name one, or a folder that holds some"
+
+    name = f"{shown(cfg, 'config', 'set', 'projects.roots', 'DIR')} names a folder that holds "
+    name += "your projects"
+    take_off = shown(cfg, "config", "set", "projects.exclude", "--remove", "DIR")
+    take_off += " takes a folder off that list"
+    here = current() is not None  # and it isn't covered, so it is excluded
+    if left_out:
+        return f"projects.exclude leaves out every git repository under {under}", take_off
+    if cfg.roots:
+        why = f"no git repository under {under}"
+        if here:
+            return f"{why}, and projects.exclude leaves out the one you are in", take_off
+        return why, name
+    if here:
+        why = "projects.exclude leaves out the repository you are in"
+        return f"{why}, and projects.roots isn't set", f"{take_off}, and {name}"
+    return "this directory isn't in a git repository, and projects.roots isn't set", name
 
 
 def current() -> Path | None:
