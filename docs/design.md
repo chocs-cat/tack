@@ -20,7 +20,7 @@ structure. Choices that had real alternatives are in
 10. [tack's own plugin](#tacks-own-plugin)
 11. [Auto-commit](#auto-commit)
 12. [`doctor` checks](#doctor-checks)
-13. [Scaffolding](#scaffolding)
+13. [Fixing a project](#fixing-a-project)
 14. [The TUI](#the-tui)
 15. [Upgrading tack](#upgrading-tack)
 16. [Releasing](#releasing)
@@ -30,26 +30,37 @@ structure. Choices that had real alternatives are in
 
 ## What tack is
 
-A CLI and a TUI that keep a person's **agent skills** deployed
-identically to every coding agent they use, from one manifest of sources, and
-audit their projects so **Claude Code and Codex stay interchangeable**:
-the same instructions, the same skills, the same hooks, whichever agent you
-start.
+tack makes your coding agents interchangeable: whether you start Claude Code
+or Codex, you get the same skills, plugins, instructions and hooks, globally
+and in your projects.
 
-It does three jobs:
+It works at two scopes, and each has its own rule (DEC-37):
 
-- **Deploy skills.** Each skill comes from a *source* — a local checkout you
-  edit, or a git repository pinned to a commit — and is linked into each
-  agent's skills directory. Plugins come from the same sources and
-  are installed into every agent that takes them; see [Plugins](#plugins).
-- **Track upstream.** Pinned sources show what changed upstream, with a diff,
-  and move only when you say so.
-- **Audit.** `doctor` reports anything that breaks the conventions: unmanaged
-  or duplicated skills, instruction files that will drift, skills or hooks only
-  one agent can see.
+| | **Global** (the user level) | **Projects** |
+|---|---|---|
+| Covers | What your agents have everywhere | What a repository gives any agent that opens it |
+| Decided by | You, in `tack.toml` | The repository's own committed files |
+| tack | **manages** it: installs, updates and removes | **checks** it, and fixes it when asked, never committing |
+| Commands | `sync`, `status`, `outdated`, `update`, `add`, `remove`, `doctor` | `status`, `doctor`, `fix` |
+
+- **Global.** Each skill comes from a *source* (a local checkout you edit, or a
+  git repository pinned to a commit) and is linked into each agent's skills
+  directory. [Plugins](#plugins) come from the same sources and are installed
+  into every agent that takes them. Pinned sources show what changed upstream,
+  with a diff, and move only when you say so. `doctor` checks what tack doesn't
+  manage here: skills and plugins installed by hand, instructions and hooks.
+- **Projects.** `doctor` reports what one agent sees and the other doesn't, or
+  what will drift, and `fix` changes the repository's files so both see the
+  same.
+
+The two are equal halves of tack. The CLI's help, `status`, `doctor`, the TUI
+and the README present them under these names, "Global" and "Projects", and
+keep them apart.
 
 ### Non-goals
 
+- **Not an installer for projects.** tack doesn't deploy skills or plugins from
+  your sources into a repository, or track what one holds (DEC-37).
 - **Not a dotfiles manager.** tack does not sync its own config between
   machines; whatever you use for dotfiles (or nothing) does.
 - **Not an installer for other tools' integrations.** Skills, hooks, and
@@ -87,6 +98,11 @@ It does three jobs:
 6. **Scriptable first.** Every command takes `--json` and has stable exit
    codes; the TUI is a view over the same operations, never the only way to do
    something.
+7. **It is obvious what is happening.** Every view, preview and result says
+   which scope, and which project, it acts on. A problem is worded by its
+   effect ("Codex can't see 2 skills"), not by an internal name, and comes with
+   the command or key that fixes it, or what to do by hand. The TUI offers only
+   the actions that apply.
 
 ## Concepts
 
@@ -100,7 +116,8 @@ It does three jobs:
 | **tack's marketplace** | The local marketplace, named `tack`, that holds a copy of every selected plugin and is registered with each agent that takes plugins; a deployed plugin is installed from it as `<name>@tack`. |
 | **Manifest** | `tack.toml`: the sources and which of their skills (and plugins) go to which harnesses. Hand-edited or changed by `tack add`/`remove`/`config`. |
 | **Lockfile** | `tack.lock`: the commit each git source is pinned to. Written only by tack. |
-| **Project** | A git repository under one of the configured project roots, audited by `doctor`. |
+| **Global** | The user level: what each agent has whichever directory it starts in. |
+| **Project** | A git repository whose own files tack checks: the one you are in, and those under the configured project roots. |
 
 ## Files and locations
 
@@ -328,7 +345,7 @@ plugins it had made, so the next `sync` carries on from there. `tack upgrade`
 | Command | What it does |
 |---|---|
 | `tack sync [--dry-run] [--adopt] [--no-commit]` | Make every harness match the manifest and lock: fetch/check out git sources at their pinned commits, create missing links, remove links to skills no longer selected. Reports conflicts instead of overwriting (see [Ownership](#ownership-and-conflicts)); `--adopt` takes them over. |
-| `tack status` | What is deployed where, each source's pin or checkout state, and pending auto-commits (uncommitted and unpushed skill edits in `path` sources). Read-only; exits `0`. |
+| `tack status` | Global: what is deployed where, each source's pin or checkout state, and pending auto-commits (uncommitted and unpushed skill edits in `path` sources). Projects: whether each one is in step, and what isn't; see [Projects in `status`](#projects-in-status). Read-only; exits `0`. |
 | `tack outdated [SOURCE…] [--diff]` | Fetch each git source's `ref` and show how far its pin is behind: commits, and which *selected* skills changed. `--diff` prints the diff limited to those skills. |
 | `tack update [SOURCE…] [--dry-run] [--no-commit]` | Move pins to the current tip of `ref`, write the lock, then `sync`. |
 | `tack add GIT_URL\|PATH [--name N] [--skill S…] [--plugin P…] [--ref R] [--subdir D] [--dry-run] [--no-commit]` | Add a source to the manifest (then `sync`). |
@@ -338,11 +355,14 @@ plugins it had made, so the next `sync` carries on from there. `tack upgrade`
 | `tack config set KEY VALUE… [--dry-run]`, `tack config set KEY [--add VALUE…] [--remove VALUE…] [--dry-run]` | Change a setting in the manifest. Doesn't sync. |
 | `tack config unset KEY [--dry-run]` | Put a setting back to its default. Doesn't sync. |
 | `tack doctor [PATH…] [--global-only\|--projects-only]` | Audit; see [`doctor` checks](#doctor-checks). Read-only. |
-| `tack scaffold FIX PATH [--from HARNESS] [--dry-run] [--no-commit]` | Apply one `doctor` fix to one project; see [Scaffolding](#scaffolding). |
+| `tack fix [PATH [FIX…]] [--from HARNESS] [--dry-run] [--yes] [--no-commit]` | Fix a project: every fix `doctor` names for it, or only those given; see [Fixing a project](#fixing-a-project). `tack scaffold FIX PATH` is its old form. |
 | `tack upgrade [--dry-run]` | Upgrade tack itself; see [Upgrading tack](#upgrading-tack). `update` is the one that moves sources' pins. |
 | `tack` (no arguments, in a terminal) | Launch the TUI; see [The TUI](#the-tui). |
 
-`sync`, `update`, `add`, `remove` and `scaffold` also commit pending edits to
+`--help` opens with what tack is and groups the commands by scope: Global,
+Projects, and tack itself.
+
+`sync`, `update`, `add`, `remove` and `fix` also commit pending edits to
 your own skills; see [Auto-commit](#auto-commit).
 
 `sync` (and so `update`, `add` and `remove`) deploys plugins as
@@ -352,6 +372,14 @@ well as skills, `status` reports them, and `outdated` tracks them; see
 `sync` is idempotent and safe to run from a login hook or a dotfiles
 tool's post-apply step; bootstrapping a new machine is: install tack, put the
 manifest and lock in place, `tack sync`.
+
+### Projects in `status`
+
+`status` runs `doctor`'s per-project checks on the
+[projects tack covers](#per-project). `--json` adds `projects`, one object per
+project with its `path` and its `findings`, each shaped as `doctor --json`
+gives it, and `clones`, the repositories skipped as someone else's. Findings
+don't change its exit code, and it doesn't run `doctor`'s global checks.
 
 ### Tracking upstream
 
@@ -763,7 +791,7 @@ nothing is downloaded (DEC-34):
   instructions in the layout `doctor` audits: `AGENTS.md` as the one
   instructions file, `CLAUDE.md` importing it, project skills in
   `.agents/skills` behind a `.claude/skills` link, and a git-ignored
-  `CLAUDE.local.md` for one machine's notes. It uses `tack scaffold` and `tack
+  `CLAUDE.local.md` for one machine's notes. It uses `tack fix` and `tack
   doctor` when `tack` is on `PATH` and makes the same moves by hand otherwise.
   It never drops a rule silently. It creates no decision log (DEC-30), and
   other repository conventions (releases, issues, CI) are out of its scope.
@@ -857,7 +885,7 @@ write, is a failure too, and is left as it is. Every write of either here runs
 ## Auto-commit
 
 For each `path` source with `autocommit = true`, the commands that change
-things — `sync`, `update`, `add`, `remove` and `scaffold` — also commit
+things — `sync`, `update`, `add`, `remove` and `fix` — also commit
 pending edits to its skills. `doctor`, `status` and `outdated`
 only report, and never commit.
 
@@ -894,8 +922,15 @@ alive, and the delay is only until tack next runs.
 ## `doctor` checks
 
 Each finding has a stable id, a severity, a location, and (where one exists) the
-`scaffold` fix. Severity: **error** (something an agent cannot see or will
+`tack fix` fix. Severity: **error** (something an agent cannot see or will
 read wrong), **warn** (will drift or break later), **info**.
+
+The output is split into Global and Projects. In `--json`, a finding's
+`project` is null for a global one; `fix` is the name `tack fix` takes; `area`
+says what it is about (`instructions`, `skills`, `plugins`, `hooks` or
+`sources`); and `command` is the tack command that fixes it, as a list of
+arguments, or null when there is none and `message` says what to do. Ids are
+for scripts: the text output and the TUI word the problem instead.
 
 ### Global
 
@@ -954,20 +989,23 @@ They count only user-scope installs, and read each source as it is now
 | `hook-hardcoded-home` | info | A hook command contains an absolute home path; it breaks on another machine or clone. | — |
 | `plugin-one-harness` | warn | The project turns a plugin on or off for one harness, and the other's project settings set it differently or not at all (DEC-26). | — |
 
-A project is any git repository found under `projects.roots` (not descending
-into another repository's working tree, `node_modules`, hidden directories, or
-excluded paths). With no `[projects]` table there are no roots, and only the
-global checks run. `tack doctor PATH…` audits the given paths instead of the
-roots: a path that is a repository is one project, any other directory is
-searched like a root.
+tack covers two sets of projects, each repository once: the one the current
+directory is in, whether or not any roots are set (DEC-38), and every git
+repository found under `projects.roots` (not descending into another
+repository's working tree, `node_modules`, hidden directories, or excluded
+paths). An excluded repository is skipped even when it is the current one.
+With neither, only the global checks run, and `status` and `doctor` say how to
+set `projects.roots`; tack never guesses where projects are. `tack doctor
+PATH…` audits the given paths instead: a path that is a repository is one
+project, any other directory is searched like a root.
 
 **Clones.** When `projects.owners` is set, a repository whose `origin` URL
 names another owner (case-insensitive, any host) is someone else's project
 cloned for reference: `doctor` skips it rather than report conventions its
 authors never chose. A repository without an `origin`, or with a local one, is
 yours; so is your fork of someone else's. The summary says how many clones
-were skipped and `--json` lists them. Naming a clone on the command line
-audits it anyway.
+were skipped and `--json` lists them. Being in a clone doesn't audit it;
+naming it on the command line does.
 
 **Imports and hooks.** "Imports" follows Claude Code's rules: an `@path` token
 at the start of a line or after whitespace, outside code, relative to the
@@ -976,8 +1014,8 @@ Two hooks in different harnesses are *counterparts* when their commands are
 the same once every path in them is reduced to its file name (so
 `~/.claude/hooks/gate` and `~/.codex/hooks/gate` match) and, for the global
 check, their event is the same. Matchers compare as sets of `|`-separated
-alternatives, merged across entries, and hooks compare as `scaffold hooks`
-would write them.
+alternatives, merged across entries, and hooks compare as the `hooks`
+fix would write them.
 
 **Plugins.** A project's committed settings can turn a plugin on or off for
 everyone who works in it: Claude Code's `enabledPlugins` in
@@ -992,16 +1030,29 @@ unreadable there are none.
 **Exit code.** `1` when there is an error or warn finding; info findings alone
 exit `0`.
 
-## Scaffolding
+## Fixing a project
 
-`tack scaffold FIX PATH` applies one fix to one project: it writes, moves and
-removes files so that `doctor`'s findings with that fix go away, and **never
-commits**. Tracked files are moved and removed through git, and what it writes
-is staged unless git ignores it or the file was already untracked, leaving one
-change to review and commit. It prints what it changed and what to review;
-`--dry-run` prints the diff instead and changes nothing. With no finding for
-the fix it says so and exits `0`. A fix it can't apply safely changes nothing,
-says why, and exits `1`.
+`tack fix [PATH [FIX…]]` fixes one project, by default the repository the
+current directory is in: it writes, moves and removes files so that `doctor`'s
+findings with a fix go away, and **never commits**. With no `FIX` it applies
+every fix the project's findings name; naming some applies only those. Tracked
+files are moved and removed through git, and what it writes is staged unless
+git ignores it or the file was already untracked, leaving one change to review
+and commit. With nothing to fix it says so and exits `0`.
+
+- **It asks first (DEC-39).** Run interactively (stdin, stdout and stderr all
+  terminals, without `--json`), it shows the diff of every change, auto-commit
+  included, and waits for a yes. `--yes` skips the question; a no changes
+  nothing and exits `0`. Anywhere else it never asks and applies the fixes.
+  `--dry-run` shows the diff and changes nothing.
+- **Each fix stands alone.** One that can't be applied safely changes nothing
+  and says why; the others still go ahead, and the exit code is `1`. Findings
+  with no fix are listed as left to do by hand, and don't affect it.
+- **The old form.** `tack scaffold FIX PATH` applies one fix and never asks,
+  with the options, output and exit codes it always had. It is left out of
+  `--help` and isn't deprecated with a warning, so scripts keep working. A
+  `tack fix` whose `PATH` is a fix's name and no directory is a usage error
+  that gives the right order.
 
 **`agents-md`** makes `AGENTS.md` the project's instructions and `CLAUDE.md`
 an import of it.
@@ -1049,29 +1100,36 @@ operations as the CLI. Piped or scripted, it prints the usage and exits `2`,
 so nothing waits on a screen no one sees. It takes its manifest from
 `TACK_CONFIG` or the default location.
 
-Three tabs, keyed `1` to `3`, each a list with a detail pane for the selected row:
+Two views, one per scope (DEC-37). Each says in a line what it covers and what
+tack does there, and shows from the other how many things need attention:
 
-- **Skills & Plugins** — each selected skill and plugin, its source, and its
-  state in each harness: a skill's [link](#ownership-and-conflicts), a
-  plugin's [state](#plugin-states), or `-` where it doesn't go. The two share
-  one list (DEC-32), grouped by source or not: each source has one row, which
-  counts its skills and plugins and, per harness, the ones with a problem. It
-  sorts by any column, a harness's problems first, whichever kind has them. A
-  plugin's detail gives its version and description ([Catalogs](#catalogs)),
-  the skills it supplies, what is wrong with it as `sync` words it, and, for
-  one from another repository, its commit and its clone's state.
-- **Sources** — each source's state: how far behind upstream, or what is
-  uncommitted or unpushed, with the changes and their diff.
-- **Doctor** — the findings by project, and their fixes.
+- **Global**, managed by tack from the manifest, in three parts:
+  - **Skills & Plugins** — each selected skill and plugin, its source, and its
+    state in each harness: a skill's [link](#ownership-and-conflicts), a
+    plugin's [state](#plugin-states), or `-` where it doesn't go. The two share
+    one list (DEC-32), grouped by source or not: each source has one row, which
+    counts its skills and plugins and, per harness, the ones with a problem. It
+    sorts by any column, a harness's problems first, whichever kind has them. A
+    plugin's detail gives its version and description ([Catalogs](#catalogs)),
+    the skills it supplies, what is wrong with it as `sync` words it, and, for
+    one from another repository, its commit and its clone's state.
+  - **Sources** — each source's state: how far behind upstream, or what is
+    uncommitted or unpushed, with the changes and their diff.
+  - **Checks** — `doctor`'s global findings.
+- **Projects**, checked by tack and changed only when you ask: one row per
+  [project tack covers](#per-project), those with problems first, with its
+  state for instructions, skills, hooks and plugins. A project's detail gives
+  its findings and what fixing it would do. With no `projects.roots` set, the
+  view invites you to choose the folders that hold your projects, and saves
+  them as Settings does.
 
-The app never moves you to another tab. The audit and the upstream fetch
+The app never moves you to another view or tab. The audit and the upstream fetch
 (`outdated --diff`) run in the background, so it opens at once and fills each
-tab as they finish; each run lists each agent's plugins once.
+view as they finish; each run lists each agent's plugins once.
 
 **Actions.** The app changes nothing the CLI can't: it syncs, updates, adds
-and removes sources, applies `doctor`'s fixes, edits settings, and
-[upgrades tack](#upgrading-tack). Every
-action first shows its dry run, auto-commit included, and does nothing until
+and removes sources, fixes projects (all of a project's fixes, or one), edits
+settings, and [upgrades tack](#upgrading-tack). Every action first shows its dry run, auto-commit included, and does nothing until
 you confirm. Opening the app commits nothing, and changes nothing but
 [tack's own plugin](#offering-switching-and-refreshing). An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,

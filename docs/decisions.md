@@ -276,11 +276,11 @@ Retired 2026-12: an implementation detail; the code and its tests record it.
 ## DEC-24: tack ships `instructions-setup` beside its own skill (2026-10)
 
 tack's second shipped skill, `instructions-setup`, writes a project's agent
-instructions in the layout `doctor` audits and `scaffold` fixes: `AGENTS.md`
+instructions in the layout `doctor` audits and `tack fix` applies: `AGENTS.md`
 as the one instructions file, `CLAUDE.md` importing it, `.agents/skills`
 behind a `.claude/skills` link. The audit and the writing belong together: a
 project set up by the skill passes `doctor`, and the skill uses `tack
-scaffold` for the layout instead of describing the moves a second time. It
+fix` for the layout instead of describing the moves a second time. It
 keeps its name from the generic skills collection it came from. It covers
 instructions only: release systems, a GitHub Issues roadmap, and CI are
 repository conventions with their own setup, and stay out of tack. Keeping it
@@ -318,7 +318,7 @@ would report every such plugin twice over. Reporting only a plugin turned on
 for one agent was the narrower alternative; it misses one turned off for one
 agent only, which still differs for every user who has it installed. It is a
 warning, not an error like `claude-only-skills`: the file is configuration
-over a per-machine install, as a hook file is. There is no `scaffold` fix:
+over a per-machine install, as a hook file is. There is no `tack fix` fix:
 tack doesn't write `.codex/config.toml`, and the name the other agent knows
 the plugin's marketplace by isn't in either file, so a fix could write a key
 that names nothing. A fix writing only the JSON side was rejected as half a
@@ -483,3 +483,48 @@ points to the other. `tack self-upgrade` couldn't be mistaken for `update`, but
 is longer and differs from corral.
 
 *Where:* design.md, *Upgrading tack*.
+
+## DEC-37: tack manages Global and checks Projects, as equal halves (2026-12)
+
+tack has one purpose, making coding agents interchangeable, and two scopes. It
+manages the user level from the manifest; it checks projects, whose committed
+files decide their content, and fixes them on request. The docs, the CLI and
+the TUI name the scopes "Global" and "Projects" and are organized by them.
+Before, features were the top level: `scaffold` worked in a project while the
+TUI's main screen showed the user level, and nothing said why.
+
+The alternatives: dropping the project side, which leaves a skill installer
+that is easier to explain but doesn't make agents interchangeable; and also
+installing skills from sources into projects, a much larger tool with two
+owners for a repository's files. "Your machine" was the other name for the
+first scope; "Global" is the word users of these agents know.
+
+*Where:* design.md, *What tack is*, *The TUI*.
+
+## DEC-38: The current repository is always a covered project (2026-12)
+
+`status`, `doctor` and the TUI cover the repository the current directory is
+in, even with no `projects.roots`, and the TUI invites the user to choose
+folders when there are none. Otherwise the project half of tack is empty for
+every new user. `doctor` can therefore exit `1` for a repository no root
+lists; `--global-only` leaves projects out.
+
+The alternatives: only explaining how to set the roots, which shows nothing
+until the user configures it; and guessing common folders, which could audit
+repositories the user never meant tack to read.
+
+*Where:* design.md, *`doctor` checks* (*Per project*).
+
+## DEC-39: `tack fix` replaces `scaffold`, and asks in a terminal (2026-12)
+
+"Scaffold" suggests creating a project; the command repairs one. `tack fix`
+applies every fix a project needs, or the ones named, and in a terminal shows
+the changes and asks first, because it edits files in a repository tack
+doesn't own. Scripts and `--json` runs are never asked, and `tack scaffold FIX
+PATH` keeps working unchanged.
+
+The alternative was applying at once, as `sync` does, with `--dry-run` to
+preview: consistent with the other commands, but the user would see what
+changed in their repository only afterwards.
+
+*Where:* design.md, *Fixing a project*.
