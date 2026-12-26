@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -13,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tack import __version__
-from tack.cli import main
+from tack.cli import build_parser, main
 from tests.helpers import (
     commit,
     git,
@@ -37,7 +40,9 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
 
 def global_part(status: str) -> list[str]:
     """`status`'s text without its projects."""
-    return status.split("\n\nprojects\n")[0].splitlines()
+    heading, rest = status.split("\n\n", 1)
+    assert heading == "Global"
+    return rest.split("\n\nProjects\n")[0].splitlines()
 
 
 def manifest(home: Path, text: str) -> None:
@@ -82,25 +87,64 @@ def test_doctor_json(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ]
 
 
-def test_doctor_text(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_doctor_and_status_text(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Both scopes, each problem with the command `--json` gives for it."""
+    (machine / ".agents" / "skills" / "a").unlink()
+    bad = shlex.quote(str(machine / "Code" / "bad"))
+    missing = (
+        "codex can't see skill 'a', which the manifest deploys from mine (~/mine/skills/a): "
+        "it isn't linked there"
+    )
+    unread = "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md"
+
     code, out, _ = run(capsys, "doctor")
     assert code == 1
     assert out.splitlines() == [
         "manifest: ~/.config/tack/tack.toml",
         "",
-        "~/Code/bad",
-        "  error  agents-md-missing  CLAUDE.md  (fix: agents-md)",
-        "         "
-        + " " * len("agents-md-missing")
-        + "  Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md",
+        "Global",
+        f"  warning  {missing}",
+        "           in: ~/.agents/skills/a",
+        "           fix: tack sync",
         "",
-        "1 error -- checked 2 harnesses, 2 projects",
+        "Projects",
+        "  ~/Code/bad",
+        f"    error    {unread}",
+        "             in: CLAUDE.md",
+        f"             fix: tack fix {bad} agents-md",
+        "  1 project in step",
+        "",
+        "1 error, 1 warning -- checked 2 harnesses, 2 projects",
+    ]
+    findings = json.loads(run(capsys, "doctor", "--json")[1])["findings"]
+    fixes = [shlex.split(line.split("fix: ")[1]) for line in out.splitlines() if "fix: " in line]
+    assert fixes == [f["command"] for f in findings]
+
+    code, out, _ = run(capsys, "status")
+    assert code == 0
+    assert out.splitlines() == [
+        "Global",
+        "",
+        "sources",
+        "  mine  ~/mine",
+        "        1 skill",
+        "",
+        "skill  source  claude-code  codex",
+        "a      mine    linked       missing",
+        "",
+        "Projects",
+        "  ~/Code/bad   1 error",
+        f"    error    {unread}",
+        "             in: CLAUDE.md",
+        f"             fix: tack fix {bad} agents-md",
+        "  ~/Code/good  in step",
     ]
 
 
 def test_doctor_scopes_and_paths(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = run(capsys, "doctor", "--global-only")
-    assert (code, out.splitlines()[-1]) == (0, "no findings -- checked 2 harnesses, 0 projects")
+    assert (code, out.splitlines()[-1]) == (0, "no findings -- checked 2 harnesses")
+    assert "Projects" not in out
 
     link(machine / ".claude" / "skills" / "stray", machine / "nowhere")
     code, out, _ = run(capsys, "doctor", "--projects-only", "--json")
@@ -580,8 +624,13 @@ def test_fix_usage(
     with pytest.raises(SystemExit):
         main(["--help"])
     shown = capsys.readouterr().out
-    assert "\n    fix " in shown
-    assert "scaffold" not in shown
+    listed = re.findall(r"^  ([a-z]+) ", shown, re.M)
+    (commands,) = [a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction)]
+    assert sorted([*listed, "scaffold"]) == sorted(commands.choices)
+    titles = [line.split(":")[0] for line in shown.splitlines() if re.match(r"[A-Zt][^:]*", line)]
+    assert [t for t in titles if t in ("Global", "Projects", "tack itself")] == [
+        "Global", "Projects", "tack itself",
+    ]  # fmt: skip
 
 
 def test_fix_auto_commits_skills_but_not_in_the_project(

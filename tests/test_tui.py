@@ -247,6 +247,8 @@ def test_names_a_fix_command_for_a_path_with_a_space(home: Path) -> None:
         "agents-md-missing", "error", "x", project=project, fix="agents-md", area="instructions"
     )
     assert fix_command(render.finding_detail(f).plain) == (project, ["agents-md"])
+    f = Finding("not-synced", "warn", "x", area="skills", command=("tack", "sync"))
+    assert render.finding_detail(f).plain.endswith("\ntack sync fixes it\n")
 
 
 def test_a_fix_is_not_committed_in_its_project(home: Path, tmp_path: Path) -> None:

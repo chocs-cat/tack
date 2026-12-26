@@ -1,7 +1,7 @@
 """tack command line.
 
     tack sync [--dry-run] [--adopt]                         deploy what the manifest says
-    tack status                                             what is deployed where
+    tack status                                             what is deployed where; projects
     tack outdated [SOURCE...] [--diff]                      what upstream has changed
     tack update [SOURCE...] [--dry-run]                     move pins to upstream's tip
     tack add GIT_URL|PATH [--name N] [--skill S...] ...     add a source
@@ -63,6 +63,15 @@ from tack.text import tilde
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 CHECK = "upgrade.check"
 
+# What tack is, as design.md defines it, and its commands' groups (DEC-37).
+WHAT = """\
+tack makes your coding agents interchangeable: whether you start Claude Code
+or Codex, you get the same skills, plugins, instructions and hooks, globally
+and in your projects."""
+GLOBAL = "Global: what your agents have everywhere, managed by tack from tack.toml"
+PROJECTS = "Projects: what a repository gives any agent, checked by tack, fixed on request"
+ITSELF = "tack itself"
+
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
@@ -86,16 +95,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="tack",
-        description="Keep agent skills deployed identically to every coding agent, "
-        "and audit projects so Claude Code and Codex stay interchangeable.",
+        usage="tack [-h] [--version] [COMMAND ...]",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="`tack COMMAND --help` says more about a command.\n"
+        "`tack` alone, in a terminal, opens the TUI.",
     )
     parser.add_argument("--version", action="version", version=f"tack {__version__}")
-    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    # argparse can't group commands, so the description lists them.
+    sub = parser.add_subparsers(
+        dest="command", metavar="COMMAND", prog=parser.prog, help=argparse.SUPPRESS
+    )
+    groups: dict[str, list[str]] = {GLOBAL: [], PROJECTS: [], ITSELF: []}
 
-    p = sub.add_parser(
+    def add(group: str, name: str, *, help: str, **kwargs: Any) -> argparse.ArgumentParser:
+        groups[group].append(f"  {name:<9} {help}")
+        return sub.add_parser(name, help=help, **kwargs)
+
+    p = add(
+        GLOBAL,
         "sync",
         parents=[common, changes],
-        help="make every harness match the manifest and the lockfile",
+        help="make every agent match the manifest and the lockfile",
         description="Fetch and check out git sources at their pins (pinning new ones), "
         "link the selected skills into each harness, and remove tack's links to skills "
         "no longer selected. Exits 1 on a conflict or a source it couldn't update.",
@@ -107,14 +127,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_sync)
 
-    p = sub.add_parser(
+    p = add(
+        GLOBAL,
         "status",
         parents=[common],
-        help="what is deployed where, and each source's state (read-only)",
+        help="what is deployed where, and whether each project is in step",
+        description="Global: each source's state, and where its skills and plugins are "
+        "deployed. Projects: the repository you are in and those under projects.roots, and "
+        "what is wrong with each. Read-only; exits 0 whatever it finds.",
     )
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser(
+    p = add(
+        GLOBAL,
         "outdated",
         parents=[common],
         help="how far each git source's pin is behind upstream",
@@ -129,10 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_outdated)
 
-    p = sub.add_parser(
+    p = add(
+        GLOBAL,
         "update",
         parents=[common, changes],
-        help="move git sources' pins to the tip of their refs, then sync (tack itself: upgrade)",
+        help="move git sources' pins to upstream's tip, then sync",
         description="Re-pin git sources to the current tip of their refs, write the "
         "lockfile, and sync. `tack outdated --diff` shows what that takes in. "
         "`tack upgrade` upgrades tack itself.",
@@ -140,7 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("sources", nargs="*", metavar="SOURCE", help="these sources (default: all)")
     p.set_defaults(func=cmd_update)
 
-    p = sub.add_parser(
+    p = add(
+        GLOBAL,
         "add",
         parents=[common, changes],
         help="add a source to the manifest, then sync",
@@ -178,7 +205,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--subdir", metavar="D", help="where the skills are (default: skills)")
     p.set_defaults(func=cmd_add)
 
-    p = sub.add_parser(
+    p = add(
+        GLOBAL,
         "remove",
         parents=[common, changes],
         help="remove a source, its links and its checkout",
@@ -188,7 +216,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("source", metavar="SOURCE")
     p.set_defaults(func=cmd_remove)
 
-    p = sub.add_parser(
+    p = add(
+        ITSELF,
         "config",
         help="show or change the manifest's settings",
         description="Read and change the manifest's settings, under the keys `tack config get` "
@@ -223,18 +252,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key", metavar="KEY")
     p.set_defaults(func=cmd_config_unset)
 
-    p = sub.add_parser(
+    p = add(
+        PROJECTS,
         "doctor",
         parents=[common],
-        help="audit harnesses and projects (read-only)",
-        description="Report skills, instructions and hooks that break the conventions. "
+        help="what one agent can't see or will drift, here and globally",
+        description="Audit both scopes. Global: the skills, plugins, instructions and hooks "
+        "your agents have everywhere. Projects: the repository you are in and those under "
+        "projects.roots, for what one agent sees and another doesn't, or what will drift. Each "
+        "problem comes with the command that fixes it, or what to do by hand. "
         "Exits 1 when there is an error or a warning.",
     )
     p.add_argument(
         "paths",
         nargs="*",
         metavar="PATH",
-        help="audit these projects (or search these directories) instead of the configured roots",
+        help="audit these projects (or search these directories) instead of the repository you "
+        "are in and the configured roots",
     )
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--global-only", action="store_true", help="skip the project checks")
@@ -249,7 +283,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="for hooks: whose version wins where both harnesses have a hook but differ",
     )
 
-    p = sub.add_parser(
+    p = add(
+        PROJECTS,
         "fix",
         parents=[common, changes, whose],
         help="apply doctor's fixes to a project (never commits there)",
@@ -291,7 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", metavar="PATH", help="the project")
     p.set_defaults(func=cmd_scaffold)
 
-    p = sub.add_parser(
+    p = add(
+        ITSELF,
         "upgrade",
         parents=[common],
         help="upgrade tack itself (sources' pins: update)",
@@ -299,6 +335,8 @@ def build_parser() -> argparse.ArgumentParser:
         "Reads no manifest. `tack update` is the command that moves sources' pins.",
     )
     p.add_argument("--dry-run", action="store_true", help="show the commands; run nothing")
+    listed = ["\n".join([title, *commands]) for title, commands in groups.items()]
+    parser.description = "\n\n".join([WHAT, *listed])
     return parser
 
 
@@ -689,6 +727,10 @@ def cmd_config_unset(args: argparse.Namespace, cfg: Config) -> int:
     return _report(args, result, idle="nothing to change")
 
 
+# Each severity for people: one, and several.
+_SEVERITY = {"error": ("error", "errors"), "warn": ("warning", "warnings"), "info": ("info",) * 2}
+
+
 # --- status ----------------------------------------------------------------------
 
 
@@ -697,20 +739,35 @@ def cmd_status(args: argparse.Namespace, cfg: Config) -> int:
     if args.json:
         _print_json({**_plain(st), **_plain(audited)})
     else:
-        print("\n".join([_status_text(st, cfg), "", *_status_projects(audited, cfg)]))
+        projects = _status_projects(audited, cfg)
+        print("\n".join(["Global", "", _status_text(st, cfg), "", "Projects", *projects]))
     return EXIT_OK
 
 
 def _status_projects(audited: doctor.Projects, cfg: Config) -> list[str]:
-    lines = ["projects"]
+    lines = []
     width = max((len(tilde(p.path)) for p in audited.projects), default=0)
     for p in sorted(audited.projects, key=lambda p: str(p.path)):
         lines.append(f"  {tilde(p.path):<{width}}  {_counted(p.findings) or 'in step'}")
-        lines += [f"    {f.severity:<5}  {f.message}" for f in p.findings]
+        lines += _findings_text(p.findings, p.path)
     if audited.clones:
         lines.append(f"  {_skipped(audited.clones)}")
-    if not audited.projects and not audited.clones:
-        lines.append(f"  {_no_projects(cfg)}")
+    return lines or [f"  {_no_projects(cfg)}"]
+
+
+def _findings_text(findings: Sequence[Finding], project: Path | None = None) -> list[str]:
+    """Each finding: the problem, where it is, and the command that fixes it.
+    Never its id, which is for scripts (design.md *`doctor` checks*)."""
+    indent = "  " if project is None else "    "
+    lines = []
+    for f in findings:
+        lines.append(f"{indent}{_SEVERITY[f.severity][0]:<7}  {f.message}")
+        if f.path:
+            inside = project is not None and f.path.is_relative_to(project)
+            where = f.path.relative_to(project) if inside and project else tilde(f.path)
+            lines.append(f"{indent}{'':<7}  in: {where}")
+        if f.command:
+            lines.append(f"{indent}{'':<7}  fix: {shlex.join(f.command)}")
     return lines
 
 
@@ -730,9 +787,8 @@ def _no_projects(cfg: Config) -> str:
 
 def _counted(findings: Sequence[Finding]) -> str:
     """How many of each severity, or "" for none."""
-    names = {"error": ("error", "errors"), "warn": ("warning", "warnings"), "info": ("info",) * 2}
-    counts = {s: sum(f.severity == s for f in findings) for s in names}
-    return ", ".join(f"{n} {names[s][n != 1]}" for s, n in counts.items() if n)
+    counts = {s: sum(f.severity == s for f in findings) for s in _SEVERITY}
+    return ", ".join(f"{n} {_SEVERITY[s][n != 1]}" for s, n in counts.items() if n)
 
 
 def _status_text(st: status.Status, cfg: Config) -> str:
@@ -864,9 +920,7 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     if args.json:
         print(json.dumps(_doctor_json(report), indent=2, ensure_ascii=False))
     else:
-        print(_doctor_text(report, cfg, show_global=not args.projects_only))
-        if not (args.global_only or args.paths or report.projects or report.clones):
-            print(f"projects: {_no_projects(cfg)}")
+        print(_doctor_text(report, cfg, args))
     return EXIT_FINDINGS if report.failed else EXIT_OK
 
 
@@ -883,7 +937,7 @@ def _doctor_json(report: doctor.Report) -> dict[str, Any]:
     }
 
 
-def _doctor_text(report: doctor.Report, cfg: Config, *, show_global: bool) -> str:
+def _doctor_text(report: doctor.Report, cfg: Config, args: argparse.Namespace) -> str:
     lines: list[str] = []
     if report.manifest:
         lines.append(f"manifest: {tilde(report.manifest)}")
@@ -892,27 +946,33 @@ def _doctor_text(report: doctor.Report, cfg: Config, *, show_global: bool) -> st
             f"no manifest at {tilde(cfg.paths.manifest)}: built-in harnesses, no sources, "
             "no project roots"
         )
+    checked = []
+    if not args.projects_only:
+        found = _findings_text([f for f in report.findings if f.project is None])
+        lines += ["", "Global", *(found or ["  nothing to report"])]
+        checked.append(f"{len(cfg.harnesses)} harnesses")
+    if not args.global_only:
+        lines += ["", "Projects", *_doctor_projects(report, cfg, args.paths)]
+        checked.append(text.plural(len(report.projects), "project"))
+        if report.clones:
+            checked[-1] += f" ({_skipped(report.clones)})"
+    summary = _counted(report.findings) or "no findings"
+    return "\n".join([*lines, "", f"{summary} -- checked {', '.join(checked)}"])
 
-    groups: dict[Path | None, list[Finding]] = {}
-    for f in report.findings:
-        groups.setdefault(f.project, []).append(f)
-    width = max((len(f.id) for f in report.findings), default=0)
-    for project, findings in sorted(
-        groups.items(), key=lambda g: (g[0] is not None, str(g[0] or ""))
-    ):
-        lines += ["", "global" if project is None else tilde(project)]
-        for f in findings:
-            where = ""
-            if f.path:
-                inside = project is not None and f.path.is_relative_to(project)
-                where = str(f.path.relative_to(project)) if inside else tilde(f.path)
-            fix = f"  (fix: {f.fix})" if f.fix else ""
-            lines.append(f"  {f.severity:<5}  {f.id:<{width}}  {where}{fix}")
-            lines.append(f"  {'':<5}  {'':<{width}}  {f.message}")
 
-    scope = [f"{len(cfg.harnesses)} harnesses"] if show_global else []
-    scope.append(f"{len(report.projects)} project{'' if len(report.projects) == 1 else 's'}")
-    if report.clones:
-        scope[-1] += f" ({_skipped(report.clones)})"
-    lines += ["", f"{_counted(report.findings) or 'no findings'} -- checked {', '.join(scope)}"]
-    return "\n".join(lines)
+def _doctor_projects(report: doctor.Report, cfg: Config, paths: Sequence[str]) -> list[str]:
+    """The projects with findings, then how many have none."""
+    if not report.projects:
+        if report.clones:
+            return [f"  {_skipped(report.clones)}"]
+        return [f"  no git repository in {', '.join(paths)}" if paths else f"  {_no_projects(cfg)}"]
+    lines = []
+    in_step = 0
+    for project in sorted(report.projects, key=str):
+        if findings := [f for f in report.findings if f.project == project]:
+            lines += [f"  {tilde(project)}", *_findings_text(findings, project)]
+        else:
+            in_step += 1
+    if in_step:
+        lines.append(f"  {text.plural(in_step, 'project')} in step")
+    return lines
