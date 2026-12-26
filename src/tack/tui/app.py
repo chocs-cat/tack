@@ -80,9 +80,7 @@ from tack.tui.upgrade import UpgradeScreen
 # Global's tabs, each's id and title. Skills and plugins share the first (DEC-32).
 TABS = {"skills": "Skills & Plugins", "sources": "Sources", "checks": "Checks"}
 PLACES = (*TABS, PROJECTS)  # PROJECTS is the other view; its table and detail are named alike
-GLOBAL_SCOPE = (
-    "What your agents have in every directory. tack manages it: it deploys what tack.toml says."
-)
+GLOBAL_SCOPE = "User-level globally installed extensions managed by tack."
 OWN_PLUGIN = "tack's plugin, in Global"  # the title of what tack does with it
 # A harness column sorts problems first, whichever kind has them; what doesn't
 # go to the harness comes last.
