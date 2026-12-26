@@ -57,7 +57,7 @@ from tack import (
     update,
 )
 from tack.config import Config, ConfigError, UsageError
-from tack.doctor.findings import Finding
+from tack.doctor.findings import WORDS, Finding, counted
 from tack.doctor.projects import uncovered
 from tack.text import tilde
 
@@ -728,10 +728,6 @@ def cmd_config_unset(args: argparse.Namespace, cfg: Config) -> int:
     return _report(args, result, idle="nothing to change")
 
 
-# Each severity for people: one, and several.
-_SEVERITY = {"error": ("error", "errors"), "warn": ("warning", "warnings"), "info": ("info",) * 2}
-
-
 # --- status ----------------------------------------------------------------------
 
 
@@ -749,7 +745,7 @@ def _status_projects(audited: doctor.Projects, cfg: Config) -> list[str]:
     lines = []
     width = max((len(tilde(p.path)) for p in audited.projects), default=0)
     for p in sorted(audited.projects, key=lambda p: str(p.path)):
-        lines.append(f"  {tilde(p.path):<{width}}  {_counted(p.findings) or 'in step'}")
+        lines.append(f"  {tilde(p.path):<{width}}  {counted(p.findings) or 'in step'}")
         lines += _findings_text(p.findings, p.path)
     if audited.clones:
         lines.append(f"  {_skipped(audited.clones)}")
@@ -762,7 +758,7 @@ def _findings_text(findings: Sequence[Finding], project: Path | None = None) -> 
     indent = "  " if project is None else "    "
     lines = []
     for f in findings:
-        lines.append(f"{indent}{_SEVERITY[f.severity][0]:<7}  {f.message}")
+        lines.append(f"{indent}{WORDS[f.severity][0]:<7}  {f.message}")
         if f.path:
             inside = project is not None and f.path.is_relative_to(project)
             where = f.path.relative_to(project) if inside and project else tilde(f.path)
@@ -779,12 +775,6 @@ def _skipped(clones: Sequence[Path]) -> str:
 def _no_projects(cfg: Config, paths: Sequence[Path] = ()) -> str:
     """What to say when there is no project to check (DEC-38)."""
     return f"none: {'; '.join(uncovered(cfg, paths))}"
-
-
-def _counted(findings: Sequence[Finding]) -> str:
-    """How many of each severity, or "" for none."""
-    counts = {s: sum(f.severity == s for f in findings) for s in _SEVERITY}
-    return ", ".join(f"{n} {_SEVERITY[s][n != 1]}" for s, n in counts.items() if n)
 
 
 def _status_text(st: status.Status, cfg: Config) -> str:
@@ -955,7 +945,7 @@ def _doctor_text(
         checked.append(text.plural(len(report.projects), "project"))
         if report.clones:
             checked[-1] += f" ({_skipped(report.clones)})"
-    summary = _counted(report.findings) or "no findings"
+    summary = counted(report.findings) or "no findings"
     return "\n".join([*lines, "", f"{summary} -- checked {', '.join(checked)}"])
 
 

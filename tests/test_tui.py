@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +16,7 @@ from typing import Any
 import pytest
 from rich.text import Text
 from textual.coordinate import Coordinate
+from textual.message import Message
 from textual.pilot import Pilot
 from textual.widgets import DataTable, Input, Static, TabbedContent
 from textual.widgets._header import HeaderTitle
@@ -25,8 +24,6 @@ from textual.widgets._tabbed_content import ContentTab, ContentTabs
 
 from tack import __version__, cli, config, doctor, edit, outdated, sources, status, sync
 from tack.catalog import InRepository
-from tack.cli import build_parser
-from tack.config import expand
 from tack.doctor.findings import Finding
 from tack.sources import Clone
 from tack.status import SourceStatus
@@ -60,12 +57,37 @@ pytestmark = pytest.mark.usefixtures("no_offer")
 Scenario = Callable[[TackApp, Pilot[None]], Awaitable[None]]
 
 
+class Arrived(Message):
+    """Sent up from a table, it reaches the app after all the table sent before."""
+
+    def __init__(self, event: asyncio.Event) -> None:
+        super().__init__()
+        self.event = event
+
+
+class DrivenApp(TackApp):
+    def on_arrived(self, message: Arrived) -> None:
+        message.event.set()
+
+
 def drive(scenario: Scenario) -> None:
-    """Run the app headless and hand it to `scenario`."""
+    """Run the app headless and hand it to `scenario`. A key press returns once
+    the app has seen what it did to a table: the table's events climb through
+    every widget above it, and Textual's pilot waits for one step of that."""
 
     async def main() -> None:
-        app = TackApp()
+        app = DrivenApp()
         async with app.run_test(size=(160, 48)) as pilot:
+            press = pilot.press
+
+            async def pressed(*keys: str) -> None:
+                await press(*keys)
+                if isinstance(app.focused, DataTable):
+                    arrived = asyncio.Event()
+                    app.focused.post_message(Arrived(arrived))
+                    await asyncio.wait_for(arrived.wait(), 30)
+
+            pilot.press = pressed  # type: ignore[method-assign]
             await settle(pilot)
             await scenario(app, pilot)
 
@@ -80,7 +102,7 @@ async def settle(pilot: Pilot[None]) -> None:
 
 
 def tab(app: TackApp) -> str:
-    return app.query_one(TabbedContent).active
+    return app.place
 
 
 def rows(app: TackApp, name: str) -> list[list[str]]:
@@ -95,6 +117,10 @@ def labels(app: TackApp, name: str) -> list[str]:
 
 def detail(app: TackApp, name: str) -> str:
     return str(app.query_one(f"#{name}-detail", Static).render())
+
+
+def summary(app: TackApp) -> str:
+    return str(app.query_one("#projects-summary", Static).render())
 
 
 def body(app: TackApp) -> str:
@@ -232,21 +258,7 @@ def test_tui_group_by_source_false_opens_ungrouped(home: Path, tmp_path: Path) -
     drive(scenario)
 
 
-def fix_command(shown: str) -> tuple[Path, list[str]]:
-    """The project and fixes of the command a finding's detail names, as
-    tack's own parser takes them."""
-    named = re.search(r"\(tack (fix .*)\)", shown)
-    assert named is not None
-    args = build_parser().parse_args(shlex.split(named[1]))
-    return expand(args.path), args.fixes
-
-
-def test_names_a_fix_command_for_a_path_with_a_space(home: Path) -> None:
-    project = home / "my app"
-    f = Finding(
-        "agents-md-missing", "error", "x", project=project, fix="agents-md", area="instructions"
-    )
-    assert fix_command(render.finding_detail(f).plain) == (project, ["agents-md"])
+def test_names_the_command_that_fixes_a_global_finding() -> None:
     f = Finding("not-synced", "warn", "x", area="skills", command=("tack", "sync"))
     assert render.finding_detail(f).plain.endswith("\ntack sync fixes it\n")
 
@@ -263,11 +275,7 @@ def test_a_fix_is_not_committed_in_its_project(home: Path, tmp_path: Path) -> No
     sync.sync(config.load())
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3")
-        listed = [row[1] for row in rows(app, "doctor")]
-        app.query_one("#doctor-table", DataTable).move_cursor(row=listed.index("agents-md-missing"))
-        await settle(pilot)
-        await pilot.press("f")
+        await pilot.press("4", "f")
         await settle(pilot)
         assert "p: not auto-committed: ~/Code/p is the project being fixed" in body(app)
         await pilot.press("y")
@@ -295,14 +303,18 @@ def test_stays_on_skills_and_applies_a_fix(
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert checked == [project]
-        assert tab(app) == "skills"  # though Doctor has an error
-        await pilot.press("3")
-        assert tab(app) == "doctor"
-        assert rows(app, "doctor") == [["error", "agents-md-missing", "~/Code/p", "agents-md"]]
-        assert fix_command(detail(app, "doctor")) == (project, ["agents-md"])
+        assert tab(app) == "skills"  # though a project has an error
+        assert rows(app, "checks") == []
+        await pilot.press("4")
+        assert tab(app) == "projects"
+        assert rows(app, "projects") == [["~/Code/p", "1 error", "in step", "in step", "in step"]]
+        assert "Codex gets no instructions" in detail(app, "projects")
+        assert "agents-md" not in detail(app, "projects")  # an id is for scripts
+        assert summary(app) == "1 project, 1 needs attention"
         await pilot.press("f")
         await settle(pilot)
         assert isinstance(app.screen, ActionScreen)
+        assert app.screen.heading == "Fix ~/Code/p"
         assert "would move CLAUDE.md -> AGENTS.md" in body(app)
         assert not (project / "AGENTS.md").exists()
         await pilot.press("y")
@@ -312,22 +324,9 @@ def test_stays_on_skills_and_applies_a_fix(
         await pilot.press("n")
         await settle(pilot)
         assert not isinstance(app.screen, ActionScreen)
-        assert rows(app, "doctor") == []
-
-    drive(scenario)
-
-
-def test_lists_a_plugin_set_for_one_agent(home: Path, tmp_path: Path) -> None:
-    settings = json.dumps({"enabledPlugins": {"foo@mk": True}})
-    machine(home, tmp_path, project={".claude/settings.json": settings})
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3")
-        assert rows(app, "doctor") == [["warn", "plugin-one-harness", "~/Code/p", ""]]
-        shown = detail(app, "doctor")
-        assert "~/Code/p/.claude/settings.json" in shown
-        assert "plugin 'foo' is on for claude-code" in shown
-        assert "tack fix" not in shown  # it has none
+        assert rows(app, "projects") == [["~/Code/p", *["in step"] * 4]]
+        assert app.check_action("fix", ()) is False
+        assert checked == [project] * 4  # the audits, the preview and the fix
 
     drive(scenario)
 
@@ -340,15 +339,22 @@ def test_late_tab_events_do_not_swap_the_tabs(home: Path, tmp_path: Path) -> Non
     machine(home, tmp_path)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("3")
-        assert tab(app) == "doctor"
-        tabbed = app.query_one(TabbedContent)
-        tabs = tabbed.get_child_by_type(ContentTabs)
-        for name in ("skills", "doctor"):
-            tabbed.post_message(TabbedContent.TabActivated(tabbed, tabs.get_content_tab(name)))
-        await asyncio.wait_for(pilot.pause(0.2), timeout=5)
-        assert tab(app) == "doctor"
-        assert app.focused is app.query_one("#doctor-table")
+        views, tabs = app.query_one("#views", TabbedContent), app.query_one("#tabs", TabbedContent)
+
+        def late(tabbed: TabbedContent, *names: str) -> None:
+            bar = tabbed.get_child_by_type(ContentTabs)
+            for name in names:
+                tabbed.post_message(TabbedContent.TabActivated(tabbed, bar.get_content_tab(name)))
+
+        for key, name in (("3", "checks"), ("4", "projects"), ("3", "checks")):
+            await pilot.press(key)
+            late(tabs, "skills", "checks")
+            late(views, "projects", "global")
+            late(tabs, "skills")
+            await asyncio.wait_for(pilot.pause(), timeout=5)
+            await settle(pilot)
+            assert tab(app) == name
+            assert app.focused is app.query_one(f"#{name}-table")
 
     drive(scenario)
 
@@ -599,10 +605,23 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert tab(app) == "skills"
-        shown = app.query_one(TabbedContent).get_child_by_type(ContentTabs).query(ContentTab)
-        assert [str(t.label_text) for t in shown] == ["Skills & Plugins", "Sources", "Doctor"]
-        for key, name in zip("2313", ("sources", "doctor", "skills", "doctor"), strict=True):
-            await pilot.press(key)
+
+        def bar(tabbed: str) -> dict[str, ContentTab]:
+            tabs = app.query_one(tabbed, TabbedContent).get_child_by_type(ContentTabs)
+            return {str(t.label_text): t for t in tabs.query(ContentTab)}
+
+        views, tabs = bar("#views"), bar("#tabs")
+        assert (list(views), list(tabs)) == (
+            ["Global", "Projects"],
+            ["Skills & Plugins", "Sources", "Checks"],
+        )
+        for step, name in (
+            ("2", "sources"), ("4", "projects"), ("3", "checks"), ("4", "projects"),
+            (views["Global"], "checks"),  # the tab it was left on
+            (tabs["Sources"], "sources"), (views["Projects"], "projects"), ("1", "skills"),
+        ):  # fmt: skip
+            await (pilot.press(step) if isinstance(step, str) else pilot.click(step))
+            await pilot.pause()
             assert tab(app) == name
             assert app.focused is app.query_one(f"#{name}-table")
 

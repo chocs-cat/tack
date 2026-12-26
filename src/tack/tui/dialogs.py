@@ -1,5 +1,5 @@
 """The TUI's dialogs: an action's preview and result, the form for adding a
-source, and the choice of which harness wins a hook mismatch."""
+source, and a choice among a few things."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ class ActionScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Label(self.heading, id="dialog-title")
+            yield Label(self.heading, id="dialog-title", markup=False)
             with VerticalScroll():
                 yield Static("working out what would change...", id="dialog-body")
             with Horizontal(id="dialog-buttons"):
@@ -111,7 +111,12 @@ class ActionScreen(ModalScreen[bool]):
             summary = plural(len(result.changes), "change")
             if result.problems:
                 summary += f", {plural(len(result.problems), 'problem')}"
-            self.notify(summary, severity="error" if result.problems else "information")
+            self.notify(
+                summary,
+                title=self.heading,
+                severity="error" if result.problems else "information",
+                markup=False,
+            )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "confirm":
@@ -232,15 +237,17 @@ class ChooseScreen(ModalScreen[str | None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, question: str, choices: list[str]) -> None:
+    def __init__(self, question: str, choices: list[str], *, stacked: bool = False) -> None:
         super().__init__()
         self.question = question
         self.choices = choices
+        self.stacked = stacked  # a choice per line, for long ones
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Label(self.question, id="dialog-title")
-            with Horizontal(id="dialog-buttons"):
+            yield Label(self.question, id="dialog-title", markup=False)
+            box, classes = (Vertical, "stacked") if self.stacked else (Horizontal, "")
+            with box(id="dialog-buttons", classes=classes):
                 for i, choice in enumerate(self.choices):
                     yield Button(
                         choice, id=f"choice-{i}", variant="primary" if i == 0 else "default"
