@@ -285,7 +285,7 @@ have no finding of their own, or says only what is wrong with the agent.
 
 `tack status`, `tack doctor` and the TUI cover the repository you are in, and
 every git repository under `projects.roots`, each once. A repository under
-`projects.exclude` is left out, even when you are in it. With
+`projects.exclude` is left out, even when you are in it or list it as a root. With
 `projects.owners` set, so is a clone of someone else's project; tack says how
 many it skipped. `tack doctor PATH…` checks the projects you name instead, a
 clone included, and `--global-only` leaves projects out.
