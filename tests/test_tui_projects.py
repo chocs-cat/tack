@@ -25,7 +25,18 @@ from tack.tui.app import TackApp
 from tack.tui.dialogs import ActionScreen, ChooseScreen
 from tests.helpers import git, load, repo, skill, tree, write
 from tests.test_doctor_hooks import settings
-from tests.test_tui import attention, body, detail, drive, footer, rows, settle, summary, tab
+from tests.test_tui import (
+    attention,
+    body,
+    detail,
+    drive,
+    footer,
+    heading,
+    rows,
+    settle,
+    summary,
+    tab,
+)
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -311,6 +322,7 @@ def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) 
             await pilot.press("ctrl+s")
             await settle(pilot)
             assert '+roots = ["~/Code"]' in body(app)
+            assert heading(app) == "Save project folders to tack.toml"
             assert not manifest.exists()
             await pilot.press(answer)
             await settle(pilot)

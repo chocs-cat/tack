@@ -16,7 +16,8 @@ from tack.config import Config
 from tack.doctor.findings import Command, Finding, Severity
 from tack.sources import Clone
 from tack.status import SourceStatus
-from tack.tui import render
+from tack.tui import offers, render
+from tack.tui.offers import Here
 from tests.helpers import configure, elsewhere, link, load, skill, write
 from tests.test_status import NPM, WHEN, plugin_source, run_sync
 
@@ -166,3 +167,43 @@ def test_a_sources_state_is_said_once(state: outdated.State) -> None:
     up = outdated.SourceReport("up", "u", None, state, message="told")
     assert "told" in render.source_detail(s, up).plain
     assert "told" not in render.source_detail(replace(s, state=state), up).plain
+
+
+UP = outdated.SourceReport("up", "u", None, "current")
+BEHIND = replace(UP, state="behind", behind=1, diff="+x\n")
+SKILLS, SOURCES, CHECKS, PROJECTS = (Here(p) for p in ("skills", "sources", "checks", "projects"))
+GIT = replace(SOURCES, source="git")
+ALWAYS = {"settings"}
+IN_SOURCES = {"sync", "add", "remove", *ALWAYS}
+ITEMS = {"sort_next", "sort_reverse", "group"}
+# Where the app is and what it knows, and what it offers beside what it always does.
+OFFERS = [
+    (SKILLS, {"sync", *ALWAYS}),
+    (replace(SKILLS, items=True), {"sync", *ITEMS, *ALWAYS}),
+    (CHECKS, {"sync", *ALWAYS}),
+    (SOURCES, {"sync", "add", *ALWAYS}),  # no source yet
+    (replace(SOURCES, source="path"), IN_SOURCES),
+    (replace(SOURCES, source="shipped"), IN_SOURCES),
+    (GIT, {"update", *IN_SOURCES}),  # the fetch failed as a whole
+    (replace(GIT, fetching=True), {"update", *IN_SOURCES}),
+    (replace(GIT, upstream=UP), IN_SOURCES),
+    (replace(GIT, upstream=UP, fetching=True), {"update", *IN_SOURCES}),
+    (replace(GIT, upstream=BEHIND), {"update", "pager", *IN_SOURCES}),
+    (replace(GIT, upstream=replace(BEHIND, diff=None)), {"update", *IN_SOURCES}),
+    *(
+        (replace(GIT, upstream=replace(UP, state=state)), {"update", *IN_SOURCES})
+        for state in ("not pinned", "manifest changed", "not checked out", "error")
+    ),
+    (PROJECTS, {"folders", *ALWAYS}),
+    (replace(PROJECTS, roots=True), ALWAYS),
+    (replace(PROJECTS, roots=True, fixes=1), {"fix", *ALWAYS}),
+    (replace(PROJECTS, roots=True, fixes=2), {"fix", "fix_one", *ALWAYS}),
+    *((replace(here, readable=False), set()) for here in (SKILLS, SOURCES, CHECKS, PROJECTS)),
+]
+
+
+def test_only_actions_that_apply_are_offered() -> None:
+    for here, expected in OFFERS:
+        assert {a for a in offers.ACTIONS if offers.offered(a, here)} == expected, here
+        for always in ("refresh", "upgrade", "quit", "tab"):
+            assert offers.offered(always, here), here

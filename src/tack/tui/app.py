@@ -63,7 +63,7 @@ from tack.doctor.findings import SEVERITIES, Finding
 from tack.doctor.projects import uncovered
 from tack.sync import Result
 from tack.text import plural, tilde
-from tack.tui import projects, render
+from tack.tui import offers, projects, render
 from tack.tui.dialogs import (
     Action,
     ActionScreen,
@@ -73,29 +73,17 @@ from tack.tui.dialogs import (
     OfferScreen,
     page,
 )
+from tack.tui.offers import PROJECTS
 from tack.tui.settings import SettingsScreen
 from tack.tui.upgrade import UpgradeScreen
 
 # Global's tabs, each's id and title. Skills and plugins share the first (DEC-32).
 TABS = {"skills": "Skills & Plugins", "sources": "Sources", "checks": "Checks"}
-PROJECTS = "projects"  # the other view; its table and detail are named as a tab's
-PLACES = (*TABS, PROJECTS)
+PLACES = (*TABS, PROJECTS)  # PROJECTS is the other view; its table and detail are named alike
 GLOBAL_SCOPE = (
     "What your agents have in every directory. tack manages it: it deploys what tack.toml says."
 )
-# The places each action belongs to; the others' belong to every one.
-_ACTIONS: dict[str, tuple[str, ...]] = {
-    "update": ("sources",),
-    "add": ("sources",),
-    "remove": ("sources",),
-    "pager": ("sources",),
-    "fix": (PROJECTS,),
-    "fix_one": (PROJECTS,),
-    "folders": (PROJECTS,),
-    "sort_next": ("skills",),
-    "sort_reverse": ("skills",),
-    "group": ("skills",),
-}
+OWN_PLUGIN = "tack's plugin, in Global"  # the title of what tack does with it
 # A harness column sorts problems first, whichever kind has them; what doesn't
 # go to the harness comes last.
 _STATE_ORDER = {
@@ -220,6 +208,7 @@ class TackApp(App[None]):
         super().__init__()
         self.config_dir = config_dir
         self.cfg: Config | None = None
+        self.readable = True  # whether the manifest loads, as far as tack knows
         self.status: status.Status | None = None
         self.abouts: dict[tuple[str, str], render.PluginAbout] = {}  # by source and plugin
         self.audit: doctor.Report | None = None  # the global one
@@ -344,9 +333,9 @@ class TackApp(App[None]):
     def _automated(self, report: autopath.Report) -> None:
         self.automating = False
         if report.notice:
-            self.notify(report.notice, title="tack's plugin", timeout=15)
+            self.notify(report.notice, title=OWN_PLUGIN, timeout=15)
         if report.failure:
-            self.notify(report.failure, title="tack's plugin", severity="error", timeout=30)
+            self.notify(report.failure, title=OWN_PLUGIN, severity="error", timeout=30)
         with contextlib.suppress(NoMatches):  # the app is closing
             self.action_refresh()  # the tabs show the result
 
@@ -446,9 +435,9 @@ class TackApp(App[None]):
         manifest = config.Paths.from_env(self.config_dir and self.config_dir.absolute()).manifest
         self.sub_title = tilde(manifest) + ("" if manifest.is_file() else " (no file yet)")
         try:
-            self.cfg = config.load(self.config_dir)
+            self.cfg, self.readable = config.load(self.config_dir), True
         except ConfigError as e:
-            self.cfg = None
+            self.cfg, self.readable = None, False
             self._check_releases(None)
             self.notify(str(e), title="tack.toml", severity="error", timeout=30)
             self._fetch_stop.set()  # what it would bring belongs to the old manifest
@@ -624,8 +613,9 @@ class TackApp(App[None]):
         """Have the footer show the actions that apply. It is built anew each
         time, so only when they have changed."""
         fold = self._table("skills").check_action("toggle_fold", ())
-        actions = [action for action in _ACTIONS if self.check_action(action, ())]
-        offered = (self.place, *actions, *(["toggle_fold"] if fold else []))
+        here = self._here()
+        actions = [action for action in offers.ACTIONS if offers.offered(action, here)]
+        offered = (here.place, *actions, *(["toggle_fold"] if fold else []))
         if offered != self._offered:
             self._offered = offered
             self.default_screen.refresh_bindings()  # its footer, also behind a dialog
@@ -916,19 +906,23 @@ class TackApp(App[None]):
     # --- actions --------------------------------------------------------------
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Show each place's actions only there, and a fix only where tack has one."""
-        places = _ACTIONS.get(action)
-        if places is None:
-            return True
-        if self.place not in places:
-            return False
-        if action == "folders":
-            return self.cfg is not None and not self.cfg.roots
-        if action in ("fix", "fix_one"):
-            p = self._project()
-            fixes = len(projects.offered(p.findings)) if p is not None else 0
-            return fixes > (1 if action == "fix_one" else 0)
-        return True
+        """Show an action, and let its key work, only where it applies."""
+        return offers.offered(action, self._here())
+
+    def _here(self) -> offers.Here:
+        place, cfg = self.place, self.cfg
+        name = self._selected("sources") if place == "sources" else None
+        p = self._project() if place == PROJECTS else None
+        return offers.Here(
+            place,
+            readable=self.readable,
+            items=self._table("skills").row_count > 0,
+            source=next((s.kind for s in cfg.sources if s.name == name), None) if cfg else None,
+            upstream=self._upstream(name) if name else None,
+            fetching=self.fetching,
+            fixes=len(projects.offered(p.findings)) if p is not None else 0,
+            roots=cfg is not None and bool(cfg.roots),
+        )
 
     def action_tab(self, tab: str) -> None:
         self._show_place(tab)
@@ -946,7 +940,6 @@ class TackApp(App[None]):
         the tabs; `then` hears whether it ran."""
         cfg = self.cfg
         if cfg is None:
-            self.notify("fix tack.toml first", severity="error")
             return
 
         def with_commit(dry_run: bool) -> Result:
@@ -971,7 +964,9 @@ class TackApp(App[None]):
             return
         cfg = self.cfg
         if cfg is not None:
-            self._act("Sync", lambda dry: sync.sync(cfg, dry_run=dry), idle="already in sync")
+            self._act(
+                "Sync Global", lambda dry: sync.sync(cfg, dry_run=dry), idle="already in sync"
+            )
 
     def action_update(self) -> None:
         if self._busy():
@@ -979,14 +974,8 @@ class TackApp(App[None]):
         name, cfg = self._selected("sources"), self.cfg
         if name is None or cfg is None:
             return
-        if any(s.name == name and s.shipped for s in cfg.sources):
-            self.notify(f"{name} is tack's own plugin; upgrading tack is what updates it")
-            return
-        if not any(s.name == name and s.git for s in cfg.sources):
-            self.notify(f"{name} is a path source; only git sources are pinned")
-            return
         self._act(
-            f"Update {name}",
+            f"Update {name} in Global",
             lambda dry: update.update(cfg, [name], dry_run=dry),
             idle="already up to date",
         )
@@ -1001,7 +990,10 @@ class TackApp(App[None]):
         def added(fields: dict[str, Any] | None) -> None:
             if fields is not None:
                 spec = fields.pop("spec")
-                self._act(f"Add {spec}", lambda dry: edit.add(cfg, spec, **fields, dry_run=dry))
+                self._act(
+                    f"Add {spec} to Global",
+                    lambda dry: edit.add(cfg, spec, **fields, dry_run=dry),
+                )
 
         self.push_screen(AddScreen(), added)
 
@@ -1010,7 +1002,7 @@ class TackApp(App[None]):
             return
         name, cfg = self._selected("sources"), self.cfg
         if name is not None and cfg is not None:
-            self._act(f"Remove {name}", lambda dry: edit.remove(cfg, name, dry_run=dry))
+            self._act(f"Remove {name} from Global", lambda dry: edit.remove(cfg, name, dry_run=dry))
 
     def action_fix(self) -> None:
         """All of a project's fixes."""
@@ -1039,7 +1031,7 @@ class TackApp(App[None]):
         def named(folders: list[str] | None) -> None:
             if folders:
                 self._act(
-                    "Choose project folders",
+                    "Save project folders to tack.toml",
                     lambda dry: settings.set_value(cfg, "projects.roots", folders, dry_run=dry),
                 )
 
@@ -1077,7 +1069,6 @@ class TackApp(App[None]):
             return
         cfg = self.cfg
         if cfg is None:
-            self.notify("fix tack.toml first", severity="error")
             return
 
         def save(changes: dict[edit.Key, Any], then: Callable[[bool], None]) -> None:
@@ -1090,7 +1081,7 @@ class TackApp(App[None]):
                 then(ran)
 
             self._act(
-                "Save settings",
+                "Save settings to tack.toml",
                 lambda dry: edit.settings(cfg, changes, dry_run=dry),
                 idle="nothing to change",
                 then=saved,
@@ -1099,11 +1090,7 @@ class TackApp(App[None]):
         self.push_screen(SettingsScreen(cfg, save))
 
     def action_pager(self) -> None:
-        if self.place != "sources":
-            return
         name = self._selected("sources")
         up = self._upstream(name) if name else None
         if up is not None and up.diff:
             page(self, up.diff)
-        else:
-            self.notify("no upstream diff to show")

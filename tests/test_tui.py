@@ -129,6 +129,12 @@ def attention(app: TackApp, view: str) -> str:
     return str(app.query_one(f"#{view}-attention", Static).render())
 
 
+def heading(app: TackApp) -> str:
+    """A preview's or a result's title, once it says which."""
+    assert isinstance(app.screen, ActionScreen)
+    return app.screen.heading
+
+
 def body(app: TackApp) -> str:
     return str(app.screen.query_one("#dialog-body", Static).render())
 
@@ -368,7 +374,9 @@ def test_stays_on_skills_and_updates_a_source(home: Path, tmp_path: Path) -> Non
         await pilot.press("2")
         assert tab(app) == "sources"
         assert rows(app, "sources")[1] == ["up", "git", "1 behind"]
+        assert not {"Update", "Pager"} & footer(app)  # on `mine`, a path source
         await pilot.press("down")
+        assert {"Update", "Pager"} <= footer(app)
         detail = str(app.query_one("#sources-detail", Static).render())
         assert "1 commit behind" in detail
         assert "improve x" in detail
@@ -376,12 +384,22 @@ def test_stays_on_skills_and_updates_a_source(home: Path, tmp_path: Path) -> Non
         await pilot.press("u")
         await settle(pilot)
         assert "would update" in body(app)
+        assert heading(app) == "Update up in Global"
         await pilot.press("y")
         await settle(pilot)
         assert config.load_lock(config.load().paths)["up"].commit == tip
         await pilot.press("n")
         await settle(pilot)
         assert rows(app, "sources")[1] == ["up", "git", "current"]
+        assert not {"Update", "Pager"} & footer(app)  # the fetch found nothing more
+        app.action_refresh()  # until it ends, nobody knows
+        assert app.check_action("update", ()) is True
+        await settle(pilot)
+        assert app.check_action("update", ()) is False
+        await pilot.press("x")
+        await settle(pilot)
+        assert heading(app) == "Remove up from Global"
+        await pilot.press("n")
 
     drive(scenario)
 
@@ -395,6 +413,7 @@ def test_sync_shows_its_dry_run_first(home: Path, tmp_path: Path) -> None:
         await pilot.press("s")
         await settle(pilot)
         assert "would link a" in body(app)
+        assert heading(app) == "Sync Global"
         assert attention(app, "global") == "Global: 1 needs attention; press 3 to see it"
         await pilot.press("n")  # cancel: nothing happens
         await settle(pilot)
@@ -439,6 +458,7 @@ def test_adds_a_source(home: Path, tmp_path: Path) -> None:
         await pilot.press("enter")
         await settle(pilot)
         assert "would write ~/.config/tack/tack.toml" in body(app)
+        assert heading(app) == f"Add {home / 'more'} to Global"
         await pilot.press("y")
         await settle(pilot)
         await pilot.press("n")
@@ -628,10 +648,10 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
             await pilot.pause()
             assert tab(app) == name
             assert app.focused is app.query_one(f"#{name}-table")
-            assert app.check_action("sync", ()) is True
-            assert app.check_action("update", ()) is (name == "sources")
+            assert app.check_action("sync", ()) is (name != "projects")
+            assert app.check_action("add", ()) is (name == "sources")
             assert app.check_action("fix", ()) is False  # there is nothing to fix
-        await pilot.press("2", "u")  # `mine` is a path source
+        await pilot.press("2", "u", "4", "s")  # `mine` is a path source; Projects has no sync
         await settle(pilot)
         assert not isinstance(app.screen, ActionScreen)
 
@@ -1038,9 +1058,10 @@ def test_a_bad_manifest_is_shown(home: Path) -> None:
         assert app.sub_title == "~/.config/tack/tack.toml"
         for view in ("global", "projects"):
             assert "tack can't check this now" in attention(app, view)
-        await pilot.press("s")  # nothing to act on
+        assert footer(app) == {"Refresh", "Upgrade tack", "Quit", "palette"}
+        await pilot.press("s", "comma")  # nothing to act on
         await settle(pilot)
-        assert not isinstance(app.screen, ActionScreen)
+        assert app.screen is app.default_screen
 
     drive(scenario)
 

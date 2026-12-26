@@ -209,6 +209,8 @@ def source_detail(
     out = Text()
     out.append(s.name, style="bold")
     out.append(f"  {_location(s)}\n")
+    if s.kind == "shipped":
+        out.append("it comes with tack: upgrading tack (U) updates it\n")
     if s.commit and s.locked:
         out.append(f"{_pin(s)}\n")
     if s.state != "ok":

@@ -45,6 +45,7 @@ def test_saves_through_a_preview(home: Path, tmp_path: Path) -> None:
         await settle(pilot)
         assert isinstance(app.screen, ActionScreen)
         assert "would write ~/.config/tack/tack.toml" in body(app)
+        assert app.screen.heading == "Save settings to tack.toml"
         assert manifest(home).get("after_save") is None  # nothing yet
         await pilot.press("y")
         await settle(pilot)
