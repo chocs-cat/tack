@@ -11,6 +11,7 @@
     tack config unset KEY [--dry-run]                       put one back to its default
     tack doctor [PATH...] [--global-only|--projects-only]   audit
     tack fix [PATH [FIX...]] [--from HARNESS] [--dry-run]   apply doctor's fixes to a project
+                             [--yes]                        (in a terminal, it asks first)
     tack upgrade [--dry-run]                                upgrade tack itself
     tack                                                    the TUI (in a terminal)
 
@@ -254,7 +255,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="apply doctor's fixes to a project (never commits there)",
         description="Write, move and remove files in a project so that doctor's findings "
         "with a fix go away. Tracked files move through git and what tack writes is staged; "
-        "nothing is committed in the project. Exits 1 when a fix can't be applied safely: "
+        "nothing is committed in the project. In a terminal it shows the changes and asks "
+        "first. Exits 1 when a fix can't be applied safely: "
         "that one changes nothing, and the others go ahead.",
     )
     p.add_argument(
@@ -271,6 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FIX",
         help=f"only these: {', '.join(scaffold.FIXES)} (default: all the project needs)",
     )
+    p.add_argument("--yes", action="store_true", help="don't ask before applying the fixes")
     p.set_defaults(func=cmd_fix)
 
     # The old form of `fix`, frozen; without a `help`, `--help` leaves it out.
@@ -514,12 +517,35 @@ def cmd_remove(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_fix(args: argparse.Namespace, cfg: Config) -> int:
-    result = _fix(args, cfg, _project(args), dry_run=args.dry_run)
+    project = _project(args)
+    if _interactive(args) and not args.yes:
+        # A plan to look at, never to apply: the files can change while it asks.
+        result = _fix(args, cfg, project, dry_run=True)
+        if result.changes:
+            if not _confirmed(_fix_text(result, args.fixes)):
+                print("nothing changed")
+                return EXIT_OK
+            result = _fix(args, cfg, project, dry_run=False)
+    else:
+        result = _fix(args, cfg, project, dry_run=args.dry_run)
     if args.json:
         _print_json(result)
     else:
         print(_fix_text(result, args.fixes))
     return EXIT_FINDINGS if result.problems else EXIT_OK
+
+
+def _confirmed(preview: str) -> bool:
+    """Show what `fix` would do and ask (DEC-39): anything but a yes is a no.
+    On stderr, so that Ctrl-C leaves nothing on stdout."""
+    print(f"{preview}\n\nApply these changes? [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline()
+    except (OSError, ValueError):  # the terminal is gone, or that wasn't text
+        answer = ""
+    if not answer.endswith("\n"):
+        print(file=sys.stderr)
+    return answer.strip().lower() in ("y", "yes")
 
 
 def _project(args: argparse.Namespace) -> Path:
