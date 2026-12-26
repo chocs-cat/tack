@@ -928,10 +928,22 @@ read wrong), **warn** (will drift or break later), **info**.
 
 The output is split into Global and Projects. In `--json`, a finding's
 `project` is null for a global one; `fix` is the name `tack fix` takes; `area`
-says what it is about (`instructions`, `skills`, `plugins`, `hooks` or
-`sources`); and `command` is the tack command that fixes it, as a list of
-arguments, or null when there is none and `message` says what to do. Ids are
-for scripts: the text output and the TUI word the problem instead.
+says what it is about; and `command` is the tack command that fixes it, or null
+when there is none and `message` says what to do. Ids are for scripts: the text
+output and the TUI word the problem instead.
+
+- **`area`** is `instructions`, `skills`, `plugins`, `hooks` or `sources`. A
+  finding about a skill or a plugin, its source's catalog or an agent's CLI is
+  `skills` or `plugins`; `sources` is for a source as a whole: one that isn't
+  there, or one with pending edits. `unreadable-file` takes the area of what
+  the file holds.
+- **`command`** is a list of arguments starting with `tack`, to run as it is
+  from any directory: a project's is `tack fix PATH FIX`, and it carries
+  `--config` when the command that reports it was given one. It is null when
+  running it would leave the finding there, or when the user has a choice to
+  make first; `message` then names the command, if any, and the choice:
+  `--from` for `hook-mismatch`, `--adopt` for something tack would take over
+  (DEC-41). `tack fix` can still refuse a fix it finds unsafe.
 
 ### Global
 
