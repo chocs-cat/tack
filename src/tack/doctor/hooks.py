@@ -8,7 +8,7 @@ Every hook file has the same shape once parsed -- Claude Code's
 
 Counterparts are found by *signature*: the command with every path reduced
 to its file name, so the same script installed under each harness's own
-directory still pairs up. Counterparts then compare as `tack scaffold hooks`
+directory still pairs up. Counterparts then compare as `tack fix`'s hooks fix
 writes them: `args` folded into the command, the project directory however
 it is named, and `apply_patch` as the `Edit|Write` it stands for.
 """

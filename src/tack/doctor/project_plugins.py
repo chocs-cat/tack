@@ -6,7 +6,7 @@ and Codex reads `enabled` from each `[plugins."<key>"]` table of its
 `.codex/config.toml`. A plugin matches across the two by its name, the key up
 to its first `@`, since the agents' names for one marketplace can differ
 (DEC-26). design.md's *`doctor` checks* (*Per project*, **Plugins**) has the
-rule; there is no `scaffold` fix (DEC-26).
+rule; there is no `tack fix` fix (DEC-26).
 """
 
 from __future__ import annotations

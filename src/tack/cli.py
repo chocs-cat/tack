@@ -10,15 +10,16 @@
     tack config set KEY VALUE... [--dry-run]                change one (--add, --remove: a list's)
     tack config unset KEY [--dry-run]                       put one back to its default
     tack doctor [PATH...] [--global-only|--projects-only]   audit
-    tack scaffold FIX PATH [--from HARNESS] [--dry-run]     apply a doctor fix to a project
+    tack fix [PATH [FIX...]] [--from HARNESS] [--dry-run]   apply doctor's fixes to a project
+                             [--yes]                        (in a terminal, it asks first)
     tack upgrade [--dry-run]                                upgrade tack itself
     tack                                                    the TUI (in a terminal)
 
 Every command takes --json (the result goes to stdout as JSON) and
 --config DIR (the directory holding tack.toml). sync, update, add, remove and
-scaffold also commit pending edits to the skills of path sources with `autocommit`;
+fix also commit pending edits to the skills of path sources with `autocommit`;
 --no-commit (or TACK_NO_COMMIT=1) skips that for one run. upgrade reads no manifest,
-so it ignores --config.
+so it ignores --config. `tack scaffold FIX PATH`, fix's old form, still works.
 
 Exit codes: 0 ok / nothing to report, 1 findings or a partial failure,
 2 usage or configuration error, 130 interrupted by Ctrl-C.
@@ -44,6 +45,7 @@ from tack import (
     config,
     doctor,
     edit,
+    git,
     notice,
     outdated,
     scaffold,
@@ -239,10 +241,45 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--projects-only", action="store_true", help="skip the global checks")
     p.set_defaults(func=cmd_doctor)
 
+    whose = argparse.ArgumentParser(add_help=False)
+    whose.add_argument(
+        "--from",
+        dest="source",
+        metavar="HARNESS",
+        help="for hooks: whose version wins where both harnesses have a hook but differ",
+    )
+
+    p = sub.add_parser(
+        "fix",
+        parents=[common, changes, whose],
+        help="apply doctor's fixes to a project (never commits there)",
+        description="Write, move and remove files in a project so that doctor's findings "
+        "with a fix go away. Tracked files move through git and what tack writes is staged; "
+        "nothing is committed in the project. In a terminal it shows the changes and asks "
+        "first. Exits 1 when a fix can't be applied safely: "
+        "that one changes nothing, and the others go ahead.",
+    )
+    p.add_argument(
+        "path",
+        nargs="?",
+        metavar="PATH",
+        help="the project (default: the repository the current directory is in)",
+    )
+    # Checked in cmd_fix, not by `choices`, which refuses none at all on Python
+    # 3.11, and answers the swapped order before the error that explains it.
+    p.add_argument(
+        "fixes",
+        nargs="*",
+        metavar="FIX",
+        help=f"only these: {', '.join(scaffold.FIXES)} (default: all the project needs)",
+    )
+    p.add_argument("--yes", action="store_true", help="don't ask before applying the fixes")
+    p.set_defaults(func=cmd_fix)
+
+    # The old form of `fix`, frozen; without a `help`, `--help` leaves it out.
     p = sub.add_parser(
         "scaffold",
-        parents=[common, changes],
-        help="apply a doctor fix to a project (never commits)",
+        parents=[common, changes, whose],
         description="Write, move and remove files in a project so that doctor's findings "
         "with this fix go away. Tracked files move through git and what tack writes is "
         "staged; nothing is committed. Exits 1 when the fix can't be applied safely, "
@@ -252,12 +289,6 @@ def build_parser() -> argparse.ArgumentParser:
         "fix", choices=list(scaffold.FIXES), metavar="FIX", help=", ".join(scaffold.FIXES)
     )
     p.add_argument("path", metavar="PATH", help="the project")
-    p.add_argument(
-        "--from",
-        dest="source",
-        metavar="HARNESS",
-        help="for hooks: whose version wins where both harnesses have a hook but differ",
-    )
     p.set_defaults(func=cmd_scaffold)
 
     p = sub.add_parser(
@@ -483,6 +514,84 @@ def cmd_add(args: argparse.Namespace, cfg: Config) -> int:
 def cmd_remove(args: argparse.Namespace, cfg: Config) -> int:
     result = edit.remove(cfg, args.source, dry_run=args.dry_run)
     return _report(args, _autocommit(args, cfg, result))
+
+
+def cmd_fix(args: argparse.Namespace, cfg: Config) -> int:
+    project = _project(args)
+    if _interactive(args) and not args.yes:
+        # A plan to look at, never to apply: the files can change while it asks.
+        result = _fix(args, cfg, project, dry_run=True)
+        if result.changes:
+            if not _confirmed(_fix_text(result, args.fixes)):
+                print("nothing changed")
+                return EXIT_OK
+            result = _fix(args, cfg, project, dry_run=False)
+    else:
+        result = _fix(args, cfg, project, dry_run=args.dry_run)
+    if args.json:
+        _print_json(result)
+    else:
+        print(_fix_text(result, args.fixes))
+    return EXIT_FINDINGS if result.problems else EXIT_OK
+
+
+def _confirmed(preview: str) -> bool:
+    """Show what `fix` would do and ask (DEC-39): anything but a yes is a no.
+    On stderr, so that Ctrl-C leaves nothing on stdout."""
+    print(f"{preview}\n\nApply these changes? [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline()
+    except (OSError, ValueError):  # the terminal is gone, or that wasn't text
+        answer = ""
+    if not answer.endswith("\n"):
+        print(file=sys.stderr)
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _project(args: argparse.Namespace) -> Path:
+    """The directory `fix` works on: PATH as given, else the repository around
+    the current directory."""
+    if args.path is None:
+        top = git.toplevel(Path.cwd())
+        if top is None:
+            raise UsageError(
+                "this directory isn't in a git repository; name the project: `tack fix PATH`"
+            )
+        return top
+    project = config.expand(args.path).absolute()
+    if args.path in scaffold.FIXES and not project.is_dir():
+        names = [args.path, *(a for a in args.fixes if a in scaffold.FIXES)]
+        path = next((a for a in args.fixes if a not in scaffold.FIXES), ".")
+        raise UsageError(f"the project comes first: `{shlex.join(['tack', 'fix', path, *names])}`")
+    return project
+
+
+def _fix(args: argparse.Namespace, cfg: Config, project: Path, *, dry_run: bool) -> scaffold.Fixed:
+    result = scaffold.fix(cfg, project, args.fixes, source=args.source, dry_run=dry_run)
+    if not (args.no_commit or commit.disabled()):
+        result.extend(commit.autocommit(cfg, dry_run=dry_run, fixing=project))
+    return result
+
+
+def _fix_text(result: scaffold.Fixed, fixes: Sequence[str]) -> str:
+    """The project, what changed in it (and what auto-commit did, which names
+    its source), then what is left to do by hand."""
+    lines = [f"project: {tilde(result.project)}"]
+    if not any(x.source is None for x in (*result.changes, *result.problems)):
+        if fixes:
+            lines.append(f"nothing to fix with {', '.join(fixes)}")
+        else:
+            lines.append("nothing to fix" if not result.by_hand else "nothing tack can fix")
+    if result.changes or result.problems or result.notes:
+        lines += ["", text.result_text(result, "no changes")]
+    if result.by_hand:
+        lines += ["", "left to do by hand:"]
+        for f in result.by_hand:
+            where = f.path or result.project
+            if where != result.project and where.is_relative_to(result.project):
+                where = where.relative_to(result.project)
+            lines.append(f"  {tilde(where)}: {f.message}")
+    return "\n".join(lines)
 
 
 def cmd_scaffold(args: argparse.Namespace, cfg: Config) -> int:

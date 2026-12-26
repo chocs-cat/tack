@@ -891,7 +891,8 @@ only report, and never commit.
 
 1. Skip, with a note, if the skills directory isn't in a git work tree, or the
    repository is mid-merge, mid-rebase, mid-cherry-pick or mid-revert, on a
-   detached HEAD, or has conflicts.
+   detached HEAD, or has conflicts. `fix`, from the TUI too, also skips the
+   repository of the project it is fixing (DEC-40).
 2. Stage only changes inside the source's skill directories (the directories
    in its `subdir`) — never anything else in the repository, not even a loose
    file beside them in `subdir`, so unrelated work is not swept into the
@@ -1034,7 +1035,7 @@ exit `0`.
 
 `tack fix [PATH [FIX…]]` fixes one project, by default the repository the
 current directory is in: it writes, moves and removes files so that `doctor`'s
-findings with a fix go away, and **never commits**. With no `FIX` it applies
+findings with a fix go away, and **never commits** there. With no `FIX` it applies
 every fix the project's findings name; naming some applies only those. Tracked
 files are moved and removed through git, and what it writes is staged unless
 git ignores it or the file was already untracked, leaving one change to review

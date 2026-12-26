@@ -11,6 +11,7 @@ import pytest
 from tack import sources
 from tack.cli import build_parser
 from tack.doctor.skills import frontmatter, skill_problem
+from tack.scaffold import FIXES
 
 SKILLS = sources.SHIPPED / "skills"
 ALL = sorted(p for p in SKILLS.iterdir() if p.is_dir())
@@ -70,5 +71,9 @@ def test_the_listing_finds_both_skills_and_their_commands() -> None:
 
 @pytest.mark.parametrize(("skill", "line"), _commands())
 def test_the_skill_runs_real_commands(skill: str, line: str) -> None:
-    """Every command a skill shows parses, so it can't drift from the CLI."""
-    build_parser().parse_args(shlex.split(line, comments=True)[1:])
+    """Every command a skill shows parses, so it can't drift from the CLI. One
+    that applies a fix never asks: an agent's shell can be a terminal."""
+    args = build_parser().parse_args(shlex.split(line, comments=True)[1:])
+    if args.command == "fix":
+        assert args.dry_run or args.yes
+        assert set(args.fixes) <= set(FIXES)

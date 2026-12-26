@@ -6,6 +6,7 @@ without running the app.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
@@ -246,8 +247,11 @@ def finding_detail(f: Finding) -> Text:
     if f.path is not None:
         out.append(f"{tilde(f.path)}\n")
     out.append(f"\n{f.message}\n")
-    if f.fix:
-        out.append(f"\nf applies the {f.fix} fix (tack scaffold {f.fix})\n", style="green")
+    if f.fix and f.project:
+        path = tilde(f.project)
+        if shlex.quote(str(f.project)) != str(f.project):
+            path = shlex.quote(str(f.project))
+        out.append(f"\nf applies the {f.fix} fix (tack fix {path} {f.fix})\n", style="green")
     return out
 
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,9 @@ from textual.widgets._tabbed_content import ContentTab, ContentTabs
 
 from tack import __version__, cli, config, edit, outdated, sources, status, sync
 from tack.catalog import InRepository
+from tack.cli import build_parser
+from tack.config import expand
+from tack.doctor.findings import Finding
 from tack.sources import Clone
 from tack.status import SourceStatus
 from tack.text import tilde
@@ -36,6 +41,7 @@ from tests.helpers import (
     commit,
     configure,
     elsewhere,
+    git,
     load,
     market,
     repo,
@@ -226,6 +232,48 @@ def test_tui_group_by_source_false_opens_ungrouped(home: Path, tmp_path: Path) -
     drive(scenario)
 
 
+def fix_command(shown: str) -> tuple[Path, list[str]]:
+    """The project and fixes of the command a finding's detail names, as
+    tack's own parser takes them."""
+    named = re.search(r"\(tack (fix .*)\)", shown)
+    assert named is not None
+    args = build_parser().parse_args(shlex.split(named[1]))
+    return expand(args.path), args.fixes
+
+
+def test_names_a_fix_command_for_a_path_with_a_space(home: Path) -> None:
+    project = home / "my app"
+    f = Finding("agents-md-missing", "error", "x", project=project, fix="agents-md")
+    assert fix_command(render.finding_detail(f).plain) == (project, ["agents-md"])
+
+
+def test_a_fix_is_not_committed_in_its_project(home: Path, tmp_path: Path) -> None:
+    """As `tack fix` does, where the project is itself a source (DEC-40)."""
+    project = repo(home / "Code" / "p", {"CLAUDE.md": "Rules.\n"})
+    skill(project / "skills", "new")
+    load(
+        home,
+        '[projects]\nroots = ["~/Code"]\n'
+        '[[source]]\nname = "p"\npath = "~/Code/p"\nautocommit = true\n',
+    )
+    sync.sync(config.load())
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await pilot.press("3")
+        listed = [row[1] for row in rows(app, "doctor")]
+        app.query_one("#doctor-table", DataTable).move_cursor(row=listed.index("agents-md-missing"))
+        await settle(pilot)
+        await pilot.press("f")
+        await settle(pilot)
+        assert "p: not auto-committed: ~/Code/p is the project being fixed" in body(app)
+        await pilot.press("y")
+        await settle(pilot)
+
+    drive(scenario)
+    assert (project / "AGENTS.md").exists()
+    assert git(project, "log", "--format=%s").split() == ["init"]
+
+
 def test_stays_on_skills_and_applies_a_fix(home: Path, tmp_path: Path) -> None:
     machine(home, tmp_path, project={"CLAUDE.md": "Rules.\n"})
     project = home / "Code" / "p"
@@ -235,6 +283,7 @@ def test_stays_on_skills_and_applies_a_fix(home: Path, tmp_path: Path) -> None:
         await pilot.press("3")
         assert tab(app) == "doctor"
         assert rows(app, "doctor") == [["error", "agents-md-missing", "~/Code/p", "agents-md"]]
+        assert fix_command(detail(app, "doctor")) == (project, ["agents-md"])
         await pilot.press("f")
         await settle(pilot)
         assert isinstance(app.screen, ActionScreen)
@@ -262,7 +311,7 @@ def test_lists_a_plugin_set_for_one_agent(home: Path, tmp_path: Path) -> None:
         shown = detail(app, "doctor")
         assert "~/Code/p/.claude/settings.json" in shown
         assert "plugin 'foo' is on for claude-code" in shown
-        assert "applies the" not in shown  # no scaffold fix
+        assert "tack fix" not in shown  # it has none
 
     drive(scenario)
 

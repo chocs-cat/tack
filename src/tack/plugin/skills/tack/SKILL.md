@@ -184,8 +184,9 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
 
 **Auto-commit.** A `path` source with `autocommit = true` has its skill edits
 committed (and with `autopush = true`, pushed) by every changing command:
-`sync`, `update`, `add`, `remove` and `scaffold`. Only changes inside its
-skill directories are committed. If the user is mid-edit and doesn't want
+`sync`, `update`, `add`, `remove` and `fix`. Only changes inside its
+skill directories are committed, and `fix` commits nothing in the project it is
+fixing. If the user is mid-edit and doesn't want
 that yet, pass `--no-commit` (or set `TACK_NO_COMMIT=1`). A dry run says what
 it would commit and push.
 
@@ -322,7 +323,7 @@ terminal. Afterwards `tack sync` refreshes tack's plugin.
 
 `doctor` findings have a stable `id`, a `severity` (`error`, `warn`, `info`),
 a `message`, the `path`, the `harness` a finding is about, the `project`
-(null for global ones), and the `scaffold` fix where one exists. It exits
+(null for global ones), and the `fix` that `tack fix` applies, where one exists. It exits
 `1` on any error or warning.
 
 `doctor` also audits plugins. It reads every installed agent's plugins
@@ -348,7 +349,7 @@ in its `message`, which says what fixes it:
   a skill tack also links there, so the agent loads it twice (`path` is the
   plugin's directory, and the message names each skill and its source). It
   reads only the manifest and files, so it comes even when the agent's CLI
-  isn't on `PATH`. There is no `scaffold` fix: edit the manifest, with
+  isn't on `PATH`. `tack fix` has none for it: edit the manifest, with
   `skills = []` for the source or by deselecting the plugin or the skill.
 - `unmanaged-plugin` (info): a plugin installed from another marketplace;
   select it from its source, or add its marketplace to the harness's
@@ -376,24 +377,39 @@ of those files turns on or off and the other sets differently or not at
 all. `path` is the file whose setting is on (or off, against an unset one),
 `harness` its agent, and `project` is set; the message names the entry it
 read and says what to add to the other file. It runs no agent, so it comes
-under `--projects-only` too. There is no `scaffold` fix: the user adds the
+under `--projects-only` too. `tack fix` has none for it: the user adds the
 entry, naming the marketplace the other agent knows the plugin from. A
 plugin settings file that can't be parsed is `unreadable-file`, and the
 project gets no `plugin-one-harness` finding until it is fixed.
 
 ```sh
-tack scaffold agents-md ~/Code/app --dry-run   # the diff the fix would make
-tack scaffold skills-dir ~/Code/app
-tack scaffold hooks ~/Code/app --from claude-code   # whose hook wins a mismatch
+tack fix ~/Code/app --dry-run --json      # the diff of every fix the project needs
+tack fix ~/Code/app --yes --json          # apply them, once the user has seen it
+tack fix ~/Code/app skills-dir --yes      # only this one (agents-md, skills-dir, hooks)
+tack fix ~/Code/app hooks --from claude-code --yes   # whose hook wins a mismatch
 ```
 
-`scaffold` writes, moves and removes files so the findings with that fix go
-away. It moves tracked files through git and stages what it writes, but
-**never commits**: review the change with the user and commit it the way the
-project commits. A fix it can't apply safely changes nothing and says why
-(exit `1`). After a Codex hook file changes, Codex asks the user to trust
+`fix` writes, moves and removes files so the findings with a fix go away.
+**Show the user the dry run first, then pass `--yes`**: without it (or
+`--json`), `fix` asks at a terminal, and would wait for an answer you may not
+be able to give. With no path it fixes the repository you are in. It moves
+tracked files through git and stages what it writes, but **never commits**:
+review the change with the user and commit it the way the project commits. Two
+things can be left over:
+
+- `problems`, with kind `refused`: a fix exists, but applying it isn't safe
+  yet. That fix changed nothing, the others went ahead, and the exit code is
+  `1`. Settle what the message names with the user (which copy to keep, or
+  `--from` for hooks), then run `fix` again.
+- `by_hand`: findings no fix covers, each as `doctor` gives it. They don't
+  affect the exit code, and running `fix` again won't clear them: make the
+  change each `message` describes, or tell the user.
+
+After a Codex hook file changes, Codex asks the user to trust
 the new hooks (`/hooks`).
 
-`scaffold` fixes the layout; to write a project's instructions themselves
+`tack scaffold FIX PATH` is the old form of `fix`; it still works in scripts.
+
+`fix` fixes the layout; to write a project's instructions themselves
 (what goes in `AGENTS.md`, folding in other agents' files),
 use the `instructions-setup` skill.

@@ -5,38 +5,22 @@ from __future__ import annotations
 
 import json
 import os
-import pty
-import select
 import shutil
-import subprocess
 import sys
-import time
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from tack import agents, autopath, config, deploy, sources, sync
-from tests import standin
+from tests import standin, terminal
 from tests.helpers import load, market, repo, skill, tree, write
 from tests.standin import Standins
+from tests.terminal import Run
 
 SHIPPED = '[[source]]\nname = "tack"\nshipped = true\n'
 GITHUB = "https://github.com/chocs-cat/tack.git"
 PROMPT = "[d]on't ask again: "
-# Runs the CLI with another directory standing in for the packaged plugin.
-RUNNER = (
-    "import sys; from pathlib import Path; from tack import cli, sources\n"
-    "sources.SHIPPED = Path(sys.argv.pop(1)); sys.exit(cli.main())"
-)
-
-
-@dataclass
-class Run:
-    code: int
-    out: str  # everything the terminal showed
-    asked: bool
 
 
 def tack(
@@ -46,45 +30,9 @@ def tack(
     closed: str = "",
     package: Path | None = None,
 ) -> Run:
-    """Run `tack` on a pseudo-terminal, answering the offer with `answer`;
-    `piped` names one stream that isn't a terminal, `closed` one that is shut."""
-    master, slave = pty.openpty()
-    command = [sys.executable, "-c", RUNNER, str(package or sources.SHIPPED), *args]
-    std = [subprocess.DEVNULL if piped == n else slave for n in ("stdin", "stdout", "stderr")]
-    fd = ("stdin", "stdout", "stderr").index(closed) if closed else None
-    process = subprocess.Popen(
-        command,
-        stdin=std[0],
-        stdout=std[1],
-        stderr=std[2],
-        start_new_session=True,
-        preexec_fn=None if fd is None else lambda: os.close(fd),
-    )
-    os.close(slave)
-    out, asked = b"", False
-    deadline = time.monotonic() + 60
-    try:
-        while True:
-            assert time.monotonic() < deadline, out.decode(errors="replace")
-            if not select.select([master], [], [], 0.05)[0]:
-                if process.poll() is not None:
-                    break
-                continue
-            try:
-                chunk = os.read(master, 4096)
-            except OSError:  # the child closed its end
-                break
-            if not chunk:
-                break
-            out += chunk
-            if not asked and PROMPT.encode() in out:
-                asked = True
-                os.write(master, f"{answer or ''}\n".encode())
-        code = process.wait(timeout=60)
-    finally:
-        process.kill()
-        os.close(master)
-    return Run(code, out.decode(errors="replace").replace("\r\n", "\n"), asked)
+    """Run `tack` on a terminal, answering the offer with `answer`."""
+    replies = {PROMPT: f"{answer or ''}\n"}
+    return terminal.tack(*args, replies=replies, piped=piped, closed=closed, package=package)
 
 
 def manifest(home: Path) -> Path:

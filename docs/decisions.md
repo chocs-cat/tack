@@ -528,3 +528,21 @@ preview: consistent with the other commands, but the user would see what
 changed in their repository only afterwards.
 
 *Where:* design.md, *Fixing a project*.
+
+## DEC-40: `tack fix` doesn't auto-commit in the project it fixes (2026-12)
+
+A project can also be a source with `autocommit`: your own skills repository.
+There, `tack fix` leaves that source out of its auto-commit, with a note, and
+the next `sync` commits its pending edits. Otherwise the promise that a fix
+never commits in the project breaks where it matters most: what the fix moved
+into the source's skills directory would be committed, and with `autopush`
+pushed, before the user had reviewed it.
+
+The alternative was auto-committing there as every other changing command
+does, which needs no exception but can publish the fix. `tack scaffold` still
+does that, because its behavior is frozen (DEC-39).
+
+Added 2026-12-26 in #159; decided by the agent under the maintainer's
+delegation.
+
+*Where:* design.md, *Auto-commit*.

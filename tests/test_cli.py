@@ -478,6 +478,97 @@ def test_scaffold(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert (code, err.strip()) == (2, "tack: --from applies to the hooks fix")
 
 
+def test_fix(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = json.dumps({"enabledPlugins": {"foo@mk": True}})
+    files = {
+        "CLAUDE.md": "Rules.\n",
+        ".claude/settings.json": settings,
+        ".claude/skills/a/SKILL.md": skill_md("a"),
+    }
+    project = repo(home / "p", files)
+    write(project / "sub" / "x")
+    monkeypatch.chdir(project / "sub")
+    before = tree(project)
+
+    code, dry, _ = run(capsys, "fix", "--dry-run")
+    assert code == 0
+    assert dry.startswith("project: ~/p\n\nwould move CLAUDE.md -> AGENTS.md\n")
+    assert "+@AGENTS.md\n" in dry
+    _, planned, _ = run(capsys, "fix", "--dry-run", "--json")
+    assert tree(project) == before
+
+    code, out, _ = run(capsys, "fix", "--json")
+    did, would = json.loads(out), json.loads(planned)
+    assert code == 0
+    assert list(did) == ["dry_run", "changes", "problems", "notes", "project", "by_hand"]
+    assert [c["detail"] for c in did["changes"]] == [c["detail"] for c in would["changes"]]
+    assert (did["project"], did["by_hand"]) == (str(project), would["by_hand"])
+    _, audit, _ = run(capsys, "doctor", str(project), "--projects-only", "--json")
+    assert did["by_hand"] == json.loads(audit)["findings"]
+
+    code, out, _ = run(capsys, "fix", str(project))
+    assert code == 0
+    assert out.startswith("project: ~/p\nnothing tack can fix\n\nleft to do by hand:\n")
+    assert "  .claude/settings.json: plugin 'foo' is on for claude-code" in out
+    assert git(project, "log", "--format=%s").split() == ["init"]
+
+    skill(project / ".codex" / "skills", "a", description="Another.")
+    code, out, _ = run(capsys, "fix", str(project))
+    assert code == 1
+    assert "refused: skills-dir: these differ" in out
+
+
+def test_fix_usage(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean = repo(home / "clean")
+    monkeypatch.chdir(home)
+    for argv, says in (
+        ((), "name the project: `tack fix PATH`"),
+        (("agents-md", "."), "`tack fix . agents-md`"),
+        (("agents-md",), "`tack fix . agents-md`"),
+        (("hooks", "agents-md", "a b"), "`tack fix 'a b' hooks agents-md`"),
+        ((str(clean), "tidy"), "no fix named 'tidy'"),
+        (("nowhere",), "there is no directory at ~/nowhere"),
+        ((str(clean), "agents-md", "--from", "codex"), "--from applies to the hooks fix"),
+    ):
+        code, out, err = run(capsys, "fix", *argv)
+        assert (code, out) == (2, ""), argv
+        assert says in err
+    code, out, _ = run(capsys, "fix", str(clean), "--from", "codex")
+    assert (code, out) == (0, "project: ~/clean\nnothing to fix\n")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    shown = capsys.readouterr().out
+    assert "\n    fix " in shown
+    assert "scaffold" not in shown
+
+
+def test_fix_auto_commits_skills_but_not_in_the_project(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A project that is itself a source keeps the fix to review (DEC-40)."""
+    sources = "".join(
+        f'[[source]]\nname = "{n}"\npath = "~/{n}"\nsubdir = ".agents/skills"\nautocommit = true\n'
+        for n in ("mine", "other")
+    )
+    for n in ("mine", "other"):
+        repo(home / n, {f".agents/skills/{n}/SKILL.md": skill_md(n)})
+        skill(home / n / ".agents" / "skills", f"new-{n}")
+    skill(home / "mine" / ".claude" / "skills", "a")
+    manifest(home, sources)
+
+    code, out, _ = run(capsys, "fix", str(home / "mine"))
+
+    assert code == 0, out
+    assert "note: mine: not auto-committed: ~/mine is the project being fixed" in out
+    assert git(home / "mine", "log", "--format=%s").split() == ["init"]
+    assert git(home / "other", "log", "-1", "--format=%s").strip() == "Add new-other"
+
+
 def test_usage(capsys: pytest.CaptureFixture[str]) -> None:
     code, _, err = run(capsys)
     assert code == 2

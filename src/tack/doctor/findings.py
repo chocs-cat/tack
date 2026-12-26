@@ -16,4 +16,4 @@ class Finding:
     path: Path | None = None  # the file or directory it is about
     harness: str | None = None
     project: Path | None = None  # None for global findings
-    fix: str | None = None  # the `tack scaffold` fix, where one exists
+    fix: str | None = None  # the `tack fix` fix, where one exists

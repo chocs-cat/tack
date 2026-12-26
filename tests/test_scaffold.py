@@ -8,8 +8,8 @@ import pytest
 
 from tack import doctor
 from tack.config import Config, UsageError
-from tack.scaffold import scaffold
-from tests.helpers import git, load, repo, skill, write
+from tack.scaffold import fix, scaffold
+from tests.helpers import git, load, repo, skill, skill_md, tree, write
 
 
 def fixes(cfg: Config, project: Path) -> list[str]:
@@ -370,3 +370,81 @@ def test_hooks_leave_codex_config_toml_alone(home: Path) -> None:
         "PreToolUse [Bash] `./gate` would have to change in .codex/config.toml, which tack "
         "doesn't edit; change it by hand"
     ]
+
+
+# --- every fix at once ------------------------------------------------------------
+
+
+HOOKS = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x/gate"}]}]}
+
+
+def broken(home: Path) -> Path:
+    """A project needing all three fixes, with a finding no fix covers."""
+    settings = {"hooks": HOOKS, "enabledPlugins": {"foo@mk": True}}
+    return repo(
+        home / "p",
+        {
+            "CLAUDE.md": "rules\n",
+            ".claude/skills/a/SKILL.md": skill_md("a"),
+            ".claude/settings.json": json.dumps(settings),
+        },
+    )
+
+
+def test_fix_applies_every_fix(home: Path) -> None:
+    p, cfg = broken(home), load(home)
+    before = tree(p)
+    dry = fix(cfg, p, dry_run=True)
+    assert tree(p) == before
+
+    result = fix(cfg, p)
+
+    assert (result.problems, result.project) == ([], p)
+    assert [f.id for f in result.by_hand] == ["plugin-one-harness"]
+    assert (dry.by_hand, dry.notes) == (result.by_hand, result.notes)
+    assert [(c.action, c.detail) for c in dry.changes] == [
+        (c.action, c.detail) for c in result.changes
+    ]
+    assert fixes(cfg, p) == []
+    assert git(p, "log", "--format=%s").split() == ["init"]
+    again = fix(cfg, p)
+    assert (again.changes, again.problems, len(again.by_hand)) == ([], [], 1)
+
+
+def test_a_refused_fix_stops_no_other(home: Path) -> None:
+    p, cfg = broken(home), load(home)
+    skill(p / ".agents" / "skills", "a", description="Another.")
+    skills_before = tree(p / ".claude" / "skills")
+
+    result = fix(cfg, p)
+
+    assert [(x.kind, x.message.split(":")[0]) for x in result.problems] == [
+        ("refused", "skills-dir")
+    ]
+    assert tree(p / ".claude" / "skills") == skills_before
+    assert fixes(cfg, p) == ["duplicate-skill-copies"]
+
+
+def test_naming_fixes_applies_only_those(home: Path) -> None:
+    p, cfg = broken(home), load(home)
+    result = fix(cfg, p, ["hooks", "agents-md"])
+    assert {c.detail for c in result.changes} == {
+        "CLAUDE.md -> AGENTS.md",
+        "CLAUDE.md",
+        ".codex/hooks.json",
+    }
+    assert [f.id for f in result.by_hand] == ["plugin-one-harness"]
+    assert fixes(cfg, p) == ["claude-only-skills"]
+
+
+def test_from_goes_with_the_hooks_fix(home: Path) -> None:
+    p, cfg = broken(home), load(home)
+    other = json.loads(json.dumps(HOOKS).replace("Bash", "Edit"))
+    write(p / ".codex" / "hooks.json", json.dumps({"hooks": other}))
+    with pytest.raises(UsageError, match="--from applies to the hooks fix"):
+        fix(cfg, p, ["agents-md", "skills-dir"], source="codex")
+
+    assert [x.message.split(":")[0] for x in fix(cfg, p, ["hooks"]).problems] == ["hooks"]
+    assert fix(cfg, p, source="codex").problems == []
+    assert fixes(cfg, p) == []
+    assert '"Edit"' in (p / ".claude" / "settings.json").read_text()

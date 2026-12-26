@@ -1,6 +1,6 @@
 ---
 name: instructions-setup
-description: Set up, or reorganize, a project's agent instructions so every coding agent reads the same ones. Makes AGENTS.md the one instructions file (what the project is, its commands, workflow, conventions and rules), with a CLAUDE.md that imports it, project skills in .agents/skills behind a .claude/skills symlink, and a git-ignored CLAUDE.local.md for one machine's notes. Folds .cursorrules, Copilot and Gemini instructions into AGENTS.md, and applies the layout with `tack scaffold` and checks it with `tack doctor` when tack is installed. Use when a project has no AGENTS.md or its instructions are scattered or duplicated, and whenever the user asks to "set up instructions", "write an AGENTS.md", "set up CLAUDE.md", "merge CLAUDE.md into AGENTS.md", or tidy a project's agent setup.
+description: Set up, or reorganize, a project's agent instructions so every coding agent reads the same ones. Makes AGENTS.md the one instructions file (what the project is, its commands, workflow, conventions and rules), with a CLAUDE.md that imports it, project skills in .agents/skills behind a .claude/skills symlink, and a git-ignored CLAUDE.local.md for one machine's notes. Folds .cursorrules, Copilot and Gemini instructions into AGENTS.md, and applies the layout with `tack fix` and checks it with `tack doctor` when tack is installed. Use when a project has no AGENTS.md or its instructions are scattered or duplicated, and whenever the user asks to "set up instructions", "write an AGENTS.md", "set up CLAUDE.md", "merge CLAUDE.md into AGENTS.md", or tidy a project's agent setup.
 ---
 
 # Set up a project's agent instructions
@@ -15,7 +15,7 @@ or a linter already says.
 This skill writes the content. The layout around it (AGENTS.md beside a
 CLAUDE.md that imports it, `.agents/skills` behind a `.claude/skills` link) is
 what `tack doctor` audits, so when `tack` is on `PATH` (`command -v tack`) the
-skill applies the layout with `tack scaffold` and checks it with `tack doctor`
+skill applies the layout with `tack fix` and checks it with `tack doctor`
 rather than making the moves itself.
 
 Release systems, an issue tracker's labels, CI, and other repository
@@ -71,14 +71,12 @@ recommendation. One round usually covers it:
 Unless the project has no remote, or the user wants the change committed
 directly, start a branch for it first (`git switch -c agent-instructions`).
 
-**With tack.** Apply each fix as a dry run first and show the user the diff,
-then apply it:
+**With tack.** Run the two layout fixes as a dry run first and show the user
+the diff, then apply them; `--yes` keeps tack from asking again at a terminal:
 
 ```sh
-tack scaffold agents-md . --dry-run
-tack scaffold agents-md .
-tack scaffold skills-dir . --dry-run
-tack scaffold skills-dir .
+tack fix . agents-md skills-dir --dry-run
+tack fix . agents-md skills-dir --yes
 ```
 
 `agents-md` moves a lone CLAUDE.md to AGENTS.md (through `git mv`, so its
@@ -86,9 +84,11 @@ history follows), or, when both exist, puts `@AGENTS.md` at the top of
 CLAUDE.md and removes the paragraphs AGENTS.md already has; it lists the lines
 that name one agent, for you to review. `skills-dir` moves the skills in
 `.claude/skills` and `.codex/skills` into `.agents/skills` and makes
-`.claude/skills` a relative link to it. Each fix says so and changes nothing
-when there is nothing to fix. When one refuses (exit `1`, with what to
-reconcile by hand), reconcile that with the user and run it again. `scaffold`
+`.claude/skills` a relative link to it. With nothing to fix, tack says so and
+changes nothing. When it refuses one (exit `1`, `refused: …` with what to
+reconcile), the other still goes ahead: reconcile that with the user and run it
+again. What it lists as left to do by hand has no fix, so running it again
+won't help: make that change yourself, or leave it to the user. `tack fix`
 stages what it changes and never commits, so its change joins this skill's
 own commit.
 
