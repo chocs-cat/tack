@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/chocs-cat/tack/compare/v0.10.1...v0.10.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* upgrade tack through catkit-py, with commands that work in fish ([#176](https://github.com/chocs-cat/tack/issues/176)) ([e2c1fc2](https://github.com/chocs-cat/tack/commit/e2c1fc280e8356d067e5f50b9a8c545977fb9d86)), refs [#168](https://github.com/chocs-cat/tack/issues/168)
+
 ## [0.10.1](https://github.com/chocs-cat/tack/compare/v0.10.0...v0.10.1) (2026-12-26)
 
 
