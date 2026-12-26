@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-import json
 import os
+import subprocess
 import urllib.request
 from argparse import ArgumentParser
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from catkit_py import notice, selfupgrade
 
-from tack import __version__, autopath, notice, selfupgrade
+from tack import __version__, autopath
 from tack.cli import build_parser
 from tack.doctor.findings import Finding
 from tack.scaffold import FIXES
@@ -42,6 +44,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("SHELL", "/bin/sh")  # commands to run by hand are written for it
     for var in _ENV:
         monkeypatch.delenv(var, raising=False)
     gitconfig = tmp_path / "gitconfig"
@@ -99,18 +102,29 @@ def no_offer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(autopath, "_can_offer", lambda cfg: False)
 
 
+def start_looks_with(monkeypatch: pytest.MonkeyPatch, start: Callable[[], object]) -> None:
+    """Has `start` stand in for starting the process that looks for a release."""
+    popen = SimpleNamespace(DEVNULL=subprocess.DEVNULL, Popen=lambda *args, **kwargs: start())
+    monkeypatch.setattr(notice, "subprocess", popen)
+
+
 @pytest.fixture(autouse=True)
 def _no_look(monkeypatch: pytest.MonkeyPatch) -> None:
     """A test that starts the process looking for a release fails, unless it asks
     for `looks`: `_no_network` doesn't reach into another process."""
-    monkeypatch.setattr(notice, "start_look", lambda: pytest.fail("a test started a look"))
+    start_looks_with(monkeypatch, lambda: pytest.fail("a test started a look"))
 
 
 @pytest.fixture
 def looks(_no_look: None, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """The looks for a release that would have been started."""
     started: list[bool] = []
-    monkeypatch.setattr(notice, "start_look", lambda: started.append(True))
+
+    def start() -> SimpleNamespace:
+        started.append(True)
+        return SimpleNamespace(poll=lambda: 0)  # it has ended, having found nothing
+
+    start_looks_with(monkeypatch, start)
     return started
 
 
@@ -131,16 +145,13 @@ def use(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Makes `tack upgrade` that of a layout, with `newest` out."""
 
     def _use(at: layouts.Layout, newest: str | None = NEW) -> None:
-        monkeypatch.setattr(selfupgrade, "detect", at.detect)
-
-        def fetch(url: str) -> str:
+        def latest(tool: selfupgrade.Tool, install: selfupgrade.Install) -> str:
             if newest is None:
                 raise selfupgrade.LookupFailed("couldn't reach it")
-            if url == selfupgrade.FORMULA_URL:
-                return f'  url "https://x/tack_agents-{newest}.tar.gz"\n'
-            return json.dumps({"releases": {newest: [{"requires_python": ">=3.11"}]}})
+            return newest
 
-        monkeypatch.setattr(selfupgrade, "_fetch", fetch)
+        monkeypatch.setattr(selfupgrade, "detect", lambda tool: at.install)
+        monkeypatch.setattr(selfupgrade, "latest", latest)
 
     return _use
 

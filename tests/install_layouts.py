@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import textual
+from catkit_py.selfupgrade import Install
 
 import tack
-from tack import selfupgrade
 
 LIB = f"python{sys.version_info[0]}.{sys.version_info[1]}"  # of the Python running the tests
 DEPENDENCIES = Path(textual.__file__).parent.parent
@@ -22,6 +22,7 @@ NEW = "99.1.0"  # the release that is out
 @dataclass
 class Layout:
     prefix: Path  # the environment
+    install: Install  # what catkit-py makes of it
 
     @property
     def package(self) -> Path:
@@ -31,52 +32,71 @@ class Layout:
     def python(self) -> Path:
         return self.prefix / "bin" / "python"
 
-    def detect(self) -> selfupgrade.Install:
-        return self.running(self.package)
 
-    def running(self, package: Path) -> selfupgrade.Install:
-        """As this environment's Python sees it when it runs the tack in `package`."""
-        return selfupgrade.detect_in(self.prefix, package, self.python, [self.package.parent])
-
-
-def environment(prefix: Path, installer: str | None, direct_url: object = None) -> Layout:
-    at = Layout(prefix)
+def environment(prefix: Path, install: Install, installer: str) -> Layout:
+    at = Layout(prefix, install)
     at.package.mkdir(parents=True)
     (at.package / "__init__.py").write_text("")
     info = at.package.parent / "tack_agents-0.8.0.dist-info"
     info.mkdir()
     (info / "METADATA").write_text("Metadata-Version: 2.4\nName: tack-agents\nVersion: 0.8.0\n")
-    if installer is not None:
-        (info / "INSTALLER").write_text(installer)
-    if direct_url is not None:
-        text = direct_url if isinstance(direct_url, str) else json.dumps(direct_url)
-        (info / "direct_url.json").write_text(text)
+    (info / "INSTALLER").write_text(installer)
     return at
 
 
 def homebrew(top: Path) -> Layout:
-    # Homebrew runs pip on the unpacked sdist, so pip notes a local path.
-    built = {"url": "file:///private/tmp/tack-1/tack_agents-0.8.0", "dir_info": {}}
-    return environment(top / "Cellar/tack/0.8.0/libexec", "pip", built)
+    install = Install(
+        "homebrew",
+        commands=(("brew", "update"), ("brew", "upgrade", "chocs-cat/tap/tack")),
+        ask=(f"{top}/opt/tack/bin/tack", "--version"),
+        place=f"{top}/opt/tack",
+    )
+    return environment(top / "Cellar/tack/0.8.0/libexec", install, "pip")
 
 
-def uv_tool(top: Path, tool: str = "tack-agents") -> Layout:
-    at = environment(top / "uv/tools" / tool, "uv")
-    (at.prefix / "uv-receipt.toml").write_text(
-        f'[tool]\nrequirements = [{{ name = "{tool}" }}]\n'
+def uv_tool(top: Path) -> Layout:
+    prefix = top / "uv/tools/tack-agents"
+    install = Install(
+        "uv",
+        commands=(("uv", "tool", "upgrade", "tack-agents"),),
+        ask=(f"{prefix}/bin/tack", "--version"),
+        env={"UV_TOOL_DIR": str(prefix.parent), "UV_TOOL_BIN_DIR": f"{top}/bin"},
+        place=str(prefix),
+    )
+    at = environment(prefix, install, "uv")
+    (prefix / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = [{ name = "tack-agents" }]\n'
         f'entrypoints = [{{ name = "tack", install-path = "{top}/bin/tack" }}]\n'
     )
     return at
 
 
-def pipx(
-    top: Path, name: str = "tack-agents", package: str = "tack-agents", venvs: str = "venvs"
-) -> Layout:
-    at = environment(top / "pipx" / venvs / name, "uv")  # pipx can use uv
-    (at.prefix / "pipx_metadata.json").write_text(
-        json.dumps({"main_package": {"package": package, "package_or_url": package}})
+def pipx(top: Path) -> Layout:
+    prefix = top / "pipx/venvs/tack-agents"
+    install = Install(
+        "pipx",
+        commands=(("pipx", "upgrade", "tack-agents"),),
+        ask=(f"{prefix}/bin/tack", "--version"),
+        env={"PYTHONSAFEPATH": "1", "PIPX_HOME": f"{top}/pipx"},
+        place=str(prefix),
     )
+    at = environment(prefix, install, "pip")
+    main = {"package": "tack-agents", "package_or_url": "tack-agents"}
+    (prefix / "pipx_metadata.json").write_text(json.dumps({"main_package": main}))
     return at
+
+
+def pip(top: Path) -> Layout:
+    prefix = top / "venv"
+    python = f"{prefix}/bin/python"
+    upgrade = ("install", "--upgrade", "--no-user", "tack-agents")
+    install = Install(
+        "pip",
+        commands=((python, "-P", "-m", "pip", *upgrade),),
+        ask=(python, "-P", "-m", "tack", "--version"),
+        place=f"{prefix}/lib/{LIB}/site-packages",
+    )
+    return environment(prefix, install, "pip")
 
 
 @dataclass
@@ -130,7 +150,7 @@ def layout(route: str, m: Machine) -> Layout:
         m.installed(at.prefix / "bin/tack")
         m.installer(path / "pipx", m.sets_new)
     else:  # the environment's own Python upgrades, and says the version
-        at = environment(m.top / "venv", "pip")
+        at = pip(m.top)
         m.installer(at.python, m.sets_new)
         says = f'case "$*" in *--version) echo "tack $(cat "{m.top}/version")"; exit;; esac'
         at.python.write_text(at.python.read_text().replace("\n", f"\n{says}\n", 1))

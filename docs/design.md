@@ -1202,7 +1202,11 @@ paths and new harnesses are edited by hand.
 ## Upgrading tack
 
 tack looks for a newer release of itself, says so, and upgrades only when the
-user asks (DEC-36).
+user asks (DEC-36). Finding out how it was installed, the look, what is kept of
+it and running the installer are
+[catkit-py](https://github.com/chocs-cat/catkit-py)'s, a package tack shares with
+its sibling tools, whose design has the details; when tack looks, what it says
+and its exit codes are tack's own.
 
 - **The notice.** The TUI shows a notification at start and a lasting mark on
   the main screen; an interactive command (as on the
@@ -1517,7 +1521,8 @@ codex-cli 0.160.1 as above, all but the stdin wait:
 
 - Python ≥ 3.11 (`tomllib`), packaged with uv and hatchling. Distribution name
   `tack-agents` (`tack` is taken on PyPI); the command is `tack`.
-- One dependency, `textual` (the TUI), always installed. No TOML writer (see
+- Two dependencies, always installed: `textual` (the TUI) and `catkit-py`
+  ([upgrading tack](#upgrading-tack)). No TOML writer (see
   [Writing the manifest](#writing-the-manifest)), and git through
   `subprocess`.
 - The TUI and the CLI call the same functions.

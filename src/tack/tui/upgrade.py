@@ -14,6 +14,8 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Any, ClassVar
 
+from catkit_py import selfupgrade
+from catkit_py.selfupgrade import Install, UpgradeResult
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult, SuspendNotSupported
@@ -22,8 +24,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, Static
 
-from tack import notice, selfupgrade
-from tack.selfupgrade import Install, UpgradeResult
+from tack import upgrade
 
 WAIT_POLL_S = 0.05
 
@@ -78,7 +79,7 @@ class UpgradeScreen(ModalScreen[list[str]]):
         if planned.action != "planned":
             self._done(planned)
             return
-        text = selfupgrade.told(self.install, planned)
+        text = upgrade.told(self.install, planned)
         self._show(f"{text}\n\nIt runs in this terminal; then tack restarts.")
         self.state = "ready"
         confirm = self.query_one("#confirm", Button)
@@ -87,13 +88,13 @@ class UpgradeScreen(ModalScreen[list[str]]):
 
     def _plan(self) -> UpgradeResult:
         with self.at_work():
-            planned = selfupgrade.plan(self.install)
-            notice.keep(self.install, planned.latest)
+            planned = selfupgrade.plan(upgrade.TOOL, self.install)
+            upgrade.notices().keep(self.install, planned.latest)
             return planned
 
     def _done(self, result: UpgradeResult) -> None:
         self.state = "done"
-        self._show(selfupgrade.told(self.install, result), "" if result.ok else "red")
+        self._show(upgrade.told(self.install, result), "" if upgrade.ok(result) else "red")
         self.query_one("#close", Button).label = "Close (n)"
 
     @work
@@ -108,7 +109,7 @@ class UpgradeScreen(ModalScreen[list[str]]):
             # Ctrl-C mustn't end tack between the installer and the restart.
             with self.app.suspend(), selfupgrade.ctrl_c_noted():
                 print(f"upgrading tack: {selfupgrade.by_hand(self.install)}", flush=True)
-                result = selfupgrade.run(self.install, planned)
+                result = selfupgrade.run(upgrade.TOOL, self.install, planned)
                 command = None
                 if result.action == "upgraded":
                     command = selfupgrade.restart_command(self.install, self.started, result.after)

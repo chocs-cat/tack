@@ -38,6 +38,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from catkit_py import selfupgrade
+
 from tack import (
     __version__,
     autopath,
@@ -46,15 +48,14 @@ from tack import (
     doctor,
     edit,
     git,
-    notice,
     outdated,
     scaffold,
-    selfupgrade,
     settings,
     status,
     sync,
     text,
     update,
+    upgrade,
 )
 from tack.config import Config, ConfigError, UsageError
 from tack.doctor.findings import WORDS, Finding, counted
@@ -410,10 +411,10 @@ def _releases() -> None:
     one (design.md *Upgrading tack*). Whatever is wrong here is no concern of
     the command's, or worth a line."""
     try:
-        install = selfupgrade.detect()
-        if said := notice.line(install):
+        install, kept = selfupgrade.detect(upgrade.TOOL), upgrade.notices()
+        if said := upgrade.line(kept, install):
             print(f"tack: {said}", file=sys.stderr)
-        notice.look_if_due(install)
+        kept.look_if_due(install)
     except Exception:
         pass
 
@@ -663,23 +664,24 @@ def _report(args: argparse.Namespace, result: sync.Result, idle: str = "already 
 
 
 def cmd_upgrade(args: argparse.Namespace) -> int:
-    install = selfupgrade.detect()
-    result = selfupgrade.plan(install)
-    notice.keep(install, result.latest)
+    install = selfupgrade.detect(upgrade.TOOL)
+    result = selfupgrade.plan(upgrade.TOOL, install)
+    upgrade.notices().keep(install, result.latest)
     say = not args.json
     if result.action == "planned" and not args.dry_run:
         if say:
             # Flushed, so that it comes before what the installer prints.
             print(f"upgrading tack: {selfupgrade.by_hand(install)}", flush=True)
         # With --json, stdout is the result's: the installer writes to stderr.
-        result = selfupgrade.run(install, result, stdout=2 if args.json else None)
+        output = 2 if args.json else None
+        result = selfupgrade.run(upgrade.TOOL, install, result, output=output)
     if args.json:
         _print_json(result)
-    elif result.ok:
-        print(selfupgrade.told(install, result))
+    elif upgrade.ok(result):
+        print(upgrade.told(install, result))
     else:
-        print(f"tack: {selfupgrade.told(install, result)}", file=sys.stderr)
-    return EXIT_OK if result.ok else EXIT_FINDINGS
+        print(f"tack: {upgrade.told(install, result)}", file=sys.stderr)
+    return EXIT_OK if upgrade.ok(result) else EXIT_FINDINGS
 
 
 # --- config ----------------------------------------------------------------------

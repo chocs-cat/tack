@@ -10,7 +10,7 @@ a dry run first; an action and a fetch share a lock, so they never work in
 one checkout at once. Quitting stops the fetch rather than waiting for it,
 and so does a refresh that replaces it.
 
-It also shows tack's own new releases (tack.notice) and upgrades it
+It also shows tack's own new releases (tack.upgrade) and upgrades it
 (tack.tui.upgrade), after which it exits with the command to restart as.
 """
 
@@ -26,6 +26,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
+from catkit_py import selfupgrade
+from catkit_py.selfupgrade import Install
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
@@ -48,15 +50,14 @@ from tack import (
     doctor,
     edit,
     git,
-    notice,
     outdated,
     plugins,
     scaffold,
-    selfupgrade,
     settings,
     status,
     sync,
     update,
+    upgrade,
 )
 from tack.config import Config, ConfigError
 from tack.doctor.findings import SEVERITIES, Finding
@@ -228,9 +229,9 @@ class TackApp(App[None]):
         self.started = deploy.own_command()  # before an upgrade changes what is there
         self.restart: list[str] | None = None  # the command, once tack was upgraded
         try:
-            self.install = selfupgrade.detect()
+            self.install = selfupgrade.detect(upgrade.TOOL)
         except Exception as e:  # the app opens whatever is wrong here
-            self.install = selfupgrade.Install(None, f"couldn't tell how it was installed: {e}")
+            self.install = Install(None, f"couldn't tell how it was installed: {e}")
         self.release: str | None = None  # the newer release shown, if any
         self._checking = False  # whether `upgrade.check` was on when last read
         self._look: subprocess.Popen[bytes] | None = None
@@ -357,7 +358,7 @@ class TackApp(App[None]):
         With a manifest that can't be read, the setting is unknown: say nothing."""
         on = cfg is not None and cfg.upgrade_check
         if on and not self._checking and self._look is None:
-            self._look = notice.look_if_due(self.install)
+            self._look = upgrade.notices().look_if_due(self.install)
             if self._look is not None:
                 self._look_timer = self.set_interval(LOOK_POLL_S, self._looked)
         self._checking = on
@@ -373,7 +374,7 @@ class TackApp(App[None]):
 
     def _show_release(self, *, notify: bool = True) -> None:
         """The mark in the title, which stays, and a notification when it is new."""
-        found = notice.news(self.install) if self._checking else None
+        found = upgrade.notices().news(self.install) if self._checking else None
         if found == self.release:
             return
         self.release = found
