@@ -222,6 +222,7 @@ class TackApp(App[None]):
         self.audit: doctor.Report | None = None  # the global one
         self.projects: doctor.Projects | None = None
         self.uncovered = ("", "")  # with no project: why, and what to do
+        self._offered: tuple[str, int, bool] | None = None  # what the footer was built for
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
@@ -445,6 +446,7 @@ class TackApp(App[None]):
             self._invite(False)
             self._table(PROJECTS).clear()  # so that the error stays in the detail
             self._projects_line("")
+            self._offer_actions()
             return
         self._check_releases(self.cfg)
         if not self._grouping_set:  # g changes it from then on
@@ -566,7 +568,18 @@ class TackApp(App[None]):
             if event.pane.id not in (place, "global" if place in TABS else None):
                 return
             self._table(place).focus()
-            self.refresh_bindings()
+            self._offer_actions()
+
+    def _offer_actions(self) -> None:
+        """Have the footer show the actions that apply. It is built anew each
+        time, so only when they have changed."""
+        place, fixes, cfg = self.place, 0, self.cfg
+        if place == PROJECTS and (p := self._project()) is not None:
+            fixes = len(projects.offered(p.findings))
+        offered = (place, min(fixes, 2), cfg is not None and not cfg.roots)
+        if offered != self._offered:
+            self._offered = offered
+            self.default_screen.refresh_bindings()  # its footer, also behind a dialog
 
     # --- the tables -----------------------------------------------------------
 
@@ -781,7 +794,6 @@ class TackApp(App[None]):
             # With no folders chosen, the invitation says what to do.
             body = f"{why}\n\n{remedy}" if why and self.cfg.roots else why
             self._detail(PROJECTS, Text(body))
-        self.refresh_bindings()
 
     def _project(self) -> doctor.Project | None:
         """The project under the cursor."""
@@ -807,7 +819,7 @@ class TackApp(App[None]):
         if tab == PROJECTS:
             if (p := self._project()) is not None:
                 self._detail(tab, projects.detail(p))
-                self.refresh_bindings()  # which fixes there are
+            self._offer_actions()  # which fixes there are
             return
         key = self._selected(tab)
         if key is None or self.status is None:

@@ -38,7 +38,6 @@ from tests.helpers import (
     commit,
     configure,
     elsewhere,
-    git,
     load,
     market,
     repo,
@@ -77,7 +76,7 @@ def drive(scenario: Scenario) -> None:
 
     async def main() -> None:
         app = DrivenApp()
-        async with app.run_test(size=(160, 48)) as pilot:
+        async with app.run_test(size=(160, 34)) as pilot:
             press = pilot.press
 
             async def pressed(*keys: str) -> None:
@@ -261,29 +260,6 @@ def test_tui_group_by_source_false_opens_ungrouped(home: Path, tmp_path: Path) -
 def test_names_the_command_that_fixes_a_global_finding() -> None:
     f = Finding("not-synced", "warn", "x", area="skills", command=("tack", "sync"))
     assert render.finding_detail(f).plain.endswith("\ntack sync fixes it\n")
-
-
-def test_a_fix_is_not_committed_in_its_project(home: Path, tmp_path: Path) -> None:
-    """As `tack fix` does, where the project is itself a source (DEC-40)."""
-    project = repo(home / "Code" / "p", {"CLAUDE.md": "Rules.\n"})
-    skill(project / "skills", "new")
-    load(
-        home,
-        '[projects]\nroots = ["~/Code"]\n'
-        '[[source]]\nname = "p"\npath = "~/Code/p"\nautocommit = true\n',
-    )
-    sync.sync(config.load())
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("4", "f")
-        await settle(pilot)
-        assert "p: not auto-committed: ~/Code/p is the project being fixed" in body(app)
-        await pilot.press("y")
-        await settle(pilot)
-
-    drive(scenario)
-    assert (project / "AGENTS.md").exists()
-    assert git(project, "log", "--format=%s").split() == ["init"]
 
 
 def test_stays_on_skills_and_applies_a_fix(
@@ -624,6 +600,12 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
             await pilot.pause()
             assert tab(app) == name
             assert app.focused is app.query_one(f"#{name}-table")
+            assert app.check_action("sync", ()) is True
+            assert app.check_action("update", ()) is (name == "sources")
+            assert app.check_action("fix", ()) is False  # there is nothing to fix
+        await pilot.press("2", "u")  # `mine` is a path source
+        await settle(pilot)
+        assert not isinstance(app.screen, ActionScreen)
 
     drive(scenario)
 
@@ -915,8 +897,7 @@ def test_a_plugins_detail_names_its_repository(home: Path, standins: Standins) -
     drive(scenario)
 
 
-@pytest.mark.parametrize("plugin", ["u", "gone", "a", "r"])
-def test_a_plugins_detail_gives_the_problem_sync_reports(home: Path, plugin: str) -> None:
+def test_a_plugins_detail_gives_the_problem_sync_reports(home: Path) -> None:
     """One tack can't deploy, one whose directory is gone, a name two
     sources select, and one from another repository whose clone has local
     changes: each from a `path` source whose state is `ok`, with the message
@@ -925,19 +906,24 @@ def test_a_plugins_detail_gives_the_problem_sync_reports(home: Path, plugin: str
     entries = ({"name": "u", "source": NPM}, "gone", r.entry())
     plugin_source(home, "one", "a", entries=entries)
     plugin_source(home, "two", "a")
-    cfg = configure(home, "one", "two", one=[plugin], two=["a"] if plugin == "a" else [])
-    if plugin == "r":
-        clone = Clone.of(cfg.paths, "one", "r", InRepository(r.repo.as_uri(), None, r.older))
-        sources.sync_clone(clone)
-        write(clone.path / "README.md", "edited\n")
-    (problem,) = sync.sync(cfg, dry_run=True, now=WHEN).problems
+    cfg = configure(home, "one", "two", one=["u", "gone", "a", "r"], two=["a"])
+    clone = Clone.of(cfg.paths, "one", "r", InRepository(r.repo.as_uri(), None, r.older))
+    sources.sync_clone(clone)
+    write(clone.path / "README.md", "edited\n")
+    problems = [p.message for p in sync.sync(cfg, dry_run=True, now=WHEN).problems]
+    assert len(problems) == 4
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert app.status is not None
         assert [s.state for s in app.status.sources] == ["ok", "ok"]
-        await pilot.press("1", "down")
-        assert app._selected("skills") == f"one/plugin/{plugin}"
-        assert f"\n{problem.message}\n" in detail(app, "skills")
+        given = []
+        for plugin in ("a", "gone", "r", "u"):
+            await pilot.press("down")
+            assert app._selected("skills") == f"one/plugin/{plugin}"
+            (problem,) = (m for m in problems if f"\n{m}\n" in detail(app, "skills"))
+            assert repr(plugin) in problem
+            given.append(problem)
+        assert sorted(given) == sorted(problems)
 
     drive(scenario)
 
@@ -1053,23 +1039,6 @@ def test_sync_previews_plugin_commands(home: Path, standins: Standins) -> None:
     drive(scenario)
 
 
-def test_actions_belong_to_their_tabs(home: Path, tmp_path: Path) -> None:
-    machine(home, tmp_path)
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        assert tab(app) == "skills"
-        assert app.check_action("update", ()) is False
-        assert app.check_action("sync", ()) is True
-        await pilot.press("2")
-        assert app.check_action("update", ()) is True
-        assert app.check_action("fix", ()) is False
-        await pilot.press("u")  # `mine` is a path source
-        await settle(pilot)
-        assert not isinstance(app.screen, ActionScreen)
-
-    drive(scenario)
-
-
 def test_header_shows_the_version_and_manifest_and_stays_one_line(
     home: Path, tmp_path: Path
 ) -> None:
@@ -1081,13 +1050,6 @@ def test_header_shows_the_version_and_manifest_and_stays_one_line(
         await pilot.click(HeaderTitle)
         await pilot.pause()
         assert not app.query_one(FixedHeader).has_class("-tall")
-
-    drive(scenario)
-
-
-def test_header_says_when_there_is_no_manifest(home: Path) -> None:
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        assert app.sub_title == "~/.config/tack/tack.toml (no file yet)"
 
     drive(scenario)
 

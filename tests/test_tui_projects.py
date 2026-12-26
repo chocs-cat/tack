@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import DataTable, TextArea
+from textual.widgets._footer import FooterKey
 
 from tack import doctor
 from tack.config import Config
@@ -148,7 +149,7 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
         async with app.run_test(size=(160, 48)) as pilot:
             try:
                 while not (rows(app, "skills") and rows(app, "checks")):
-                    await pilot.pause()
+                    await pilot.pause(0.02)
                 assert {r[1] for r in rows(app, "checks")} == {"not-synced"}  # global ones only
                 await pilot.press("2")
                 assert rows(app, "sources")[0][0] == "mine"
@@ -158,7 +159,7 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
             finally:
                 go.set()
             while not rows(app, "projects"):
-                await pilot.pause()
+                await pilot.pause(0.02)
             assert rows(app, "projects") == [["~/Code/p", "1 error", OK, OK, OK]]
             assert summary(app) == (
                 "1 project, 1 needs attention; 1 clone of others' projects skipped"
@@ -169,7 +170,8 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
 
 
 def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
-    """One fix is refused, and stops no other."""
+    """One fix is refused, and stops no other. The project is itself a source
+    with `autocommit`, and nothing is committed there (DEC-40)."""
     p = repo(
         home / "Code" / "[p]",  # not markup
         {
@@ -180,8 +182,13 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
             ".agents/skills/s/SKILL.md": "another\n",
         },
     )
+    skill(p / "skills", "new")
     before = tree(p)
-    load(home, '[projects]\nroots = ["~/Code"]\n')
+    load(
+        home,
+        '[projects]\nroots = ["~/Code"]\n'
+        '[[source]]\nname = "p"\npath = "~/Code/[p]"\nautocommit = true\n',
+    )
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await pilot.press("4", "f")
@@ -198,6 +205,7 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
         assert "would move CLAUDE.md -> AGENTS.md" in shown
         assert "would write .claude/settings.json" in shown
         assert "refused: skills-dir: " in shown
+        assert "p: not auto-committed: ~/Code/[p] is the project being fixed" in shown
         await pilot.press("n")
         await settle(pilot)
         assert tree(p) == before
@@ -229,6 +237,10 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
     assert git(p, "log", "--format=%s").split() == ["init"]
 
 
+def footer(app: TackApp) -> set[str]:
+    return {key.description for key in app.query(FooterKey)}
+
+
 def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     here = repo(home / "here", {"sub/x": ""})
     repo(home / "Code" / "p", {MD: "x\n"})
@@ -236,8 +248,10 @@ def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) 
     manifest = home / ".config" / "tack" / "tack.toml"
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        assert app.sub_title == "~/.config/tack/tack.toml (no file yet)"
         await pilot.press("4")
         assert app.query_one("#invitation").display
+        assert "Choose folders" in footer(app)
         assert rows(app, "projects") == [["~/here", OK, OK, OK, OK]]
         for answer in ("n", "y"):
             await pilot.press("c")
@@ -253,6 +267,7 @@ def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) 
         assert tomllib.loads(manifest.read_text()) == {"projects": {"roots": ["~/Code"]}}
         assert not app.query_one("#invitation").display
         assert app.check_action("folders", ()) is False
+        assert "Choose folders" not in footer(app)
         assert [r[0] for r in rows(app, "projects")] == ["~/Code/p", "~/here"]
 
         manifest.write_text("nonsense = 1\n")
