@@ -10,6 +10,7 @@ from pathlib import Path
 
 from tack import git
 from tack.config import Config
+from tack.doctor.commands import command
 from tack.doctor.findings import Finding, Severity
 from tack.text import tilde
 
@@ -109,10 +110,12 @@ def check_global(cfg: Config) -> Iterator[Finding]:
             yield Finding(
                 "instructions-split",
                 "warn",
-                f"{tilde(lack.instructions)} doesn't exist, so {lack.name} gets none of the "
-                f"instructions in {tilde(have.instructions)}",
+                f"{lack.name} gets none of the instructions in {tilde(have.instructions)}: "
+                f"{tilde(lack.instructions)} doesn't exist; make it a link to that file, or "
+                "import it",
                 path=lack.instructions,
                 harness=lack.name,
+                area="instructions",
             )
             continue
         same = (
@@ -125,9 +128,11 @@ def check_global(cfg: Config) -> Iterator[Finding]:
             yield Finding(
                 "instructions-split",
                 "warn",
-                f"{tilde(fa)} ({a.name}) and {tilde(fb)} ({b.name}) differ and neither imports "
-                "the other: two copies that will drift",
+                f"{a.name} and {b.name} get different instructions: {tilde(fa)} and "
+                f"{tilde(fb)} differ, and neither imports the other; make one import or link "
+                "to the other",
                 path=fa,
+                area="instructions",
             )
 
 
@@ -141,13 +146,22 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
     def found(
         fid: str, severity: Severity, message: str, path: Path, fix: str | None = None
     ) -> Finding:
-        return Finding(fid, severity, message, path=path, project=project, fix=fix)
+        return Finding(
+            fid,
+            severity,
+            message,
+            path=path,
+            project=project,
+            fix=fix,
+            area="instructions",
+            command=command(cfg, "fix", project, fix) if fix else None,
+        )
 
     if (_text(claude_md) or "").strip() and not agents_md.exists():
         yield found(
             "agents-md-missing",
             "error",
-            f"{c_name} has instructions but there is no {a_name}: Codex gets none of them",
+            f"Codex gets no instructions: {c_name} has some, but there is no {a_name}",
             claude_md,
             "agents-md",
         )
@@ -155,7 +169,7 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
         yield found(
             "claude-md-no-import",
             "warn",
-            f"{c_name} doesn't import {a_name} (add `@{a_name}`): two copies that will drift",
+            f"Claude Code doesn't read {a_name}: {c_name} doesn't import it, so the two will drift",
             claude_md,
             "agents-md",
         )
@@ -166,7 +180,8 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
             yield found(
                 "instructions-untracked",
                 "warn",
-                f"{next(iter(tracked))} is committed but {untracked} isn't",
+                f"nobody else gets {untracked}: {next(iter(tracked))} is committed but "
+                f"{untracked} isn't; commit it",
                 project / untracked,
             )
     if (
@@ -178,8 +193,8 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
         yield found(
             "local-md-suppresses-agents",
             "error",
-            f"{LOCAL_MD} exists and nothing imports {a_name}, so Claude Code reads the "
-            f"personal file but not {a_name}",
+            f"Claude Code doesn't read {a_name}: {LOCAL_MD} takes its place, and nothing "
+            f"imports {a_name}",
             local_md,
             "agents-md",
         )

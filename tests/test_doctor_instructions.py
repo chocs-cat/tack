@@ -122,7 +122,7 @@ def test_instructions_untracked(home: Path) -> None:
     write(p / "CLAUDE.md", "@AGENTS.md\n")
     (f,) = instructions.check_project(load(home), p)
     assert f.id == "instructions-untracked"
-    assert f.message == "AGENTS.md is committed but CLAUDE.md isn't"
+    assert "AGENTS.md is committed but CLAUDE.md isn't" in f.message
     git(p, "add", "CLAUDE.md")
     assert project_ids(home, p) == []
 

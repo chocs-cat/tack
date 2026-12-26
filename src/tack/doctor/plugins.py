@@ -22,17 +22,17 @@ from collections.abc import Iterator, Mapping, Sequence
 
 from tack import agents, catalog, config, deploy, plugins, status
 from tack.config import Config, Harness
+from tack.doctor.commands import Remedies, explain
 from tack.doctor.findings import Finding
 from tack.doctor.plugin_skills import carried
 from tack.plugins import Plan, Selected
 from tack.text import tilde
 
-# What a plugin's state in a harness says, and what fixes it (DEC-5).
+# What a plugin's state in a harness says (DEC-5).
 _STATES = {
-    "missing": "isn't installed in {h}; `tack sync` installs it",
+    "missing": "isn't installed in {h}",
     "disabled": "is turned off in {h}; turn it on there, or limit its `harnesses` in the manifest",
-    "stale": "is out of date in {h}: the copy it loads predates its files; `tack sync` "
-    "refreshes it",
+    "stale": "is out of date in {h}: the copy it loads predates its files",
 }
 
 
@@ -51,9 +51,10 @@ def check(
     unreadable = _unreadable(plan, kept)
     kept |= set(unreadable)
     blocked = _blocked(plan)
+    remedies = Remedies(cfg)
     yield from _collisions(cfg, plan)
     for state in plan.sources:
-        yield from _source(state, unreadable, blocked)
+        yield from _source(state, unreadable, blocked, remedies)
     cells = {
         (p.name, p.source): p.harnesses
         for p in status.plugin_states(cfg, plan, record, inventories)
@@ -99,19 +100,27 @@ def check(
                     f"a marketplace named {plugins.NAME!r} from {where} isn't tack's, so tack "
                     f"can't {_deploy(stopped, h)}; remove or rename that marketplace",
                     harness=h,
+                    area="plugins",
                 )
         else:
             for sel, st in here:
                 if st in _STATES:
+                    message = f"plugin {sel.name!r} from {sel.source.name!r} "
+                    message += _STATES[st].format(h=h)
+                    command, by_hand = None, ""
+                    if st != "disabled":  # tack never turns one on
+                        command, by_hand = remedies.source(sel.source.name)
                     yield Finding(
                         "not-synced",
                         "warn",
-                        f"plugin {sel.name!r} from {sel.source.name!r} " + _STATES[st].format(h=h),
+                        explain(message, by_hand),
                         path=sel.clone.directory if sel.clone else sel.directory,
                         harness=h,
+                        area="plugins",
+                        command=command,
                     )
             if _involved(cfg, h, selected, record):
-                yield from _leftovers(h, inv, plan, record, kept)
+                yield from _leftovers(h, inv, plan, record, kept, remedies)
         yield from _others(cfg.harnesses[h], inv, plan, foreign=foreign)
         yield from twice
 
@@ -146,6 +155,7 @@ def _carried(
             f"twice; stop deploying {'it' if one else 'them'} there as a skill, or the plugin",
             path=sel.directory,
             harness=h,
+            area="plugins",
         )
 
 
@@ -157,11 +167,15 @@ def _collisions(cfg: Config, plan: Plan) -> Iterator[Finding]:
             f"plugin {name!r} is selected from sources {', '.join(srcs)} for "
             f"{', '.join(harnesses)}; tack deploys none of them -- deselect all but one",
             path=cfg.manifest,
+            area="plugins",
         )
 
 
 def _source(
-    state: plugins.SourceState, unreadable: Mapping[str, str], blocked: Mapping[str, str]
+    state: plugins.SourceState,
+    unreadable: Mapping[str, str],
+    blocked: Mapping[str, str],
+    remedies: Remedies,
 ) -> Iterator[Finding]:
     """A source's catalog: the names it lacks, the plugins tack can't deploy,
     or that it is broken, at the catalog file, or the root when there is none;
@@ -170,12 +184,18 @@ def _source(
     src = state.source.name
     where = catalog.find(state.root) or state.root
     if state.catalog_state == "broken":
+        message = (
+            f"source {src!r} has a broken plugin catalog, so tack leaves its plugins as they "
+            f"are: {state.error}"
+        )
+        command, by_hand = remedies.lacking(src, "the catalog has to be corrected in the source")
         yield Finding(
             "not-synced",
             "warn",
-            f"source {src!r} has a broken plugin catalog, so tack leaves its plugins as they "
-            f"are: {state.error}",
+            explain(message, by_hand),
             path=where,
+            area="plugins",
+            command=command,
         )
     if state.catalog_state == "no-catalog":
         lacks = "which has no plugin catalog"
@@ -183,12 +203,16 @@ def _source(
         lacks = "whose catalog has no such plugin"
     for name in state.missing:
         message = f"the manifest selects plugin {name!r} from {src!r}, {lacks}"
-        yield Finding("not-synced", "warn", message, path=where)
+        command, by_hand = remedies.lacking(
+            src, "take it out of the source's plugins in the manifest"
+        )
+        message = explain(message, by_hand)
+        yield Finding("not-synced", "warn", message, path=where, area="plugins", command=command)
     for sel in state.selected:
         it = f"plugin {sel.name!r} from {src!r}"
         path = where
         if why := plugins.undeployable(sel.plugin):
-            message = f"{it} {why}"
+            message = f"{it} {why}; take it out of the source's plugins in the manifest"
         elif sel.clone is not None and sel.name in blocked:
             message = (
                 f"{it} can't be brought to its commit, so tack leaves it as it is: "
@@ -196,11 +220,12 @@ def _source(
             )
             path = sel.clone.path
         elif sel.name in unreadable:
-            message = f"{it} can't be copied, so tack leaves it as it is: {unreadable[sel.name]}"
+            message = f"{it} can't be copied, so tack leaves it as it is: {unreadable[sel.name]}; "
+            message += "make its files readable in the source"
             path = sel.directory
         else:
             continue
-        yield Finding("not-synced", "warn", message, path=path)
+        yield Finding("not-synced", "warn", message, path=path, area="plugins")
 
 
 def _unavailable(h: str, inv: agents.Outcome, stopped: Sequence[Selected]) -> Finding:
@@ -212,7 +237,7 @@ def _unavailable(h: str, inv: agents.Outcome, stopped: Sequence[Selected]) -> Fi
             f"`{inv.command}` failed: {inv.error}; tack can't {_deploy(stopped, h)} "
             "until it succeeds"
         )
-    return Finding("not-synced", "warn", message, harness=h)
+    return Finding("not-synced", "warn", message, harness=h, area="plugins")
 
 
 def _blocked(plan: Plan) -> dict[str, str]:
@@ -253,7 +278,12 @@ def _involved(cfg: Config, h: str, selected: Sequence[Selected], record: deploy.
 
 
 def _leftovers(
-    h: str, inv: agents.Inventory, plan: Plan, record: deploy.Record, kept: set[str]
+    h: str,
+    inv: agents.Inventory,
+    plan: Plan,
+    record: deploy.Record,
+    kept: set[str],
+    remedies: Remedies,
 ) -> Iterator[Finding]:
     """tack's plugins there that step 4 would uninstall. Claude Code lists
     every install; Codex hides one whose catalog entry is gone, so there the
@@ -262,12 +292,22 @@ def _leftovers(
     if h == "codex":
         candidates.update(record.plugins.get(h, {}))
     for name in sorted(candidates - set(plan.plugins[h]) - kept):
+        # `sync` keeps what a source it holds selects, or was installed from.
+        came_from = [s.source.name for s in plan.sources if name in {p.name for p in s.selected}]
+        if was := record.plugins.get(h, {}).get(name):
+            came_from.append(was.source)
+        command, by_hand = remedies.leftover(*came_from)
         yield Finding(
             "not-synced",
             "warn",
-            f"{name}@{plugins.NAME} is installed in {h}, but the manifest doesn't deploy "
-            f"{name!r} there; `tack sync` uninstalls it",
+            explain(
+                f"{name}@{plugins.NAME} is installed in {h}, but the manifest doesn't deploy "
+                f"{name!r} there",
+                by_hand,
+            ),
             harness=h,
+            area="plugins",
+            command=command,
         )
 
 
@@ -304,6 +344,7 @@ def _others(
             f"both; uninstall {'it' if len(others) == 1 else 'them'}, or stop deploying "
             f"{name!r} there",
             harness=h,
+            area="plugins",
         )
     for p in theirs:
         if p.name in twins or p.marketplace in harness.ignore_marketplaces:
@@ -314,6 +355,7 @@ def _others(
             f"{p.id} is installed in {h} outside tack; select it from its source in the "
             f"manifest, or add {p.marketplace!r} to [harness.{h}] ignore_marketplaces",
             harness=h,
+            area="plugins",
         )
 
 

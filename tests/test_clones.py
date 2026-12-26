@@ -203,7 +203,7 @@ def test_a_clone_that_was_there_is_never_deleted(home: Path, tmp_path: Path) -> 
     ("state", "message"),
     [
         ("local changes", "tack's checkout at {} has local changes; discard or move them"),
-        ("in the way", "{} is in the way and isn't a git checkout"),
+        ("in the way", "{} is in the way and isn't a git checkout; move it away"),
     ],
 )
 @pytest.mark.parametrize("dry_run", [False, True])

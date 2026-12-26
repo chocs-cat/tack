@@ -243,7 +243,9 @@ def fix_command(shown: str) -> tuple[Path, list[str]]:
 
 def test_names_a_fix_command_for_a_path_with_a_space(home: Path) -> None:
     project = home / "my app"
-    f = Finding("agents-md-missing", "error", "x", project=project, fix="agents-md")
+    f = Finding(
+        "agents-md-missing", "error", "x", project=project, fix="agents-md", area="instructions"
+    )
     assert fix_command(render.finding_detail(f).plain) == (project, ["agents-md"])
 
 

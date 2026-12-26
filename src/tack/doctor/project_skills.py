@@ -12,7 +12,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from tack.config import Config
+from tack.doctor.commands import command
 from tack.doctor.findings import Finding
+from tack.text import plural
 
 CODEX_UNREAD = ".codex/skills"  # a plausible guess Codex doesn't read
 
@@ -38,13 +40,25 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
 
     def found(fid: str, message: str, path: Path, *, error: bool) -> Finding:
         severity = "error" if error else "warn"
-        return Finding(fid, severity, message, path=path, project=project, fix="skills-dir")
+        return Finding(
+            fid,
+            severity,
+            message,
+            path=path,
+            project=project,
+            fix="skills-dir",
+            area="skills",
+            command=command(cfg, "fix", project, "skills-dir"),
+        )
+
+    def unseen(agent: str, names: list[str], where: str) -> str:
+        return f"{agent} can't see {plural(len(names), 'skill')} in {where}: {', '.join(names)}"
 
     codex_skills = _skills(codex_dir)
     if codex_skills and not _same_dir(codex_dir, agents_dir):
         yield found(
             "codex-skills-dir",
-            f"Codex doesn't read {CODEX_UNREAD}; skills there: {', '.join(sorted(codex_skills))}",
+            unseen("Codex", sorted(codex_skills), f"{CODEX_UNREAD}, which it doesn't read"),
             codex_dir,
             error=True,
         )
@@ -55,16 +69,14 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     if only := sorted(set(claude_skills) - set(agents_skills)):
         yield found(
             "claude-only-skills",
-            f"Codex can't see skills in {claude_rel} that aren't in {agents_rel}: "
-            + ", ".join(only),
+            unseen("Codex", only, f"{claude_rel} that {agents_rel} doesn't have"),
             claude_dir,
             error=True,
         )
     if only := sorted(set(agents_skills) - set(claude_skills)):
         yield found(
             "codex-only-skills",
-            f"Claude Code can't see skills in {agents_rel} that aren't in {claude_rel}: "
-            + ", ".join(only),
+            unseen("Claude Code", only, f"{agents_rel} that {claude_rel} doesn't have"),
             agents_dir,
             error=True,
         )
@@ -74,8 +86,8 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     if copies and not claude_dir.is_symlink() and not agents_dir.is_symlink():
         yield found(
             "duplicate-skill-copies",
-            f"{claude_rel} and {agents_rel} are separate directories with copies of "
-            f"{', '.join(copies)}; make {claude_rel} a symlink to {agents_rel}",
+            f"Claude Code and Codex load separate copies of {plural(len(copies), 'skill')}, in "
+            f"{claude_rel} and {agents_rel}, which will drift: {', '.join(copies)}",
             claude_dir,
             error=False,
         )

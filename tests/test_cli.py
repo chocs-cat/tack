@@ -71,12 +71,13 @@ def test_doctor_json(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
         {
             "id": "agents-md-missing",
             "severity": "error",
-            "message": "CLAUDE.md has instructions but there is no AGENTS.md: "
-            "Codex gets none of them",
+            "message": "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md",
             "path": str(machine / "Code" / "bad" / "CLAUDE.md"),
             "harness": None,
             "project": str(machine / "Code" / "bad"),
             "fix": "agents-md",
+            "area": "instructions",
+            "command": ["tack", "fix", str(machine / "Code" / "bad"), "agents-md"],
         }
     ]
 
@@ -91,7 +92,7 @@ def test_doctor_text(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
         "  error  agents-md-missing  CLAUDE.md  (fix: agents-md)",
         "         "
         + " " * len("agents-md-missing")
-        + "  CLAUDE.md has instructions but there is no AGENTS.md: Codex gets none of them",
+        + "  Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md",
         "",
         "1 error -- checked 2 harnesses, 2 projects",
     ]

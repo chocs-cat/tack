@@ -6,19 +6,22 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
-from tack import deploy, sources
+from tack import commit, deploy, sources
 from tack.config import Config, Harness
-from tack.deploy import Plan, Record, Selected
-from tack.doctor.findings import Finding
+from tack.deploy import Plan, Record, Selected, State
+from tack.doctor.commands import Remedies, explain, shown
+from tack.doctor.findings import Command, Finding
 from tack.text import tilde
 
 
 def check(cfg: Config) -> Iterator[Finding]:
     plan = deploy.plan(cfg)
-    yield from _deployments(cfg, plan, deploy.load_record(cfg.paths))
-    yield from _sources(cfg, plan)
+    remedies = Remedies(cfg)
+    yield from _deployments(cfg, plan, deploy.load_record(cfg.paths), remedies)
+    yield from _sources(cfg, plan, remedies)
     for name, (harnesses, srcs) in plan.collisions.items():
         yield Finding(
             "name-collision",
@@ -26,11 +29,13 @@ def check(cfg: Config) -> Iterator[Finding]:
             f"skill {name!r} is selected from sources {', '.join(srcs)} for "
             f"{', '.join(harnesses)}; tack deploys none of them -- deselect all but one",
             path=cfg.manifest,
+            area="skills",
         )
     for state in plan.sources:
         for sel in state.selected:
             if sel.path.is_dir() and (problem := skill_problem(sel.path)):
-                yield Finding("bad-skill", "warn", problem, path=sel.path)
+                message = f"agents may not load skill {sel.name!r}: {problem}"
+                yield Finding("bad-skill", "warn", message, path=sel.path, area="skills")
         if state.present and state.source.path is not None:
             uncommitted, unpushed = sources.edits(state.source, cfg.paths)
             parts = []
@@ -39,85 +44,167 @@ def check(cfg: Config) -> Iterator[Finding]:
             if unpushed:
                 parts.append(f"unpushed commits touching {', '.join(unpushed)}")
             if parts:
+                settled = commit.settles(state.source, cfg.paths)
+                verbs = [v for v, names in (("commit", uncommitted), ("push", unpushed)) if names]
+                by_hand = "" if settled else f"{' and '.join(verbs)} them when they are ready"
                 yield Finding(
                     "dirty-source",
                     "info",
-                    f"source {state.source.name!r} has {'; '.join(parts)}",
+                    explain(f"source {state.source.name!r} has {'; '.join(parts)}", by_hand),
                     path=state.root,
+                    area="sources",
+                    command=remedies.sync if settled else None,
                 )
 
 
-def _deployments(cfg: Config, plan: Plan, record: Record) -> Iterator[Finding]:
+def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) -> Iterator[Finding]:
     for h in cfg.harnesses.values():
         want = plan.links[h.name]
+        collided = {n for n, (hs, _) in plan.collisions.items() if h.name in hs}
         try:
             entries = sorted(os.scandir(h.skills_dir), key=lambda e: e.name)
         except OSError:
             entries = []
         names = [e.name for e in entries if not h.ignores(e.name)]
         for name in names:
-            if found := _entry(cfg, h, h.skills_dir / name, want.get(name), record):
+            entry = _Entry(cfg, h, h.skills_dir / name, want.get(name), name in collided)
+            if found := entry.finding(record, remedies):
                 yield found
         for name in sorted(set(want) - set(names)):
             sel = want[name]
+            command, by_hand = _deploys(sel, remedies)
+            if h.ignores(name):  # as `sync` refuses it
+                command = None
+                by_hand = (
+                    f"it is in {h.name}'s ignore list: take it out of the list, or stop "
+                    "deploying it there"
+                )
             yield Finding(
                 "not-synced",
                 "warn",
-                f"missing; the manifest deploys {name!r} from {sel.source.name} "
-                f"({tilde(sel.path)})",
+                explain(
+                    f"{h.name} can't see skill {name!r}, which the manifest deploys from "
+                    f"{sel.source.name} ({tilde(sel.path)}): it isn't linked there",
+                    by_hand,
+                ),
                 path=h.skills_dir / name,
                 harness=h.name,
+                area="skills",
+                command=command,
             )
 
 
-def _entry(
-    cfg: Config, h: Harness, entry: Path, sel: Selected | None, record: Record
-) -> Finding | None:
-    """The finding, if any, for one entry in a harness skills dir; `sel` is what
-    the manifest deploys under that name."""
-    if entry.is_symlink() and not entry.exists():
-        target = tilde(deploy.link_target(entry))
-        return Finding("dangling-link", "error", f"links to {target}, which is gone", entry, h.name)
-    st = deploy.state(entry, sel, cfg, record)
-    if st == "ok":
-        return None
-    here = f"links to {tilde(deploy.link_target(entry))}" if entry.is_symlink() else ""
-    if not here:
-        here = f"a real {'directory' if entry.is_dir() else 'file'}"
-    if st == "foreign":
-        fid, msg = "unmanaged-skill", f"{here}, outside tack"
-    elif st == "owned":
-        fid = "not-synced"
-        msg = (
-            f"{here}, a tack link the manifest no longer deploys to {h.name}; "
-            "`tack sync` removes it"
+def _deploys(sel: Selected, remedies: Remedies) -> tuple[Command | None, str]:
+    """What links a selected skill."""
+    if sel.path.is_dir():
+        return remedies.source(sel.source.name)
+    return remedies.lacking(sel.source.name, f"source {sel.source.name!r} doesn't have it")
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One entry in a harness skills dir; `sel` is what the manifest deploys
+    under that name, and `collided` whether two sources do."""
+
+    cfg: Config
+    h: Harness
+    path: Path
+    sel: Selected | None
+    collided: bool
+
+    def finding(self, record: Record, remedies: Remedies) -> Finding | None:
+        link = self.path.is_symlink()
+        gone = link and not self.path.exists()
+        st = deploy.state(self.path, self.sel, self.cfg, record)
+        if st == "ok" and not gone:
+            return None
+        if link:
+            what = f"a link to {tilde(deploy.link_target(self.path))}"
+        else:
+            what = f"a real {'directory' if self.path.is_dir() else 'file'}"
+        command, by_hand = self._fix(st, gone, remedies)
+        name, h = self.path.name, self.h.name
+        if gone:
+            fid = "dangling-link"
+            message = f"{h} can't load skill {name!r}: it is {what}, which is gone"
+        elif st == "foreign":
+            fid = "unmanaged-skill"
+            message = f"{h} has skill {name!r} from outside tack ({what})"
+        elif self.sel is None:
+            fid = "not-synced"
+            message = (
+                f"{h} still has skill {name!r} ({what}), which the manifest no longer deploys there"
+            )
+        else:
+            fid = "not-synced"
+            message = (
+                f"{h} has another skill {name!r} ({what}) than the one the manifest deploys "
+                f"from {self.sel.source.name} ({tilde(self.sel.path)})"
+            )
+        return Finding(
+            fid,
+            "error" if gone else "warn",
+            explain(message, by_hand),
+            path=self.path,
+            harness=h,
+            area="skills",
+            command=command,
         )
-    else:
-        assert sel is not None
-        fix = "`tack sync` fixes it" if st == "stale" else "`tack sync --adopt` replaces it"
-        fid = "not-synced"
-        msg = f"{here}; the manifest deploys it from {sel.source.name} ({tilde(sel.path)}); {fix}"
-    return Finding(fid, "warn", msg, path=entry, harness=h.name)
+
+    def _fix(self, st: State, gone: bool, remedies: Remedies) -> tuple[Command | None, str]:
+        """What makes the finding go away, as `sync` treats an entry in this state."""
+        if self.sel is not None:
+            if st == "conflict":
+                adopt = shown(self.cfg, "sync", "--adopt")
+                return None, f"{adopt} replaces it, moving a real directory aside"
+            return _deploys(self.sel, remedies)
+        if st == "foreign":
+            if gone:
+                return None, "remove the link"
+            return None, (
+                f"move it into a source, or add it to [harness.{self.h.name}] ignore to keep it"
+            )
+        if self.collided:
+            return None, "deselect it from all sources but one"
+        return remedies.leftover_link(deploy.link_target(self.path))
 
 
-def _sources(cfg: Config, plan: Plan) -> Iterator[Finding]:
+def _sources(cfg: Config, plan: Plan, remedies: Remedies) -> Iterator[Finding]:
     for state in plan.sources:
         src = state.source
         if not state.present:
             skills_dir = sources.skills_dir(src, cfg.paths)
             if src.git is not None and not state.root.exists():
-                why = "is not checked out yet; `tack sync` fetches it"
-            elif not state.root.is_dir():  # a file there too, as `text.source_note` says (#43)
-                why = f"has no directory at {tilde(state.root)}"
+                why = "is not checked out yet"
+                command, by_hand = remedies.source(src.name)
             else:
-                why = f"has no skills directory at {tilde(skills_dir)}"
-            yield Finding("not-synced", "warn", f"source {src.name!r} {why}", path=state.root)
-        for name in state.missing:
+                command, by_hand = remedies.lacking(src.name, "put it back, or remove the source")
+                if not state.root.is_dir():  # a file there too, as `text.source_note` says (#43)
+                    why = f"has no directory at {tilde(state.root)}"
+                else:
+                    why = f"has no skills directory at {tilde(skills_dir)}"
             yield Finding(
                 "not-synced",
                 "warn",
-                f"the manifest selects {name!r} from {src.name!r}, which has no such skill",
+                explain(f"source {src.name!r} {why}, so tack can't deploy from it", by_hand),
+                path=state.root,
+                area="sources",
+                command=command,
+            )
+        for name in state.missing:
+            command, by_hand = remedies.lacking(
+                src.name, "take it out of the source's skills in the manifest"
+            )
+            yield Finding(
+                "not-synced",
+                "warn",
+                explain(
+                    f"the manifest selects {name!r} from {src.name!r}, which has no such skill",
+                    by_hand,
+                ),
                 path=sources.skills_dir(src, cfg.paths) / name,
+                area="skills",
+                command=command,
             )
 
 

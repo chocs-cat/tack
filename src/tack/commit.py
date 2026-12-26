@@ -47,6 +47,16 @@ def autocommit(cfg: Config, *, dry_run: bool = False, fixing: Path | None = None
     return result
 
 
+def settles(src: Source, paths: Paths) -> bool:
+    """Whether auto-commit would leave no pending edit in `src`: it commits
+    there now, and pushes, or has no upstream to be ahead of."""
+    where = sources.work_tree(src, paths)
+    if not src.autocommit or disabled() or where is None or _busy(where[0]):
+        return False
+    upstream = git.run(where[0], "rev-parse", "--verify", "--quiet", "@{upstream}")
+    return src.autopush or upstream.returncode != 0
+
+
 def _source(src: Source, paths: Paths, result: Result, fixed: Path | None) -> None:
     d = sources.skills_dir(src, paths)
     if not d.is_dir():
