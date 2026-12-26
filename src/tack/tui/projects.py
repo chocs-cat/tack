@@ -18,10 +18,7 @@ from tack.text import plural, tilde
 from tack.tui.render import SEVERITY_STYLE
 
 AREAS: tuple[Area, ...] = ("instructions", "skills", "hooks", "plugins")
-SCOPE = (
-    "The repository you are in, and those in the folders you choose. "
-    "tack checks them, and changes one only when you ask."
-)
+SCOPE = "Project instructions conformity audit (project extensions are not managed by tack)."
 # The columns' padding, a cell each side, and the table's scrollbar.
 FRAME = 2 * (1 + len(AREAS)) + 2
 ROOM = 20  # what a path gets before the states are shortened for it
