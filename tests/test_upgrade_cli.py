@@ -30,7 +30,7 @@ def upgrade(capfd: pytest.CaptureFixture[str], *flags: str) -> tuple[int, dict, 
         ("homebrew", ["brew update", "brew upgrade chocs-cat/tap/tack"]),
         ("uv", ["uv tool upgrade tack-agents"]),
         ("pipx", ["pipx upgrade tack-agents"]),
-        ("pip", ["python -P -m pip install --upgrade tack-agents"]),
+        ("pip", ["python -P -m pip install --upgrade --no-user tack-agents"]),
     ],
 )
 def test_upgrades(
@@ -211,6 +211,14 @@ def test_it_reads_no_manifest_and_does_nothing_else(
     assert upgrade(capfd)[1]["action"] == "upgraded"
 
 
+def test_without_a_state_directory(
+    uv: layouts.Layout, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There is nowhere to keep the version found, which is no reason to fail."""
+    monkeypatch.setenv("TACK_STATE", "~no-such-user/state")
+    assert upgrade(capfd)[1]["action"] == "upgraded"
+
+
 @pytest.mark.parametrize("route", ["pip", "pipx"])
 def test_code_in_the_current_folder_isnt_imported(
     machine: Machine,
@@ -222,7 +230,7 @@ def test_code_in_the_current_folder_isnt_imported(
     """`python -m pip` would run a `pip` there. pipx up to 1.8 runs just that,
     and on Python 3.10 PYTHONSAFEPATH means nothing: its stub does without it."""
     if route == "pip":
-        at = layouts.environment(machine.top / "venv", "pip")
+        at = layouts.pip(machine.top)
     else:
         at = layouts.layout("pipx", machine)
         stub = f'unset PYTHONSAFEPATH\n"{at.python}" -m pip install || exit 1'
@@ -247,36 +255,16 @@ def test_code_in_the_current_folder_isnt_imported(
     assert (code, result["action"], result["via"]) == (0, "upgraded", route)
 
 
-def test_a_real_python_running_another_environments_tack(machine: Machine) -> None:
-    ours, other = (layouts.environment(machine.top / name, "pip") for name in ("a", "b"))
-    layouts.really_installed(ours)
-    layouts.really_installed(other)
-    code = "from tack import selfupgrade; i = selfupgrade.detect(); print(i.via, i.reason)"
-
-    def detected(**env: str) -> str:
-        return subprocess.run(
-            [other.python, "-c", code],
-            capture_output=True,
-            text=True,
-            check=True,
-            env={**os.environ, **env},
-        ).stdout
-
-    assert detected().startswith("pip")
-    seen = detected(PYTHONPATH=str(ours.package.parent))
-    assert seen.startswith("None")
-    assert str(ours.package.parent) in seen
-
-
 INTERRUPTED = """
 import json, os, signal, sys
-from tack import cli, selfupgrade
+from catkit_py import selfupgrade
+from tack import cli
 # A shell ignores it in what it runs in the background, such as these tests.
 signal.signal(signal.SIGINT, signal.default_int_handler)
 os.environ["GROUP"] = str(os.getpgrp())  # what Ctrl-C reaches
 install = json.loads(sys.argv[1])
-selfupgrade.detect = lambda: selfupgrade.Install(**install)
-selfupgrade.latest = lambda install: sys.argv[2]
+selfupgrade.detect = lambda tool: selfupgrade.Install(**install)
+selfupgrade.latest = lambda tool, install: sys.argv[2]
 sys.exit(cli.main(["upgrade", "--json"]))
 """
 
@@ -328,8 +316,9 @@ def test_ctrl_c_while_an_installer_runs(
 
 DRIVER = f"""
 import sys
-from tack import cli, selfupgrade
-selfupgrade._fetch = lambda url: '  url "https://x/tack_agents-{NEW}.tar.gz"'
+from catkit_py import selfupgrade
+from tack import cli
+selfupgrade.latest = lambda tool, install: "{NEW}"
 sys.exit(cli.main(["upgrade", "--json"]))
 """
 

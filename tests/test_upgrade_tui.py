@@ -14,14 +14,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from catkit_py import selfupgrade
+from catkit_py.selfupgrade import Install, UpgradeResult
 from textual.pilot import Pilot
 from textual.widgets import Switch
 
-from tack import __version__, cli, deploy, notice, outdated, selfupgrade, sync, tui
+from tack import __version__, cli, deploy, outdated, sync, tui, upgrade
 from tack.tui.app import TackApp
 from tack.tui.dialogs import ActionScreen
 from tack.tui.upgrade import UpgradeScreen
 from tests import install_layouts as layouts
+from tests.conftest import start_looks_with
 from tests.helpers import load, skill, write
 from tests.install_layouts import NEW, Machine
 from tests.test_settings_tui import open_settings
@@ -65,7 +68,7 @@ async def upgrade_screen(app: TackApp, pilot: Pilot[None]) -> UpgradeScreen:
 
 def test_a_kept_version_and_the_setting(home: Path, uv: layouts.Layout, looks: list[bool]) -> None:
     """Shown at start without another look, and it follows the setting at once."""
-    notice.keep(uv.detect(), NEW)
+    upgrade.notices().keep(uv.install, NEW)
 
     async def switch(app: TackApp, pilot: Pilot[None], on: bool) -> None:
         screen = await open_settings(app, pilot)
@@ -102,12 +105,12 @@ def test_a_look_that_ends_while_it_is_open(
         started.append(subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE))
         return started[-1]
 
-    monkeypatch.setattr(notice, "start_look", start)
+    start_looks_with(monkeypatch, start)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
         assert app.title == f"tack {__version__}"
-        notice._write(uv.detect(), notice.LATEST, NEW)
+        upgrade.notices().keep(uv.install, NEW)
         started[0].communicate()  # it ends
         await until(pilot, lambda: NEW in app.title)
 
@@ -119,7 +122,7 @@ def test_a_look_that_ends_while_it_is_open(
 def test_no_notice(home: Path, uv: layouts.Layout, looks: list[bool], manifest: str) -> None:
     """Turned off, or with a manifest that can't say."""
     write(home / ".config/tack/tack.toml", manifest)
-    notice._write(uv.detect(), notice.LATEST, NEW)
+    upgrade.notices().keep(uv.install, NEW)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
@@ -164,7 +167,7 @@ def test_an_upgrade(
     run_app(scenario)
     assert apps[0].restart == [str(link)]
     assert machine.runs == ["uv tool upgrade tack-agents"]
-    assert notice.news(uv.detect()) == NEW
+    assert upgrade.notices().news(uv.install) == NEW
 
 
 def test_cancelled_and_failed_upgrades(
@@ -213,7 +216,7 @@ def test_nothing_to_run(
     """The dialog says what `tack upgrade` says."""
     use(uv, None if why == "no answer" else __version__)
     if why == "unsupported":
-        monkeypatch.setattr(selfupgrade, "detect", lambda: selfupgrade.Install(None, "it's odd"))
+        monkeypatch.setattr(selfupgrade, "detect", lambda tool: Install(None, "it's odd"))
     cli.main(["upgrade"])
     said = "".join(capsys.readouterr()).removeprefix("tack: ").strip()
 
@@ -255,7 +258,7 @@ def test_the_installer_waits(
     order: list[str] = []
     run = selfupgrade.run
 
-    def ran(*args: Any, **kwargs: Any) -> selfupgrade.UpgradeResult:
+    def ran(*args: Any, **kwargs: Any) -> UpgradeResult:
         order.append("done waiting" if gate.is_set() else "too early")
         return run(*args, **kwargs)
 
@@ -297,7 +300,7 @@ def test_each_route_starts_the_new_tack(
     """By the command it was started with, so its plugin's keeper stays the same;
     by the installed one where that is gone, or is still an old copy's."""
     at = layouts.layout(route, machine)
-    install = at.detect()
+    install = at.install
     (machine.top / "version").write_text(NEW)
     link = machine.top / "started/tack"
     machine.installed(link)
@@ -316,7 +319,7 @@ def test_started_as_a_module(machine: Machine) -> None:
     at = layouts.layout("pip", machine)
     (machine.top / "version").write_text(NEW)
     python = str(at.python)
-    command = selfupgrade.restart_command(at.detect(), [python, "-m", "tack"], NEW)
+    command = selfupgrade.restart_command(at.install, [python, "-m", "tack"], NEW)
     assert command == [python, "-P", "-m", "tack"]
 
 
@@ -338,7 +341,8 @@ def test_a_restart_that_cant_start(
 
 TACK = f"""
 import contextlib, os, sys
-from tack import cli, selfupgrade
+from catkit_py import selfupgrade
+from tack import cli
 from tack.tui.app import TackApp
 
 late = []  # what is first imported once the old files are gone
@@ -372,7 +376,7 @@ async def pilot(p):
 
 NEW = "{NEW}"
 cli._terminal = lambda *streams: True
-selfupgrade._fetch = lambda url: '  url "https://x/tack_agents-{NEW}.tar.gz"'
+selfupgrade.latest = lambda tool, install: NEW
 selfupgrade.run, os.execv = run, execv
 real = TackApp.run
 TackApp.run = lambda self: real(self, headless=True, auto_pilot=pilot)
@@ -402,8 +406,7 @@ def test_a_real_restart_after_homebrew_deleted_the_old_one(machine: Machine) -> 
         f'mkdir -p "{opt.parent}"\ncp "{new}" "{opt}"',
     )
     write(machine.top / "project/conf/tack.toml", "[plugin]\noffer = false\n")
-    brewed = at.detect()
-    notice.keep(brewed, NEW)
+    upgrade.notices().keep(at.install, NEW)
     done = subprocess.run(
         [at.python, "-P", script],
         env={**os.environ, "TACK_CONFIG": "conf"},

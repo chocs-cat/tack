@@ -3,6 +3,7 @@ that turns both off (design.md *Upgrading tack*)."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -11,15 +12,18 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import catkit_py
 import pytest
+from catkit_py import selfupgrade
 
-from tack import __version__, cli, config, notice, selfupgrade
+from tack import __version__, cli, config, upgrade
 from tack.config import ConfigError
 from tests import install_layouts as layouts
 from tests.helpers import load, write
 from tests.install_layouts import NEW, Machine
 
-DAY = 24 * 3600
+HOUR = 3600
+DAY = 24 * HOUR
 Term = Callable[..., tuple[int, str, str]]
 
 
@@ -40,13 +44,13 @@ def term(
 
 
 @pytest.fixture
-def later(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
-    """Moves a clock that otherwise stands still."""
-    at = [1_000_000.0]
-    monkeypatch.setattr(notice, "_now", lambda: at[0])
+def later(home: Path) -> Callable[[float], None]:
+    """Has the day's look and line happen that much earlier."""
 
     def _later(seconds: float) -> None:
-        at[0] += seconds
+        for name in ("looked", "said"):
+            for file in (home / ".local/state/tack/releases").glob(f"*/{name}"):
+                file.write_text(f"{float(file.read_text()) - seconds}\n")
 
     return _later
 
@@ -61,23 +65,23 @@ def test_one_look_and_one_line_a_day(
     assert (quiet[0], quiet[2]) == (0, "")
     assert term() == quiet
     assert len(looks) == 1
-    notice._write(uv.detect(), notice.LATEST, NEW)  # as that look does
+    upgrade.notices().keep(uv.install, NEW)  # as that look does
 
     code, out, err = term()
     assert (code, out) == quiet[:2]
     assert err.count("\n") == 1
     assert all(word in err for word in (NEW, __version__, "`tack upgrade`"))
     assert term() == quiet
-    later(DAY - 1)
+    later(DAY - HOUR)
     assert term() == quiet
     assert len(looks) == 1
-    later(1)
+    later(HOUR)
     assert NEW in term()[2]
     assert len(looks) == 2
 
 
 def test_the_exit_code_stays_the_commands(term: Term, uv: layouts.Layout) -> None:
-    notice.keep(uv.detect(), NEW)
+    upgrade.notices().keep(uv.install, NEW)
     code, _, err = term("config", "get", "nonsense")
     assert code == 2
     assert "nonsense" in err
@@ -86,7 +90,7 @@ def test_the_exit_code_stays_the_commands(term: Term, uv: layouts.Layout) -> Non
 
 @pytest.mark.parametrize("found", [__version__, "0.1.0", "99.1.0rc1", "\x1b[31m99", "9" * 5000])
 def test_nothing_newer_was_found(term: Term, uv: layouts.Layout, found: str) -> None:
-    notice.keep(uv.detect(), found)
+    upgrade.notices().keep(uv.install, found)
     assert term()[2] == ""
 
 
@@ -113,13 +117,15 @@ def test_silence(
     term: Term,
     uv: layouts.Layout,
     looks: list[bool],
+    later: Callable[[float], None],
     manifest: str,
     argv: tuple[str, ...],
     piped: str,
     code: int,
 ) -> None:
     write(home / ".config/tack/tack.toml", manifest)
-    notice._write(uv.detect(), notice.LATEST, NEW)  # and a look is due
+    upgrade.notices().keep(uv.install, NEW)
+    later(DAY)  # a look is due
     result = term(*argv, piped=piped)
     assert result[0] == code
     assert "is out" not in result[1] + result[2]
@@ -128,7 +134,7 @@ def test_silence(
 
 def test_an_install_it_cant_upgrade_never_looks(term: Term, looks: list[bool]) -> None:
     """An editable one, which the tests themselves run on."""
-    assert selfupgrade.detect().via is None
+    assert selfupgrade.detect(upgrade.TOOL).via is None
     assert term()[::2] == (0, "")
     assert looks == []
 
@@ -147,48 +153,26 @@ def test_tack_upgrade_keeps_what_it_finds(
     assert looks == []
 
 
-def test_a_failed_look_keeps_what_was_found(
-    uv: layouts.Layout, use: Callable[..., None], machine: Machine
+def test_what_an_earlier_tack_kept(
+    home: Path, term: Term, uv: layouts.Layout, looks: list[bool], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    notice.look()
-    assert notice.news(uv.detect()) == NEW
-    use(uv, None)
-    notice.look()
-    assert notice.news(uv.detect()) == NEW
+    """The folder and files of tack 0.10.1, for one install."""
+    install = dataclasses.replace(uv.install, place="/home/u/.local/share/uv/tools/tack-agents")
+    monkeypatch.setattr(selfupgrade, "detect", lambda tool: install)
+    kept = home / ".local/state/tack/releases/ea8ca1458b3c9c06"
+    write(kept / "latest", f"{NEW}\n")
+    write(kept / "looked", f"{time.time()}\n")
+    assert NEW in term()[2]
+    assert looks == []
 
 
-def test_each_install_has_its_own(machine: Machine, uv: layouts.Layout, looks: list[bool]) -> None:
-    notice.keep(uv.detect(), NEW)
-    brewed = layouts.homebrew(machine.top)
-    assert notice.news(brewed.detect()) is None
-    notice.look_if_due(brewed.detect())
-    assert len(looks) == 1
-
-    notice.keep(brewed.detect(), NEW)
-    brewed.prefix.parent.rename(machine.top / f"Cellar/tack/{NEW}")
-    upgraded = layouts.Layout(machine.top / f"Cellar/tack/{NEW}/libexec")
-    assert notice.news(upgraded.detect()) == NEW
-
-
-@pytest.mark.parametrize("broken", ["damaged", "a folder", "unwritable"])
-def test_files_it_cant_use(
-    home: Path, term: Term, uv: layouts.Layout, looks: list[bool], broken: str
+def test_a_state_directory_it_cant_use(
+    home: Path, term: Term, uv: layouts.Layout, looks: list[bool]
 ) -> None:
-    notice.keep(uv.detect(), NEW)
-    folder = notice.folder(uv.detect())
-    if broken == "unwritable":
-        shutil.rmtree(home / ".local/state")
-        write(home / ".local/state")
-    for name in (notice.LATEST, notice.LOOKED, notice.SAID):
-        if broken == "damaged":
-            (folder / name).write_bytes(b"\xff\x00nan")
-        elif broken == "a folder":
-            (folder / name).unlink(missing_ok=True)
-            (folder / name).mkdir()
-    for _ in range(2):
-        assert term()[::2] == (0, "")
-    # What it can't note, it doesn't do: it would come back at every command.
-    assert len(looks) == (1 if broken == "damaged" else 0)
+    """What it can't note, it doesn't do: it would come back at every command."""
+    write(home / ".local/state")
+    assert term()[::2] == (0, "")
+    assert looks == []
 
 
 # --- the process that looks -----------------------------------------------------
@@ -210,16 +194,18 @@ def until(done: Callable[[], bool]) -> None:
 
 def test_the_real_look(machine: Machine, home: Path) -> None:
     """Started by a command of an installed tack, in a cloned project whose files
-    have the names of modules, with a relative state directory. The answer from
-    PyPI is held back until the command has ended."""
+    have the names of modules, with a relative state directory. The answer is held
+    back until the command has ended."""
     at = layouts.uv_tool(machine.top)
     layouts.really_installed(at)
     held, trace = machine.top / "held", machine.top / "trace"
     os.mkfifo(held)
-    with (at.package / "selfupgrade.py").open("a") as code:
-        code.write(f"\n\ndef _fetch(url):\n    return open({str(held)!r}).read()\n")
+    ours = at.package.parent / "catkit_py"  # found before the one tack depends on
+    shutil.copytree(Path(catkit_py.__file__).parent, ours)
+    with (ours / "selfupgrade.py").open("a") as code:
+        code.write(f"\n\ndef latest(tool, install):\n    return open({str(held)!r}).read()\n")
     project = machine.top / "project"
-    for planted in ("tack", "json", "signal"):
+    for planted in ("tack", "catkit_py", "json", "signal"):
         write(project / f"{planted}.py", f"open({str(trace)!r}, 'w')\n")
     env = {**os.environ, "TACK_STATE": "state"}
 
@@ -230,13 +216,13 @@ def test_the_real_look(machine: Machine, home: Path) -> None:
             fd = os.open(held, os.O_WRONLY | os.O_NONBLOCK)
         except OSError:  # the look isn't reading it yet
             return False
-        os.write(fd, f'{{"releases": {{"{NEW}": [{{}}]}}}}'.encode())
+        os.write(fd, NEW.encode())
         os.close(fd)
         return True
 
     until(answer)
-    until(lambda: any((project / "state/releases").glob(f"*/{notice.LATEST}")))
-    found = list((project / "state/releases").glob(f"*/{notice.LATEST}"))
+    until(lambda: any((project / "state/releases").glob("*/latest")))
+    found = list((project / "state/releases").glob("*/latest"))
     assert found[0].read_text() == f"{NEW}\n"
     assert not trace.exists()
 

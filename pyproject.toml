@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "John Foland", email = "john@johnfoland.net" }]
 requires-python = ">=3.11"
 dependencies = [
+    "catkit-py>=0.1,<0.2",
     "textual>=8.2.8",
 ]
 keywords = ["claude", "codex", "agents", "skills", "cli"]
