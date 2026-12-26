@@ -1142,13 +1142,18 @@ tack does there, and shows from the other how many things need attention:
     uncommitted or unpushed, with the changes and their diff.
   - **Checks** — `doctor`'s global findings.
 - **Projects**, checked by tack and changed only when you ask: one row per
-  [project tack covers](#per-project), those with problems first, with its
-  state for instructions, skills, hooks and plugins. A project's detail gives
-  its findings and what fixing it would do. With no `projects.roots` set, the
-  view invites you to choose the folders that hold your projects, and saves
-  them as Settings does.
+  [project tack covers](#per-project), those that need attention first, with its
+  state for instructions, skills, hooks and plugins. A project needs attention
+  when it has an error or a warning, the findings `doctor` exits `1` for; an
+  info finding is shown but doesn't count. A project's detail gives its findings
+  and what fixing it would do. The view also says how many clones were skipped.
+  With no `projects.roots` set, whether or not it lists the current repository,
+  it invites you to choose the folders that hold your projects. You name them,
+  as tack never guesses (DEC-38); they are read as `tack config set` reads a
+  path, and saved as Settings saves.
 
-The app never moves you to another view or tab. The audit and the upstream fetch
+The app opens on Global's Skills & Plugins, and never moves you to another view
+or tab. The audit and the upstream fetch
 (`outdated --diff`) run in the background, so it opens at once and fills each
 view as they finish; each run lists each agent's plugins once.
 
@@ -1161,6 +1166,12 @@ fetch, so the two never work in one checkout at once. Quitting stops the fetch,
 which moves no checkout, but never cuts an action short; an action still
 waiting for the fetch doesn't start (DEC-29). Refreshing stops a running fetch
 the same way, so the new one need not wait for it.
+
+**Fixing a project** is offered only where tack has a fix to apply: for a
+finding with a [`command`](#doctor-checks), or a `hook-mismatch`. When the
+fixes chosen, all or one, include `hooks` and a hook differs between the
+agents, the app first asks whose version to keep, as `--from` does; cancelling
+that changes nothing (DEC-43).
 
 **Settings** edits the settings `tack config` does (see
 [Settings](#settings)). Saving shows the manifest's diff and writes nothing
