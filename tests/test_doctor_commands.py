@@ -98,10 +98,14 @@ def test_each_command_fixes_its_findings(
     synced = [f["message"].split(" (")[0] for f in by_command["tack", "sync", *config]]
     assert len(synced) == 12, synced
     monkeypatch.chdir(tmp_path)
-    for command, fixed in by_command.items():
-        main(list(command[1:]))
+    # `sync` before `update`, which syncs too; the fixes don't overlap, so one
+    # `doctor` after them all will do.
+    for name in ("sync", "update", "fix"):
+        commands = [c for c in by_command if c[1] == name]
+        for command in commands:
+            main(list(command[1:]))
         left = {key(f) for f in doctor(capsys, str(home / CONF))}
-        assert not left & {key(f) for f in fixed}, command
+        assert not left & {key(f) for c in commands for f in by_command[c]}, name
 
 
 def test_no_command_where_none_would_help(

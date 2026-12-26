@@ -144,30 +144,22 @@ def _projects(settings: dict[str, list[str]]) -> str:
     return "\n".join(["[projects]", *lines, ""])
 
 
-@pytest.mark.parametrize("case", COVERED)
-def test_covered(places: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    here, settings, paths, projects, clones = COVERED[case]
-    monkeypatch.chdir(places / here)
-    cfg = load(places, _projects(settings))
-    assert covered(cfg, [places / p for p in paths]) == (
-        [places / p for p in projects],
-        [places / p for p in clones],
-    )
+def test_covered(places: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for case, (here, settings, paths, projects, clones) in COVERED.items():
+        monkeypatch.chdir(places / here)
+        cfg = load(places, _projects(settings))
+        assert covered(cfg, [places / p for p in paths]) == (
+            [places / p for p in projects],
+            [places / p for p in clones],
+        ), case
 
+    if (places / "CODE").exists():  # a file system that doesn't tell cases apart
+        monkeypatch.chdir(places / "Code" / "mine")
+        cfg = load(places, _projects({"roots": ["CODE"], "exclude": ["code/THEIRS"]}))
+        assert covered(cfg) == ([places / "CODE" / "mine"], [])
 
-def test_covered_in_another_case(places: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not (places / "CODE").exists():
-        pytest.skip("the file system tells cases apart")
-    monkeypatch.chdir(places / "Code" / "mine")
-    cfg = load(places, _projects({"roots": ["CODE"], "exclude": ["code/THEIRS"]}))
-    assert covered(cfg) == ([places / "CODE" / "mine"], [])
-
-
-def test_covered_where_the_current_directory_is_gone(
-    places: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
     gone = places / "gone"
     gone.mkdir()
     monkeypatch.chdir(gone)
     gone.rmdir()
-    assert covered(load(places)) == ([], [])
+    assert covered(load(places, "")) == ([], [])
