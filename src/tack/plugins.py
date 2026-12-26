@@ -501,28 +501,6 @@ def kept(plan: Plan, record: deploy.Record, held: Collection[str] = ()) -> set[s
     return out
 
 
-def problems(sel: Selected, plan: Plan, kept: Collection[str]) -> list[str]:
-    """What `sync` reports about a selected plugin, each as `sync` words it:
-    a name another source selects too, one tack can't deploy, one whose
-    clone `sync` would bring is in the way or has local changes, and one
-    whose files can't be read, so that its copy would fail (a `kept` plugin,
-    a collided name among them, isn't copied). It reads the plugin's files
-    as they are now, and its clone as the plan read it, as the states do
-    (DEC-17)."""
-    out: list[str] = []
-    if sel.name in plan.collisions:
-        out.append(collision(sel.name, *plan.collisions[sel.name]))
-    if why := undeployable(sel.plugin):
-        out.append(f"plugin {sel.name!r} {why}")
-    elif brought(plan).get(sel.name) is sel and (error := blocked(sel)):
-        out.append(f"plugin {sel.name!r}: {error}")
-    elif sel.directory is not None and sel.name not in kept:
-        digest = files_hash(sel.directory)
-        if isinstance(digest, Unreadable):
-            out.append(f"plugin {sel.name!r}: {digest.reason}")
-    return out
-
-
 def brought(plan: Plan, held: Collection[str] = ()) -> dict[str, Selected]:
     """The plugins whose clones `sync` brings to their commits, by name, in
     name order: each it would copy (in the plan, so selected for a harness

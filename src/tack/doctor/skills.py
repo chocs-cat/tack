@@ -30,6 +30,7 @@ def check(cfg: Config) -> Iterator[Finding]:
             f"{', '.join(harnesses)}; tack deploys none of them -- deselect all but one",
             path=cfg.manifest,
             area="skills",
+            about=tuple((src, name) for src in srcs),
         )
     for state in plan.sources:
         for sel in state.selected:
@@ -38,7 +39,14 @@ def check(cfg: Config) -> Iterator[Finding]:
                     f"agents may not load skill {sel.name!r}: {problem}",
                     _corrected(state.source),
                 )
-                yield Finding("bad-skill", "warn", message, path=sel.path, area="skills")
+                yield Finding(
+                    "bad-skill",
+                    "warn",
+                    message,
+                    path=sel.path,
+                    area="skills",
+                    about=((state.source.name, sel.name),),
+                )
         if state.present and state.source.path is not None:
             uncommitted, unpushed = sources.edits(state.source, cfg.paths)
             parts = []
@@ -105,6 +113,7 @@ def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) ->
                 harness=h.name,
                 area="skills",
                 command=command,
+                about=((sel.source.name, name),),
             )
 
 
@@ -163,6 +172,7 @@ class _Entry:
             harness=h,
             area="skills",
             command=command,
+            about=((self.sel.source.name, name),) if self.sel is not None else (),
         )
 
     def _fix(self, st: State, gone: bool, remedies: Remedies) -> tuple[Command | None, str]:

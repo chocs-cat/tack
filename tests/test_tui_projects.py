@@ -25,7 +25,7 @@ from tack.tui.app import TackApp
 from tack.tui.dialogs import ActionScreen, ChooseScreen
 from tests.helpers import git, load, repo, skill, tree, write
 from tests.test_doctor_hooks import settings
-from tests.test_tui import body, detail, drive, footer, rows, settle, summary, tab
+from tests.test_tui import attention, body, detail, drive, footer, rows, settle, summary, tab
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -188,7 +188,10 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
             try:
                 while not (rows(app, "skills") and rows(app, "checks")):
                     await pilot.pause(0.02)
-                assert {r[1] for r in rows(app, "checks")} == {"not-synced"}  # global ones only
+                found = {r[1].split(" 'a'")[0] for r in rows(app, "checks")}  # global ones only
+                assert found == {"claude-code can't see skill", "codex can't see skill"}
+                assert attention(app, "global") == "Global: 2 need attention; press 3 to see them"
+                assert attention(app, "projects") == "Projects: checking..."
                 await pilot.press("2")
                 assert rows(app, "sources")[0][0] == "mine"
                 await pilot.press("4")
@@ -203,6 +206,7 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
                 "1 project, 1 needs attention; 1 clone of others' projects skipped"
             )
             assert app.query_one("#projects-table", DataTable).has_focus
+            assert attention(app, "projects") == "Projects: 1 needs attention; press 4 to see it"
 
     asyncio.run(asyncio.wait_for(main(), 60))
 
@@ -324,5 +328,7 @@ def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) 
         assert "unknown key 'nonsense'" in detail(app, "projects")
         assert not app.query_one("#invitation").display
         assert app.check_action("folders", ()) is False
+        for view in ("global", "projects"):
+            assert "tack can't check this now" in attention(app, view)
 
     drive(scenario)

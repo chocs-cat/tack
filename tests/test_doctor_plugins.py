@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tack import agents, cli, config, deploy, doctor, plugins, sources, status, sync
+from tack import agents, cli, config, doctor, plugins, sources, status, sync
 from tack.config import Config
 from tack.doctor import plugins as doctor_plugins
 from tack.doctor.findings import Finding
@@ -95,6 +95,10 @@ def test_state_findings_agree_with_status(home: Path, standins: Standins, fixtur
     assert sorted(f.message.split("'")[1] for f in found if f.id == "name-collision") == sorted(
         collided
     )
+    for p in st.plugins:  # so that the TUI shows each with its plugin
+        assert bool(render.concerning(p, found)) >= any(
+            s != "installed" for s in p.harnesses.values()
+        ), p.name
 
 
 # --- agreement with `sync` (leftovers) -------------------------------------------------
@@ -1315,9 +1319,6 @@ def test_the_tui_reads_a_clones_state_once(
     plan = plugins.plan(cfg)
     st = status.status(cfg, plugin_plan=plan)
     audit = doctor.run(cfg, project_checks=False, plugin_plan=plan)
-    kept = plugins.kept(plan, deploy.load_record(cfg.paths))
-    abouts = render.plugin_abouts(plan, kept)
     assert read[clone] == 1
     assert [p.repository.state for p in st.plugins if p.repository] == ["local changes"]
     assert any(f.path == clone and "local changes" in f.message for f in audit.findings)
-    assert any("local changes" in p for p in abouts["one", "r"].problems)

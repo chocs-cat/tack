@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 import subprocess
 import sys
 import time
@@ -23,10 +22,8 @@ from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 from textual.widgets._tabbed_content import ContentTab, ContentTabs
 
-from tack import __version__, cli, config, doctor, edit, outdated, sources, status, sync
-from tack.catalog import InRepository
+from tack import __version__, cli, config, doctor, edit, outdated, status, sync
 from tack.doctor.findings import Finding
-from tack.sources import Clone
 from tack.status import SourceStatus
 from tack.text import tilde
 from tack.tui import render
@@ -50,7 +47,7 @@ from tests.helpers import (
 )
 from tests.standin import Standins
 from tests.test_plugin_plan import PI
-from tests.test_status import BOTH, FIXTURES, NPM, WHEN, plugin_source, run_sync
+from tests.test_status import BOTH, FIXTURES, plugin_source, run_sync
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -127,6 +124,11 @@ def footer(app: TackApp) -> set[str]:
     return {key.description for key in app.query(FooterKey)}
 
 
+def attention(app: TackApp, view: str) -> str:
+    """What the other view says of this one."""
+    return str(app.query_one(f"#{view}-attention", Static).render())
+
+
 def body(app: TackApp) -> str:
     return str(app.screen.query_one("#dialog-body", Static).render())
 
@@ -161,6 +163,24 @@ def test_opens_on_skills_when_all_is_well(home: Path, tmp_path: Path) -> None:
         assert "mine  ~/mine" in str(app.query_one("#skills-detail", Static).render())
         await pilot.press("down")
         assert "from mine" in str(app.query_one("#skills-detail", Static).render())
+        assert detail(app, "checks") == "no problems found"
+        assert attention(app, "global") == "Global: nothing needs attention"
+
+        app.action_refresh()  # the last answer isn't this one's
+        assert attention(app, "global") == "Global: checking..."
+        assert attention(app, "projects") == "Projects: checking..."
+        assert detail(app, "checks") == "checking what your agents have..."
+        assert rows(app, "sources")[1] == ["up", "git", "fetching..."]
+        await settle(pilot)
+
+        lock = config.load().paths.lockfile  # what can't be read isn't "all well"
+        lock.write_text("{")
+        await pilot.press("r")
+        await settle(pilot)
+        assert attention(app, "global") == "Global: tack can't check this now; press 1 to see why"
+        for name in ("skills", "sources", "checks"):
+            assert rows(app, name) == []
+            assert "tack.lock" in detail(app, name)
 
     drive(scenario)
 
@@ -264,11 +284,6 @@ def test_tui_group_by_source_false_opens_ungrouped(home: Path, tmp_path: Path) -
     drive(scenario)
 
 
-def test_names_the_command_that_fixes_a_global_finding() -> None:
-    f = Finding("not-synced", "warn", "x", area="skills", command=("tack", "sync"))
-    assert render.finding_detail(f).plain.endswith("\ntack sync fixes it\n")
-
-
 def test_stays_on_skills_and_applies_a_fix(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -288,6 +303,7 @@ def test_stays_on_skills_and_applies_a_fix(
         assert checked == [project]
         assert tab(app) == "skills"  # though a project has an error
         assert rows(app, "checks") == []
+        assert attention(app, "projects") == ("Projects: 1 needs attention; press 4 to see it")
         await pilot.press("4")
         assert tab(app) == "projects"
         assert rows(app, "projects") == [["~/Code/p", "1 error", "in step", "in step", "in step"]]
@@ -308,6 +324,7 @@ def test_stays_on_skills_and_applies_a_fix(
         await settle(pilot)
         assert not isinstance(app.screen, ActionScreen)
         assert rows(app, "projects") == [["~/Code/p", *["in step"] * 4]]
+        assert attention(app, "projects") == "Projects: nothing needs attention"
         assert app.check_action("fix", ()) is False
         assert checked == [project] * 4  # the audits, the preview and the fix
 
@@ -378,6 +395,7 @@ def test_sync_shows_its_dry_run_first(home: Path, tmp_path: Path) -> None:
         await pilot.press("s")
         await settle(pilot)
         assert "would link a" in body(app)
+        assert attention(app, "global") == "Global: 1 needs attention; press 3 to see it"
         await pilot.press("n")  # cancel: nothing happens
         await settle(pilot)
         assert not link.exists()
@@ -386,6 +404,9 @@ def test_sync_shows_its_dry_run_first(home: Path, tmp_path: Path) -> None:
         await pilot.press("y")
         await settle(pilot)
         assert link.is_symlink()
+        await pilot.press("n")
+        await settle(pilot)
+        assert attention(app, "global") == "Global: nothing needs attention"
 
     drive(scenario)
 
@@ -856,6 +877,9 @@ def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> Non
             "claude-code: disabled",
             "codex: installed",
             "",
+            "warning  plugin 'b' from 'one' is turned off in claude-code; turn it on there, or "
+            "limit its `harnesses` in the manifest",
+            "",
             "B, from the entry.",
         ]
         colors = {shown.plain[x.start : x.end].strip(): str(x.style) for x in shown.spans}
@@ -900,61 +924,6 @@ def test_a_plugins_detail_names_its_repository(home: Path, standins: Standins) -
             f"repository: {s.repo.as_uri()} (plugins/s) at {s.older[:12]}",
             f"clone: {clones}/s (local changes)",
         ]
-
-    drive(scenario)
-
-
-def test_a_plugins_detail_gives_the_problem_sync_reports(home: Path) -> None:
-    """One tack can't deploy, one whose directory is gone, a name two
-    sources select, and one from another repository whose clone has local
-    changes: each from a `path` source whose state is `ok`, with the message
-    a `sync` dry run reports."""
-    r = elsewhere(home.parent / "r", "r")
-    entries = ({"name": "u", "source": NPM}, "gone", r.entry())
-    plugin_source(home, "one", "a", entries=entries)
-    plugin_source(home, "two", "a")
-    cfg = configure(home, "one", "two", one=["u", "gone", "a", "r"], two=["a"])
-    clone = Clone.of(cfg.paths, "one", "r", InRepository(r.repo.as_uri(), None, r.older))
-    sources.sync_clone(clone)
-    write(clone.path / "README.md", "edited\n")
-    problems = [p.message for p in sync.sync(cfg, dry_run=True, now=WHEN).problems]
-    assert len(problems) == 4
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        assert app.status is not None
-        assert [s.state for s in app.status.sources] == ["ok", "ok"]
-        given = []
-        for plugin in ("a", "gone", "r", "u"):
-            await pilot.press("down")
-            assert app._selected("skills") == f"one/plugin/{plugin}"
-            (problem,) = (m for m in problems if f"\n{m}\n" in detail(app, "skills"))
-            assert repr(plugin) in problem
-            given.append(problem)
-        assert sorted(given) == sorted(problems)
-
-    drive(scenario)
-
-
-def test_a_plugins_detail_gives_no_problem_for_a_name_sync_keeps(home: Path) -> None:
-    """#51: `two`, whose catalog is now broken, installed `a`, which `one`
-    selects from a directory that is gone. `sync` keeps `a` as it is
-    (DEC-12), copying nothing, so it reports nothing about `a`, and neither
-    does `a`'s detail."""
-    plugin_source(home, "one", "a")
-    plugin_source(home, "two", "a", "b")
-    run_sync(configure(home, "two", two=["a", "b"]))
-    write(home / "two" / ".claude-plugin" / "marketplace.json", "{")
-    shutil.rmtree(home / "one" / "plugins" / "a")
-    cfg = configure(home, "one", "two", one=["a"], two=["b"])
-    problems = sync.sync(cfg, dry_run=True, now=WHEN).problems
-    assert [p.source for p in problems] == ["two"]  # its broken catalog
-    about_a = [p.message for p in problems if "'a'" in p.message]
-
-    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
-        await pilot.press("1", "down")
-        assert app._selected("skills") == "one/plugin/a"
-        assert app.abouts["one", "a"].problems == about_a == []
-        assert "plugin 'a'" not in detail(app, "skills")
 
     drive(scenario)
 
@@ -1067,6 +1036,8 @@ def test_a_bad_manifest_is_shown(home: Path) -> None:
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert "unknown key 'nonsense'" in str(app.query_one("#skills-detail", Static).render())
         assert app.sub_title == "~/.config/tack/tack.toml"
+        for view in ("global", "projects"):
+            assert "tack can't check this now" in attention(app, view)
         await pilot.press("s")  # nothing to act on
         await settle(pilot)
         assert not isinstance(app.screen, ActionScreen)

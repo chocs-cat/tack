@@ -225,6 +225,9 @@ class TackApp(App[None]):
         self.audit: doctor.Report | None = None  # the global one
         self.projects: doctor.Projects | None = None
         self.uncovered = ("", "")  # with no project: why, and what to do
+        # Whether each view's last answer stands: a refresh keeps the rows, but
+        # an old answer isn't "all well".
+        self.known: dict[str, render.Known] = {"global": "checking", PROJECTS: "checking"}
         self._offered: tuple[str, ...] = ()  # what the footer was built for
         self.upstream: outdated.Report | None = None
         self.fetching = False
@@ -258,20 +261,22 @@ class TackApp(App[None]):
         with TabbedContent(id="views", initial="global"):
             with TabPane("Global", id="global"):
                 yield Static(GLOBAL_SCOPE, classes="scope")
+                yield Static(id="projects-attention", classes="scope")
                 with TabbedContent(id="tabs", initial="skills"):
                     for tab, title in TABS.items():
                         with TabPane(title, id=tab):
                             yield from self._table_and_detail(tab)
             with TabPane("Projects", id=PROJECTS):
                 yield Static(projects.SCOPE, classes="scope")
+                yield Static(id="global-attention", classes="scope")
                 yield Static(projects.INVITATION, id="invitation", classes="scope")
                 yield Static(id="projects-summary", classes="scope")
                 yield from self._table_and_detail(PROJECTS)
         yield Footer()
 
     def _table_and_detail(self, place: str) -> ComposeResult:
-        # A project's states need the whole width.
-        with Horizontal(classes="pane stacked" if place == PROJECTS else "pane"):
+        # A project's states need the whole width, and so does a problem.
+        with Horizontal(classes="pane stacked" if place in ("checks", PROJECTS) else "pane"):
             kind = GroupedTable if place == "skills" else DataTable
             table: DataTable[Any] = kind(id=f"{place}-table", cursor_type="row")
             table.zebra_stripes = True
@@ -281,6 +286,8 @@ class TackApp(App[None]):
 
     def on_mount(self) -> None:
         self.title = f"tack {__version__}"
+        for view in self.known:
+            self._know(view, "checking")
         self._open()
 
     def _open(self) -> None:
@@ -444,19 +451,28 @@ class TackApp(App[None]):
             self.cfg = None
             self._check_releases(None)
             self.notify(str(e), title="tack.toml", severity="error", timeout=30)
-            for place in PLACES:
-                self._detail(place, Text(str(e), style="red"))
+            self._fetch_stop.set()  # what it would bring belongs to the old manifest
+            self.fetching = False
+            self._global_failed(str(e))
             self.projects = None
             self._invite(False)
             self._table(PROJECTS).clear()  # so that the error stays in the detail
+            self._detail(PROJECTS, Text(str(e), style="red"))
             self._projects_line("")
+            self._know(PROJECTS, "failed")
             self._offer_actions()
             return
         self._check_releases(self.cfg)
         if not self._grouping_set:  # g changes it from then on
             self.view.grouped = self.cfg.tui.group_by_source
             self._grouping_set = True
-        self.fetching = True
+        self.fetching, self.upstream = True, None
+        self._fill_sources()
+        self._know("global", "checking")
+        self._know(PROJECTS, "checking")
+        for tab in TABS:
+            if not self._table(tab).row_count:
+                self._detail(tab, Text("checking what your agents have...", style="dim"))
         self._invite(not self.cfg.roots)
         self._projects_line(projects.CHECKING)
         if not self._table(PROJECTS).row_count:
@@ -491,10 +507,9 @@ class TackApp(App[None]):
             plan = plugins.plan(cfg)
             st = status.status(cfg, inventories, plan)
             audit = doctor.run(cfg, project_checks=False, inventories=inventories, plugin_plan=plan)
-            kept = plugins.kept(plan, deploy.load_record(cfg.paths))
-            abouts = render.plugin_abouts(plan, kept)
+            abouts = render.plugin_abouts(plan)
         except ConfigError as e:
-            self.call_from_thread(self.notify, str(e), severity="error")
+            self.call_from_thread(self._local_failed, cfg, str(e))
             return
         self.call_from_thread(self._show_local, cfg, st, audit, abouts)
 
@@ -529,6 +544,36 @@ class TackApp(App[None]):
             self._fill_skills()
             self._fill_sources()
             self._fill_checks()
+            self._know("global", "known")
+
+    def _local_failed(self, cfg: Config, why: str) -> None:
+        if cfg is not self.cfg:  # a refresh replaced this reading
+            return
+        self.notify(why, severity="error")
+        with contextlib.suppress(NoMatches):  # the app quit while this was loading
+            self._global_failed(why)
+
+    def _global_failed(self, why: str) -> None:
+        """Global can't be read: say why in place of an answer that may no
+        longer be so."""
+        self.status = self.audit = self.upstream = None
+        for tab in TABS:
+            self._table(tab).clear()
+            self._detail(tab, Text(why, style="red"))
+        self._know("global", "failed")
+        self._offer_actions()
+
+    def _know(self, view: str, known: render.Known) -> None:
+        """Say in the other view how many things need attention in `view`."""
+        self.known[view] = known
+        if view == PROJECTS:
+            listed = self.projects.projects if self.projects is not None else []
+            n = sum(map(projects.needs_attention, listed))
+            line = render.attention("Projects", known, n, "4", covered=bool(listed))
+        else:
+            n = render.needing(self.audit.findings) if self.audit is not None else 0
+            line = render.attention("Global", known, n, "3" if known == "known" else "1")
+        self.query_one(f"#{view}-attention", Static).update(line)
 
     def _show_projects(self, cfg: Config, audited: doctor.Projects, why: tuple[str, str]) -> None:
         if cfg is not self.cfg:  # a refresh replaced this reading
@@ -536,6 +581,7 @@ class TackApp(App[None]):
         self.projects, self.uncovered = audited, why
         with contextlib.suppress(NoMatches):  # the app quit while this was loading
             self._fill_projects()
+            self._know(PROJECTS, "known")
 
     def _show_upstream(self, report: outdated.Report | None, stop: threading.Event) -> None:
         if stop.is_set():  # a newer fetch replaced this one as it finished
@@ -664,6 +710,8 @@ class TackApp(App[None]):
             column, reverse = view.sort
             labels[columns.index(column)] += " ▼" if reverse else " ▲"
         self._refill("skills", columns, rows, labels, keep)
+        if not rows:
+            self._detail("skills", Text("nothing is deployed yet: in Sources (2), a adds a source"))
 
     def _cells(self, k: _Item) -> list[Any]:
         kind = _kind(k)
@@ -768,17 +816,16 @@ class TackApp(App[None]):
             state = render.source_state(s, self._upstream(s.name), fetching=self.fetching)
             rows.append((s.name, [s.name, s.kind, state]))
         self._refill("sources", ["source", "kind", "state"], rows)
+        if not rows:
+            self._detail("sources", Text("no sources yet: a adds one"))
 
     def _fill_checks(self) -> None:
         if self.audit is None:
             return
-        rows = []
-        for i, f in enumerate(self.audit.findings):
-            severity = Text(f.severity, style=render.SEVERITY_STYLE[f.severity])
-            rows.append((str(i), [severity, f.id]))
-        self._refill("checks", ["severity", "finding"], rows)
+        rows = [(str(i), render.finding_row(f)) for i, f in enumerate(self.audit.findings)]
+        self._refill("checks", ["severity", "problem"], rows)
         if not rows:
-            self._detail("checks", Text("no findings", style="green"))
+            self._detail("checks", Text("no problems found", style="green"))
 
     def _invite(self, invite: bool) -> None:
         self.query_one("#invitation", Static).display = invite
@@ -843,12 +890,14 @@ class TackApp(App[None]):
             return
         if tab == "skills" and "/" in key:
             item = next(k for k in (*self.status.skills, *self.status.plugins) if _key(k) == key)
+            found = self.audit.findings if self.audit is not None else []
+            found = render.concerning(item, found)
             if isinstance(item, status.SkillStatus):
-                self._detail(tab, render.skill_detail(item))
+                self._detail(tab, render.skill_detail(item, found))
                 return
             source = next((s for s in self.status.sources if s.name == item.source), None)
             about = self.abouts.get((item.source, item.name), render.PluginAbout())
-            self._detail(tab, render.plugin_detail(item, source, about))
+            self._detail(tab, render.plugin_detail(item, source, about, found))
         elif tab in ("skills", "sources"):
             source = next(s for s in self.status.sources if s.name == key)
             sources = self.cfg.sources if self.cfg is not None else ()
@@ -858,6 +907,7 @@ class TackApp(App[None]):
                 self._upstream(key),
                 selects_skills=spec is None or spec.skills != (),
                 selects_plugins=spec is not None and spec.plugins != (),
+                here=tab == "sources",
             )
             self._detail(tab, detail)
         elif tab == "checks" and (f := self._finding()) is not None:
