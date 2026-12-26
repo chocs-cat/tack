@@ -158,7 +158,7 @@ the code site and in the doc that carries the rule.
 - **Risky changes:** stored data, job handling, anything that could interrupt
   or lose work in progress, security, and release machinery, plus deleting,
   moving or overwriting a user's files (`sync`, `--adopt`, `remove`,
-  `scaffold`), auto-commit and push, and the agent commands that install,
+  `fix`), auto-commit and push, and the agent commands that install,
   uninstall or register plugins. A `relay:quick` that touches one goes to
   `relay:review` instead of merging itself.
 - **Authority:** `docs/design.md`; its contents list gives the reading order.

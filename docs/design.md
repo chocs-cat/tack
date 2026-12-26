@@ -1040,14 +1040,24 @@ files are moved and removed through git, and what it writes is staged unless
 git ignores it or the file was already untracked, leaving one change to review
 and commit. With nothing to fix it says so and exits `0`.
 
+- **Which project.** A `PATH` is the directory to fix, taken as given: it isn't
+  widened to the repository around it, and needn't be in one. With no `PATH`,
+  outside a repository, it is a usage error that asks for one.
 - **It asks first (DEC-39).** Run interactively (stdin, stdout and stderr all
   terminals, without `--json`), it shows the diff of every change, auto-commit
   included, and waits for a yes. `--yes` skips the question; a no changes
-  nothing and exits `0`. Anywhere else it never asks and applies the fixes.
+  nothing and exits `0`. Anything but a yes is a no. With nothing to change it
+  doesn't ask. Anywhere else it never asks and applies the fixes.
   `--dry-run` shows the diff and changes nothing.
 - **Each fix stands alone.** One that can't be applied safely changes nothing
   and says why; the others still go ahead, and the exit code is `1`. Findings
   with no fix are listed as left to do by hand, and don't affect it.
+- **`--from`** is for the `hooks` fix: naming only other fixes with it is a
+  usage error.
+- **`--json`** gives what the other changing commands give, plus `project`, the
+  directory fixed, and `by_hand`, the findings with no fix, each shaped as
+  `doctor --json` gives it. They are the ones found before fixing, whichever
+  fixes are named, so a dry run lists the same ones.
 - **The old form.** `tack scaffold FIX PATH` applies one fix and never asks,
   with the options, output and exit codes it always had. It is left out of
   `--help` and isn't deprecated with a warning, so scripts keep working. A
