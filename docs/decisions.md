@@ -601,3 +601,19 @@ time.
 Added 2026-12-26; decided by the agent under the maintainer's delegation.
 
 *Where:* design.md, *The TUI*.
+
+## DEC-44: A source behind upstream doesn't need attention (2026-12)
+
+The count the TUI shows for Global is `doctor`'s global errors and warnings,
+the rule a project already follows, so "needs attention" means one thing in
+both views: an agent doesn't have what it should, or soon won't. An upstream
+change isn't that. A pin stays until you move it, by design, and Sources shows
+how far behind each source is.
+
+The alternative was counting those sources too, so that the app points at
+updates from anywhere. With active upstreams the count would then rarely be
+zero, and would stop meaning that something is wrong.
+
+Added 2026-12-26; decided by the agent under the maintainer's delegation.
+
+*Where:* design.md, *The TUI*.

@@ -1127,7 +1127,10 @@ so nothing waits on a screen no one sees. It takes its manifest from
 `TACK_CONFIG` or the default location.
 
 Two views, one per scope (DEC-37). Each says in a line what it covers and what
-tack does there, and shows from the other how many things need attention:
+tack does there, and shows from the other how many things need attention: in
+Projects, the projects that do; in Global, `doctor`'s global errors and
+warnings, but not a source that is behind upstream (DEC-44). While a scope is
+being checked, or can't be, the app says so rather than show it as fine.
 
 - **Global**, managed by tack from the manifest, in three parts:
   - **Skills & Plugins** — each selected skill and plugin, its source, and its
@@ -1161,12 +1164,24 @@ view as they finish; each run lists each agent's plugins once.
 **Actions.** The app changes nothing the CLI can't: it syncs, updates, adds
 and removes sources, fixes projects (all of a project's fixes, or one), edits
 settings, and [upgrades tack](#upgrading-tack). Every action first shows its dry run, auto-commit included, and does nothing until
-you confirm. Opening the app commits nothing, and changes nothing but
+you confirm. The preview and the result name what they act on: Global, the
+project, or, for settings and project folders, the manifest. Opening the app
+commits nothing, and changes nothing but
 [tack's own plugin](#offering-switching-and-refreshing). An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,
 which moves no checkout, but never cuts an action short; an action still
 waiting for the fetch doesn't start (DEC-29). Refreshing stops a running fetch
 the same way, so the new one need not wait for it.
+
+**Which actions are offered.** Sync is offered throughout Global, and adding,
+updating and removing a source in Sources; fixing a project and choosing
+folders in Projects; settings, refreshing and upgrading tack everywhere. An
+action is left out when tack already knows it would do nothing or be refused:
+updating a source that isn't a git one, or that the fetch found up to date, or
+anything that needs the manifest while it can't be read. When tack doesn't
+know, as while the fetch runs or after it failed, the action is offered; so
+sync is whenever the manifest can be read, since only its dry run tells what it
+would do. A problem names the key that fixes it, where the app has one.
 
 **Fixing a project** is offered only where tack has a fix to apply: for a
 finding with a [`command`](#doctor-checks), or a `hook-mismatch`. When the
