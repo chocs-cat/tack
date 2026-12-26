@@ -584,3 +584,20 @@ Added 2026-12-26 in #164; decided by the agent under the maintainer's
 delegation.
 
 *Where:* design.md, *Projects fields* and *`doctor` checks* (*Per project*).
+
+## DEC-43: The TUI asks whose hooks to keep before fixing a project (2026-12)
+
+When a project's hooks differ between the agents, fixing all of it from the
+TUI asks whose version to keep, then previews every fix, `hooks` included. One
+answer covers every hook that differs in that project, as `--from` does.
+
+The alternative was doing what `tack fix` does without `--from`: preview the
+other fixes, report `hooks` as refused, and leave it to a second action. That
+needs no question, but `tack fix` refuses because a command can't count on
+someone to answer; in the TUI someone is there, and "fix all" would leave the
+project out of step. To leave the hooks alone, apply the other fixes one at a
+time.
+
+Added 2026-12-26; decided by the agent under the maintainer's delegation.
+
+*Where:* design.md, *The TUI*.
