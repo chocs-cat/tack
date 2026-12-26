@@ -158,7 +158,7 @@ class AddScreen(ModalScreen[dict[str, Any] | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Label("Add a source", id="dialog-title")
+            yield Label("Add a source to Global", id="dialog-title")
             yield Input(placeholder="a git URL, or a directory", id="spec")
             yield Input(placeholder="name (default: from the URL or directory)", id="name")
             yield Input(
@@ -256,8 +256,11 @@ class OfferScreen(ModalScreen[str]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Label("tack's plugin", id="dialog-title")
-            yield Static("tack has a plugin that teaches your coding agents to use it. Install it?")
+            yield Label("tack's plugin, in Global", id="dialog-title")
+            yield Static(
+                "tack has a plugin that teaches your coding agents to use it. Install it, for "
+                "every directory you work in?"
+            )
             with Horizontal(id="dialog-buttons"):
                 yield Button("Install (i)", id="install", variant="primary")
                 yield Button("Not now (n)", id="later")

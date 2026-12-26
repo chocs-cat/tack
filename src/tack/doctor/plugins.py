@@ -102,6 +102,7 @@ def check(
                     f"can't {_deploy(stopped, h)}; remove or rename that marketplace",
                     harness=h,
                     area="plugins",
+                    about=_about(stopped),
                 )
         else:
             for sel, st in here:
@@ -119,6 +120,7 @@ def check(
                         harness=h,
                         area="plugins",
                         command=command,
+                        about=_about([sel]),
                     )
             if _involved(cfg, h, selected, record):
                 yield from _leftovers(h, inv, plan, record, kept, remedies)
@@ -157,6 +159,7 @@ def _carried(
             path=sel.directory,
             harness=h,
             area="plugins",
+            about=_about([sel]),
         )
 
 
@@ -169,6 +172,7 @@ def _collisions(cfg: Config, plan: Plan) -> Iterator[Finding]:
             f"{', '.join(harnesses)}; tack deploys none of them -- deselect all but one",
             path=cfg.manifest,
             area="plugins",
+            about=tuple((src, name) for src in srcs),
         )
 
 
@@ -226,7 +230,7 @@ def _source(
             path = sel.directory
         else:
             continue
-        yield Finding("not-synced", "warn", message, path=path, area="plugins")
+        yield Finding("not-synced", "warn", message, path=path, area="plugins", about=_about([sel]))
 
 
 def _readable(sel: Selected) -> str:
@@ -257,7 +261,7 @@ def _unavailable(h: str, inv: agents.Outcome, stopped: Sequence[Selected]) -> Fi
             f"`{inv.command}` failed: {inv.error}; tack can't {_deploy(stopped, h)} "
             "until it succeeds"
         )
-    return Finding("not-synced", "warn", message, harness=h, area="plugins")
+    return Finding("not-synced", "warn", message, harness=h, area="plugins", about=_about(stopped))
 
 
 def _blocked(plan: Plan) -> dict[str, str]:
@@ -365,6 +369,7 @@ def _others(
             f"{name!r} there",
             harness=h,
             area="plugins",
+            about=_about([plan.plugins[h][name]]),
         )
     for p in theirs:
         if p.name in twins or p.marketplace in harness.ignore_marketplaces:
@@ -377,6 +382,10 @@ def _others(
             harness=h,
             area="plugins",
         )
+
+
+def _about(selected: Sequence[Selected]) -> tuple[tuple[str, str], ...]:
+    return tuple((sel.source.name, sel.name) for sel in selected)
 
 
 def _deploy(stopped: Sequence[Selected], h: str) -> str:

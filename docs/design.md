@@ -1140,8 +1140,9 @@ being checked, or can't be, the app says so rather than show it as fine.
     counts its skills and plugins and, per harness, the ones with a problem. It
     sorts by any column, a harness's problems first, whichever kind has them. A
     plugin's detail gives its version and description ([Catalogs](#catalogs)),
-    the skills it supplies, what is wrong with it as `sync` words it, and, for
-    one from another repository, its commit and its clone's state.
+    the skills it supplies, and, for one from another repository, its commit and
+    its clone's state. What is wrong with a skill or a plugin is in its detail
+    as `doctor` words it.
   - **Sources** — each source's state: how far behind upstream, or what is
     uncommitted or unpushed, with the changes and their diff.
   - **Checks** — `doctor`'s global findings.

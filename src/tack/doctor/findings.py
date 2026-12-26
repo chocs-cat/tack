@@ -29,6 +29,9 @@ class Finding:
     area: Area = field(kw_only=True)
     # The tack command that makes it go away, run as it is from anywhere (DEC-41).
     command: Command | None = None
+    # The skills or plugins (by `area`) of the manifest it is about, each its
+    # source and name: the TUI shows it with them. Not part of `--json`.
+    about: tuple[tuple[str, str], ...] = field(default=(), compare=False, metadata={"json": False})
 
 
 def counted(findings: Sequence[Finding]) -> str:

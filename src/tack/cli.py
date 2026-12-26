@@ -33,7 +33,7 @@ import os
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, is_dataclass
+from dataclasses import fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -486,9 +486,13 @@ def _say(report: autopath.Report) -> None:
 
 
 def _plain(obj: Any) -> Any:
-    """A result as JSON-ready data."""
+    """A result as JSON-ready data, without the fields marked as not for it."""
     if is_dataclass(obj) and not isinstance(obj, type):
-        return {k: _plain(v) for k, v in asdict(obj).items()}
+        return {
+            f.name: _plain(getattr(obj, f.name))
+            for f in fields(obj)
+            if f.metadata.get("json", True)
+        }
     if isinstance(obj, dict):
         return {k: _plain(v) for k, v in obj.items()}
     if isinstance(obj, list | tuple):
@@ -912,14 +916,11 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def _doctor_json(report: doctor.Report) -> dict[str, Any]:
-    def plain(f: Finding) -> dict[str, Any]:
-        return {k: str(v) if isinstance(v, Path) else v for k, v in asdict(f).items()}
-
     return {
         "manifest": str(report.manifest) if report.manifest else None,
         "projects": [str(p) for p in report.projects],
         "clones": [str(p) for p in report.clones],
-        "findings": [plain(f) for f in report.findings],
+        "findings": _plain(report.findings),
         "counts": report.counts,
     }
 

@@ -6,8 +6,9 @@ nothing and runs nothing.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from tack import doctor
@@ -21,7 +22,9 @@ SCOPE = (
     "The repository you are in, and those in the folders you choose. "
     "tack checks them, and changes one only when you ask."
 )
-WIDEST = 40  # a path in a row; the detail has all of it
+# The columns' padding, a cell each side, and the table's scrollbar.
+FRAME = 2 * (1 + len(AREAS)) + 2
+ROOM = 20  # what a path gets before the states are shortened for it
 CHECKING = "checking your projects..."
 INVITATION = (
     "No project folders are chosen yet: press c to name the folders that hold your projects, "
@@ -44,23 +47,57 @@ def ordered(projects: Iterable[doctor.Project]) -> list[doctor.Project]:
     return sorted(projects, key=lambda p: (not needs_attention(p), str(p.path)))
 
 
-def row(p: doctor.Project) -> list[Text]:
-    """A project's cells: its path, then its state in each of `AREAS`."""
-    path = tilde(p.path)  # its end says which it is, and leaves the states room
-    cells = [Text(path if len(path) <= WIDEST else f"…{path[1 - WIDEST :]}")]
-    for area in AREAS:
-        found = [f for f in p.findings if f.area == area]
-        style = SEVERITY_STYLE[severity] if (severity := worst(found)) else "green"
-        cells.append(Text(counted(found) or "in step", style=style))
-    return cells
+def table(listed: Sequence[doctor.Project], width: int) -> list[list[Text]]:
+    """Each project's cells: its path, then its state in each of `AREAS`. They
+    fit in `width`, so that no state is off screen: a path loses its start, as
+    its end says which it is, and a state all but its worst severity. The
+    detail has all of both."""
+    states: list[list[Text]] = []
+    room = 0
+    for brief in (False, True):
+        states = [[_state(p, area, brief=brief) for area in AREAS] for p in listed]
+        columns = zip(AREAS, *states, strict=True)
+        room = width - FRAME - sum(max(cell_len(str(c)) for c in column) for column in columns)
+        if room >= ROOM:
+            break
+    return [
+        [Text(_end(tilde(p.path), max(room, 1))), *cells]
+        for p, cells in zip(listed, states, strict=True)
+    ]
+
+
+def _state(p: doctor.Project, area: Area, *, brief: bool) -> Text:
+    found = [f for f in p.findings if f.area == area]
+    severity = worst(found)
+    if severity is None:
+        return Text("in step", style="green")
+    shown = counted(found)
+    if brief:
+        first = [f for f in found if f.severity == severity]
+        rest = len(found) - len(first)
+        shown = counted(first) + (f" +{rest}" if rest else "")
+    return Text(shown, style=SEVERITY_STYLE[severity])
+
+
+def _end(path: str, room: int) -> str:
+    """The end of `path` that fits in `room` columns."""
+    if cell_len(path) <= room:
+        return path
+    while path and cell_len(path) >= room:
+        path = path[1:]
+    return f"…{path}"
 
 
 def summary(audited: doctor.Projects) -> str:
     """What the audit covered, and the clones it skipped; "" for nothing."""
     parts = []
     if audited.projects:
-        n = sum(map(needs_attention, audited.projects))
-        attention = f"{n} {'needs' if n == 1 else 'need'} attention" if n else "all in step"
+        if n := sum(map(needs_attention, audited.projects)):
+            attention = f"{n} {'needs' if n == 1 else 'need'} attention"
+        elif any(p.findings for p in audited.projects):  # info alone
+            attention = "none needs attention"
+        else:
+            attention = "all in step"
         parts.append(f"{plural(len(audited.projects), 'project')}, {attention}")
     if audited.clones:
         parts.append(f"{plural(len(audited.clones), 'clone')} of others' projects skipped")
@@ -84,6 +121,13 @@ def asks_whose(findings: Iterable[Finding], fixes: Collection[str]) -> bool:
 
 
 # --- the detail -----------------------------------------------------------------
+
+
+def nothing(why: str, remedy: str) -> Text:
+    """In place of a project's detail when tack covers none: `status` and
+    `doctor`'s advice (`doctor.projects.uncovered`), whether or not the
+    invitation is there too."""
+    return Text("\n\n".join(filter(None, (why, remedy))))
 
 
 def detail(p: doctor.Project) -> Text:
