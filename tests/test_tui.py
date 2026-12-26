@@ -23,7 +23,7 @@ from textual.widgets import DataTable, Input, Static, TabbedContent
 from textual.widgets._header import HeaderTitle
 from textual.widgets._tabbed_content import ContentTab, ContentTabs
 
-from tack import __version__, cli, config, edit, outdated, sources, status, sync
+from tack import __version__, cli, config, doctor, edit, outdated, sources, status, sync
 from tack.catalog import InRepository
 from tack.cli import build_parser
 from tack.config import expand
@@ -274,11 +274,23 @@ def test_a_fix_is_not_committed_in_its_project(home: Path, tmp_path: Path) -> No
     assert git(project, "log", "--format=%s").split() == ["init"]
 
 
-def test_stays_on_skills_and_applies_a_fix(home: Path, tmp_path: Path) -> None:
+def test_stays_on_skills_and_applies_a_fix(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     machine(home, tmp_path, project={"CLAUDE.md": "Rules.\n"})
     project = home / "Code" / "p"
+    monkeypatch.chdir(project)  # under a root too
+    checked: list[Path] = []
+    check = doctor.check_project
+
+    def counted(cfg: config.Config, p: Path) -> list[Finding]:
+        checked.append(p)
+        return check(cfg, p)
+
+    monkeypatch.setattr(doctor, "check_project", counted)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        assert checked == [project]
         assert tab(app) == "skills"  # though Doctor has an error
         await pilot.press("3")
         assert tab(app) == "doctor"

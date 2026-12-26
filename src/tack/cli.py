@@ -693,12 +693,46 @@ def cmd_config_unset(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_status(args: argparse.Namespace, cfg: Config) -> int:
-    st = status.status(cfg)
+    st, audited = status.status(cfg), doctor.check_projects(cfg)
     if args.json:
-        _print_json(st)
+        _print_json({**_plain(st), **_plain(audited)})
     else:
-        print(_status_text(st, cfg))
+        print("\n".join([_status_text(st, cfg), "", *_status_projects(audited, cfg)]))
     return EXIT_OK
+
+
+def _status_projects(audited: doctor.Projects, cfg: Config) -> list[str]:
+    lines = ["projects"]
+    width = max((len(tilde(p.path)) for p in audited.projects), default=0)
+    for p in sorted(audited.projects, key=lambda p: str(p.path)):
+        lines.append(f"  {tilde(p.path):<{width}}  {_counted(p.findings) or 'in step'}")
+        lines += [f"    {f.severity:<5}  {f.message}" for f in p.findings]
+    if audited.clones:
+        lines.append(f"  {_skipped(audited.clones)}")
+    if not audited.projects and not audited.clones:
+        lines.append(f"  {_no_projects(cfg)}")
+    return lines
+
+
+def _skipped(clones: Sequence[Path]) -> str:
+    return f"{text.plural(len(clones), 'clone')} of others' projects skipped"
+
+
+def _no_projects(cfg: Config) -> str:
+    """What to say when there is no project to check (DEC-38)."""
+    if cfg.roots:
+        return f"no git repository under {', '.join(map(tilde, cfg.roots))}"
+    return (
+        "none: this directory isn't in a repository tack covers, and projects.roots isn't set; "
+        "`tack config set projects.roots DIR` names a folder that holds your projects"
+    )
+
+
+def _counted(findings: Sequence[Finding]) -> str:
+    """How many of each severity, or "" for none."""
+    names = {"error": ("error", "errors"), "warn": ("warning", "warnings"), "info": ("info",) * 2}
+    counts = {s: sum(f.severity == s for f in findings) for s in names}
+    return ", ".join(f"{n} {names[s][n != 1]}" for s, n in counts.items() if n)
 
 
 def _status_text(st: status.Status, cfg: Config) -> str:
@@ -831,6 +865,8 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
         print(json.dumps(_doctor_json(report), indent=2, ensure_ascii=False))
     else:
         print(_doctor_text(report, cfg, show_global=not args.projects_only))
+        if not (args.global_only or args.paths or report.projects or report.clones):
+            print(f"projects: {_no_projects(cfg)}")
     return EXIT_FINDINGS if report.failed else EXIT_OK
 
 
@@ -874,20 +910,9 @@ def _doctor_text(report: doctor.Report, cfg: Config, *, show_global: bool) -> st
             lines.append(f"  {f.severity:<5}  {f.id:<{width}}  {where}{fix}")
             lines.append(f"  {'':<5}  {'':<{width}}  {f.message}")
 
-    counts = report.counts
-    summary = ", ".join(
-        f"{n} {label if n == 1 else plural}"
-        for n, label, plural in (
-            (counts["error"], "error", "errors"),
-            (counts["warn"], "warning", "warnings"),
-            (counts["info"], "info", "info"),
-        )
-        if n
-    )
     scope = [f"{len(cfg.harnesses)} harnesses"] if show_global else []
     scope.append(f"{len(report.projects)} project{'' if len(report.projects) == 1 else 's'}")
     if report.clones:
-        n = len(report.clones)
-        scope[-1] += f" ({n} clone{'' if n == 1 else 's'} of others' projects skipped)"
-    lines += ["", f"{summary or 'no findings'} -- checked {', '.join(scope)}"]
+        scope[-1] += f" ({_skipped(report.clones)})"
+    lines += ["", f"{_counted(report.findings) or 'no findings'} -- checked {', '.join(scope)}"]
     return "\n".join(lines)

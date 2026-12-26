@@ -31,7 +31,9 @@ _ENV = (
 @pytest.fixture(autouse=True)
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A scratch home directory, and git configured only from a scratch file,
-    so nothing in the suite reads or writes the real ones."""
+    so nothing in the suite reads or writes the real ones. Each test starts
+    outside any repository, wherever pytest runs and puts its directories:
+    tack covers the one it is in (DEC-38)."""
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
@@ -46,6 +48,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))
+    monkeypatch.chdir(tmp_path)
     assert Path.home() != REAL_HOME
     return h
 
