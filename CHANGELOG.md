@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.0](https://github.com/chocs-cat/tack/compare/v0.9.1...v0.10.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* `tack doctor` always checks the repository you are in, so it can exit 1 where it found nothing before (`--global-only` leaves projects out); and `projects.exclude` now wins over `projects.roots`, so a repository listed in both is no longer checked.
+
+### Features
+
+* status, doctor, help and docs by scope, Global and Projects ([#164](https://github.com/chocs-cat/tack/issues/164)) ([a0cfe12](https://github.com/chocs-cat/tack/commit/a0cfe12886e68ad57b81828791760caaabe92a56))
+* tack fix, which applies a project's fixes after asking ([#159](https://github.com/chocs-cat/tack/issues/159)) ([ab08457](https://github.com/chocs-cat/tack/commit/ab084571514abdddce52b4511c5bd84e0e73d751))
+* **tui:** a Global view that says what needs attention and what fixes it ([#171](https://github.com/chocs-cat/tack/issues/171)) ([7ef4158](https://github.com/chocs-cat/tack/commit/7ef41583e54dcf0c126e422c977c9a8911203546)), refs [#169](https://github.com/chocs-cat/tack/issues/169)
+* **tui:** a Projects view that shows and fixes each project ([#167](https://github.com/chocs-cat/tack/issues/167)) ([498e51c](https://github.com/chocs-cat/tack/commit/498e51c0081543dafe7a0b9e57371c6b43b76371)), refs [#165](https://github.com/chocs-cat/tack/issues/165)
+
 ## [0.9.1](https://github.com/chocs-cat/tack/compare/v0.9.0...v0.9.1) (2026-12-25)
 
 
