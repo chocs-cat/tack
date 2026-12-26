@@ -387,7 +387,8 @@ def test_a_plugin_left_off_in_codex_stays_off(
 
     assert standins.state()["codex"]["plugins"]["tack@tack"] == {"user": {"enabled": False}}
     # What it costs each command: Codex's two lists.
-    assert [c.args[1:-1] for c in standins.calls()] == [["list"], ["marketplace", "list"]] * 2
+    reads = [c.args[1 : c.args.index("list") + 1] for c in standins.calls()]
+    assert reads == [["list"], ["marketplace", "list"]] * 2
 
 
 def test_an_agent_without_a_record_gets_it(home: Path, standins: Standins) -> None:

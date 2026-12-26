@@ -234,7 +234,8 @@ read through `claude plugin list` and `codex plugin list` (and their
 targets; it changes nothing. A plugin is in the first of these that applies:
 
 - `collision`: two sources select the name; tack deploys neither.
-- `unavailable`: the agent's CLI isn't on `PATH`, or listing its plugins fails.
+- `unavailable`: the agent's CLI isn't on `PATH`, or listing its plugins fails or
+  takes more than 15 seconds.
 - `conflict`: the agent has a marketplace named `tack` that isn't tack's.
 - `missing`: not installed.
 - `disabled`: installed, but turned off in the agent; tack leaves it off.

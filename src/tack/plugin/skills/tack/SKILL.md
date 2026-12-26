@@ -117,7 +117,7 @@ of these that applies:
 
 - `collision`: two sources select the name; neither is deployed.
 - `unavailable`: the agent's CLI isn't on `PATH`, or its `plugin list` or
-  `plugin marketplace list` fails.
+  `plugin marketplace list` fails or takes more than 15 seconds.
 - `conflict`: the agent has a marketplace named `tack` that isn't tack's.
 - `missing`: not installed; `sync` installs it if tack can deploy it.
 - `disabled`: installed but turned off in the agent; tack never turns it on.
