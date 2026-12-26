@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/chocs-cat/tack/compare/v0.10.0...v0.10.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* don't wait forever for an agent that doesn't list its plugins ([#175](https://github.com/chocs-cat/tack/issues/175)) ([c1c7fd0](https://github.com/chocs-cat/tack/commit/c1c7fd09169f2e39587c73d029a9e3eb2d7660ed)), refs [#156](https://github.com/chocs-cat/tack/issues/156)
+* **tui:** say plainly what the Global and Projects views are ([#173](https://github.com/chocs-cat/tack/issues/173)) ([5509ddb](https://github.com/chocs-cat/tack/commit/5509ddba4415104931da5aa0c3081caa0f07d697))
+
 ## [0.10.0](https://github.com/chocs-cat/tack/compare/v0.9.1...v0.10.0) (2026-12-26)
 
 
