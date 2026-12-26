@@ -1,14 +1,14 @@
 """Auto-commit: commit pending edits to the skills of `path` sources, and push them.
 
-For each path source with `autocommit = true`, `sync`, `update`, `add` and
-`remove` finish by committing the changes inside its skill directories --
+For each path source with `autocommit = true`, `sync`, `update`, `add`,
+`remove` and `fix` finish by committing the changes inside its skill directories --
 nothing else in the repository, and nothing else already staged -- as the
 user, with a message naming the skills. With `autopush` they then push the
 current branch to its upstream while commits touching skills are unpushed, so
 a push that failed is tried again on the next run. A repository in the middle
 of something (a merge, a rebase, conflicts, a detached HEAD) is skipped with a
-note; a failed commit or push is a problem, and is never retried or rebased
-within a run.
+note, and so is the project `fix` is fixing (DEC-40); a failed commit or push
+is a problem, and is never retried or rebased within a run.
 """
 
 from __future__ import annotations
@@ -36,16 +36,18 @@ def disabled() -> bool:
     return os.environ.get("TACK_NO_COMMIT", "") not in ("", "0")
 
 
-def autocommit(cfg: Config, *, dry_run: bool = False) -> Result:
-    """Commit, and push, the pending skill edits of every source that asks."""
+def autocommit(cfg: Config, *, dry_run: bool = False, fixing: Path | None = None) -> Result:
+    """Commit, and push, the pending skill edits of every source that asks,
+    but for one in the repository of the project `fixing` (DEC-40)."""
     result = Result(dry_run)
+    fixed = git.toplevel(fixing) if fixing is not None else None
     for src in cfg.sources:
         if src.path is not None and src.autocommit:
-            _source(src, cfg.paths, result)
+            _source(src, cfg.paths, result, fixed)
     return result
 
 
-def _source(src: Source, paths: Paths, result: Result) -> None:
+def _source(src: Source, paths: Paths, result: Result, fixed: Path | None) -> None:
     d = sources.skills_dir(src, paths)
     if not d.is_dir():
         return  # sync reports the missing source
@@ -59,7 +61,7 @@ def _source(src: Source, paths: Paths, result: Result) -> None:
     changed = sorted(sources.uncommitted(top, rel))
     if not changed and not (src.autopush and sources.unpushed(top, rel)):
         return
-    if why := _busy(top):
+    if why := "the project being fixed" if top == fixed else _busy(top):
         result.notes.append(Note(f"not auto-committed: {tilde(top)} is {why}", src.name, top))
         return
     if changed and not _commit(src, top, rel, changed, result):
