@@ -546,3 +546,21 @@ Added 2026-12-26 in #159; decided by the agent under the maintainer's
 delegation.
 
 *Where:* design.md, *Auto-commit*.
+
+## DEC-41: A finding's `command` is one to run as it is (2026-12)
+
+`doctor --json` gives a finding the tack command that fixes it only when
+running that command needs no choice from the user. Two findings have a command
+that does: `hook-mismatch`, where `--from` says whose hook wins, and an entry
+tack doesn't own where a skill should go, which `sync --adopt` moves aside,
+with every other such entry. Their `command` is null and their message names
+the command and the choice. A script or an agent can then run any `command` it
+is given without replacing something the user meant to keep.
+
+The alternative was giving the command anyway, incomplete or with a
+placeholder: every fixable finding would have one, but each caller would have
+to know which ones it must not run.
+
+Added 2026-12-26; decided by the agent under the maintainer's delegation.
+
+*Where:* design.md, *`doctor` checks*.
