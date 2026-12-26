@@ -148,8 +148,9 @@ commits: …` says why).
 
 `tack add … --plugin` selects plugins for a new source; otherwise plugin
 selections are edited in the manifest by hand. The TUI shows them
-beside the skills, by source (its tabs, keyed `1`–`3`, are Skills & Plugins,
-Sources and Doctor); for an agent, `status --json` has the same states.
+beside the skills, by source (its Global view has the tabs Skills & Plugins,
+Sources and Checks, keyed `1`–`3`, and `4` is its Projects view); for an
+agent, `status --json` has the same states.
 
 ## Global: changing what the agents have
 

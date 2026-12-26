@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tack.cli import main
 from tack.doctor.projects import covered, discover, is_clone, url_owner
 from tests.helpers import git, link, load, repo, write
 
@@ -120,6 +121,14 @@ COVERED = {
         [],
     ),
     "others named": ("alone", {"roots": ["Code"]}, ["Code/mine"], ["Code/mine"], []),
+    "a root and excluded": (".", {"roots": ["alone"], "exclude": ["alone"]}, [], [], []),
+    "a root in an excluded directory": (
+        ".",
+        {"roots": ["Code/mine", "alone"], "exclude": ["Code"]},
+        [],
+        ["alone"],
+        [],
+    ),
     "excluded, named": (".", {"exclude": ["alone"]}, ["alone"], ["alone"], []),
 }
 
@@ -163,3 +172,78 @@ def test_covered(places: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(gone)
     gone.rmdir()
     assert covered(load(places, "")) == ([], [])
+
+
+NAMED = "`tack config set projects.roots DIR` names a folder"
+TAKEN_OFF = "`tack config set projects.exclude --remove DIR`"
+# As `COVERED`, for places with nothing covered: why, and what to do about it.
+UNCOVERED = {
+    "no roots": (".", {}, [], "this directory isn't in a git repository", NAMED),
+    "no roots, excluded": (
+        "alone",
+        {"exclude": ["alone"]},
+        [],
+        "projects.exclude leaves out the repository you are in",
+        TAKEN_OFF,
+    ),
+    "a root that holds nothing": (
+        ".",
+        {"roots": ["empty"], "exclude": ["alone"]},
+        [],
+        "no git repository under ~/empty",
+        NAMED,
+    ),
+    "a root that holds nothing, excluded": (
+        "alone",
+        {"roots": ["empty"], "exclude": ["alone"]},
+        [],
+        "no git repository under ~/empty, and projects.exclude leaves out the one you are in",
+        TAKEN_OFF,
+    ),
+    "a root and excluded": (
+        ".",
+        {"roots": ["alone"], "exclude": ["alone"]},
+        [],
+        "projects.exclude leaves out every git repository under ~/alone",
+        TAKEN_OFF,
+    ),
+    "a root in an excluded directory": (
+        ".",
+        {"roots": ["Code/mine"], "exclude": ["Code"]},
+        [],
+        "projects.exclude leaves out every git repository under ~/Code/mine",
+        TAKEN_OFF,
+    ),
+    "the only repositories under a root": (
+        ".",
+        {"roots": ["Code"], "exclude": ["Code/mine", "Code/theirs"]},
+        [],
+        "projects.exclude leaves out every git repository under ~/Code",
+        TAKEN_OFF,
+    ),
+    "a directory named": (".", {}, ["empty"], "no git repository under ~/empty", "name one"),
+    "a directory named, excluded": (
+        ".",
+        {"exclude": ["Code"]},
+        ["Code"],
+        "projects.exclude leaves out every git repository under ~/Code",
+        "name a repository itself",
+    ),
+}
+
+
+def test_nothing_covered_says_why_and_what_to_do(
+    places: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (places / "empty").mkdir()
+    for case, (here, settings, paths, why, remedy) in UNCOVERED.items():
+        monkeypatch.chdir(places / here)
+        load(places, _projects(settings))
+        named = [str(places / p) for p in paths]
+        for command in [["doctor", *named]] if paths else [["doctor"], ["status"]]:
+            main(command)
+            said = capsys.readouterr().out.split("Projects\n")[1]
+            assert why in said, (case, command)
+            assert remedy in said, (case, command)
+            other = "no git repository" if "leaves out every" in why else "leaves out every"
+            assert other not in said, (case, command)

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tack import sync
 from tack.doctor import skills
 from tack.doctor.findings import Finding
 from tests.helpers import git, link, load, repo, skill, write
@@ -191,8 +192,22 @@ def test_bad_skill_is_reported_for_selected_skills_only(home: Path) -> None:
     fs = findings(home, MINE + 'skills = ["broken"]\n')
     bad = [f for f in fs if f.id == "bad-skill"]
     assert [(f.path, f.message) for f in bad] == [
-        (home / "mine" / "skills" / "broken", "agents may not load skill 'broken': no SKILL.md")
+        (
+            home / "mine" / "skills" / "broken",
+            "agents may not load skill 'broken': no SKILL.md; correct it in source 'mine', or "
+            "take it out of the source's skills in the manifest",
+        )
     ]
+
+
+def test_a_bad_skill_from_a_git_source_is_corrected_upstream(home: Path, tmp_path: Path) -> None:
+    """Its checkout is tack's, so nobody edits it."""
+    up = repo(tmp_path / "up", {"skills/s/SKILL.md": "no frontmatter\n"})
+    cfg = load(home, f'[[source]]\nname = "up"\ngit = "{up}"\n')
+    sync.sync(cfg)
+    (f,) = skills.check(cfg)
+    assert (f.id, f.command) == ("bad-skill", None)
+    assert "it has to be corrected upstream" in f.message
 
 
 def test_frontmatter_reader() -> None:

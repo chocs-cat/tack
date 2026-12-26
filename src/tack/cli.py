@@ -57,7 +57,8 @@ from tack import (
     update,
 )
 from tack.config import Config, ConfigError, UsageError
-from tack.doctor.findings import Finding
+from tack.doctor.findings import WORDS, Finding, counted
+from tack.doctor.projects import uncovered
 from tack.text import tilde
 
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
@@ -727,10 +728,6 @@ def cmd_config_unset(args: argparse.Namespace, cfg: Config) -> int:
     return _report(args, result, idle="nothing to change")
 
 
-# Each severity for people: one, and several.
-_SEVERITY = {"error": ("error", "errors"), "warn": ("warning", "warnings"), "info": ("info",) * 2}
-
-
 # --- status ----------------------------------------------------------------------
 
 
@@ -748,7 +745,7 @@ def _status_projects(audited: doctor.Projects, cfg: Config) -> list[str]:
     lines = []
     width = max((len(tilde(p.path)) for p in audited.projects), default=0)
     for p in sorted(audited.projects, key=lambda p: str(p.path)):
-        lines.append(f"  {tilde(p.path):<{width}}  {_counted(p.findings) or 'in step'}")
+        lines.append(f"  {tilde(p.path):<{width}}  {counted(p.findings) or 'in step'}")
         lines += _findings_text(p.findings, p.path)
     if audited.clones:
         lines.append(f"  {_skipped(audited.clones)}")
@@ -761,7 +758,7 @@ def _findings_text(findings: Sequence[Finding], project: Path | None = None) -> 
     indent = "  " if project is None else "    "
     lines = []
     for f in findings:
-        lines.append(f"{indent}{_SEVERITY[f.severity][0]:<7}  {f.message}")
+        lines.append(f"{indent}{WORDS[f.severity][0]:<7}  {f.message}")
         if f.path:
             inside = project is not None and f.path.is_relative_to(project)
             where = f.path.relative_to(project) if inside and project else tilde(f.path)
@@ -775,20 +772,9 @@ def _skipped(clones: Sequence[Path]) -> str:
     return f"{text.plural(len(clones), 'clone')} of others' projects skipped"
 
 
-def _no_projects(cfg: Config) -> str:
+def _no_projects(cfg: Config, paths: Sequence[Path] = ()) -> str:
     """What to say when there is no project to check (DEC-38)."""
-    if cfg.roots:
-        return f"no git repository under {', '.join(map(tilde, cfg.roots))}"
-    return (
-        "none: this directory isn't in a repository tack covers, and projects.roots isn't set; "
-        "`tack config set projects.roots DIR` names a folder that holds your projects"
-    )
-
-
-def _counted(findings: Sequence[Finding]) -> str:
-    """How many of each severity, or "" for none."""
-    counts = {s: sum(f.severity == s for f in findings) for s in _SEVERITY}
-    return ", ".join(f"{n} {_SEVERITY[s][n != 1]}" for s, n in counts.items() if n)
+    return f"none: {'; '.join(uncovered(cfg, paths))}"
 
 
 def _status_text(st: status.Status, cfg: Config) -> str:
@@ -911,16 +897,17 @@ def _outdated_text(report: outdated.Report, with_plugins: set[str]) -> str:
 
 
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
+    paths = [config.expand(p).absolute() for p in args.paths]
     report = doctor.run(
         cfg,
-        [config.expand(p).absolute() for p in args.paths],
+        paths,
         global_checks=not args.projects_only,
         project_checks=not args.global_only,
     )
     if args.json:
         print(json.dumps(_doctor_json(report), indent=2, ensure_ascii=False))
     else:
-        print(_doctor_text(report, cfg, args))
+        print(_doctor_text(report, cfg, args, paths))
     return EXIT_FINDINGS if report.failed else EXIT_OK
 
 
@@ -937,7 +924,9 @@ def _doctor_json(report: doctor.Report) -> dict[str, Any]:
     }
 
 
-def _doctor_text(report: doctor.Report, cfg: Config, args: argparse.Namespace) -> str:
+def _doctor_text(
+    report: doctor.Report, cfg: Config, args: argparse.Namespace, paths: Sequence[Path]
+) -> str:
     lines: list[str] = []
     if report.manifest:
         lines.append(f"manifest: {tilde(report.manifest)}")
@@ -952,20 +941,20 @@ def _doctor_text(report: doctor.Report, cfg: Config, args: argparse.Namespace) -
         lines += ["", "Global", *(found or ["  nothing to report"])]
         checked.append(f"{len(cfg.harnesses)} harnesses")
     if not args.global_only:
-        lines += ["", "Projects", *_doctor_projects(report, cfg, args.paths)]
+        lines += ["", "Projects", *_doctor_projects(report, cfg, paths)]
         checked.append(text.plural(len(report.projects), "project"))
         if report.clones:
             checked[-1] += f" ({_skipped(report.clones)})"
-    summary = _counted(report.findings) or "no findings"
+    summary = counted(report.findings) or "no findings"
     return "\n".join([*lines, "", f"{summary} -- checked {', '.join(checked)}"])
 
 
-def _doctor_projects(report: doctor.Report, cfg: Config, paths: Sequence[str]) -> list[str]:
+def _doctor_projects(report: doctor.Report, cfg: Config, paths: Sequence[Path]) -> list[str]:
     """The projects with findings, then how many have none."""
     if not report.projects:
         if report.clones:
             return [f"  {_skipped(report.clones)}"]
-        return [f"  no git repository in {', '.join(paths)}" if paths else f"  {_no_projects(cfg)}"]
+        return [f"  {_no_projects(cfg, paths)}"]
     lines = []
     in_step = 0
     for project in sorted(report.projects, key=str):

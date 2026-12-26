@@ -1,0 +1,280 @@
+"""The TUI's Projects view (design.md *The TUI*). What it shows and offers is
+plain functions, tested here in tables; only what needs the app starts it
+(#146)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import tomllib
+from pathlib import Path
+
+import pytest
+from textual.pilot import Pilot
+from textual.widgets import DataTable, TextArea
+from textual.widgets._footer import FooterKey
+
+from tack import doctor
+from tack.config import Config
+from tack.doctor.findings import SEVERITIES, Finding, Severity
+from tack.tui import projects
+from tack.tui.app import TackApp
+from tack.tui.dialogs import ActionScreen, ChooseScreen
+from tests.helpers import git, load, repo, skill, tree, write
+from tests.test_doctor_hooks import settings
+from tests.test_tui import body, detail, drive, rows, settle, summary, tab
+
+pytestmark = pytest.mark.usefixtures("no_offer")
+
+MD, HOOKS, CODEX = "CLAUDE.md", ".claude/settings.json", ".codex/config.toml"
+NOTIFY = settings(("Stop", "", "./notify"))
+PLUGIN = json.dumps({"enabledPlugins": {"foo@mk": True}})
+# A project's files, and what its row says: instructions, skills, hooks, plugins.
+OK = "in step"
+STATES = {
+    "in step": ({"AGENTS.md": "x\n", MD: "@AGENTS.md\n"}, [OK, OK, OK, OK]),
+    "instructions": ({MD: "x\n"}, ["1 error", OK, OK, OK]),
+    "skills": ({".agents/skills/s/SKILL.md": "x"}, [OK, "1 error", OK, OK]),
+    "hooks": ({HOOKS: NOTIFY}, [OK, OK, "1 warning", OK]),
+    "an info": (
+        {f: settings(("Stop", "", "/Users/me/notify")) for f in (HOOKS, ".codex/hooks.json")},
+        [OK, OK, "2 info", OK],
+    ),
+    "plugins": ({HOOKS: PLUGIN}, [OK, OK, OK, "1 warning"]),
+    "a hook file that can't be read": ({HOOKS: "{"}, [OK, OK, "1 error", OK]),
+    "several": (
+        {MD: "x\n", ".claude/skills/a/SKILL.md": "x", ".agents/skills/b/SKILL.md": "x"},
+        ["1 error", "2 errors", OK, OK],
+    ),
+}
+
+
+def audited(
+    home: Path, files: dict[str, str], name: str = "p", manifest: str = ""
+) -> doctor.Project:
+    p = home / name
+    for rel, text in files.items():
+        write(p / rel, text)
+    return doctor.Project(p, doctor.check_project(load(home, manifest), p))
+
+
+def test_a_finding_changes_its_areas_state_alone(home: Path) -> None:
+    for i, (case, (files, states)) in enumerate(STATES.items()):
+        p = audited(home, files, f"p{i}")
+        assert [str(cell) for cell in projects.row(p)] == [f"~/p{i}", *states], case
+
+    # A plugin settings file no harness lists for its hooks is the plugins'.
+    elsewhere = '[harness.codex]\nproject_hooks = [".codex/hooks.json"]\n'
+    p = audited(home, {CODEX: "="}, "toml", elsewhere)
+    assert [str(cell) for cell in projects.row(p)] == ["~/toml", OK, OK, OK, "1 error"]
+
+
+def _finding(fid: str, severity: Severity = "warn", fix: str | None = None, **kw: bool) -> Finding:
+    p = Path("/p")
+    command = ("tack", "fix", "/p", fix) if fix and kw.get("command", True) else None
+    return Finding(
+        fid, severity, f"about {fid}", p / "f", None, p, fix, area="hooks", command=command
+    )
+
+
+def test_projects_that_need_attention_come_first() -> None:
+    info, warn, error = ([_finding("x", s)] for s in reversed(SEVERITIES))
+    found = {"/a": [], "/b": info, "/c": warn, "/d": error, "/e": []}
+    listed = [doctor.Project(Path(p), fs) for p, fs in reversed(found.items())]
+    assert [str(p.path) for p in projects.ordered(listed)] == ["/c", "/d", "/a", "/b", "/e"]
+    clones = [Path("/x"), Path("/y")]
+    assert projects.summary(doctor.Projects(listed, clones)) == (
+        "5 projects, 2 need attention; 2 clones of others' projects skipped"
+    )
+    assert projects.summary(doctor.Projects(listed[-2:])) == "2 projects, all in step"
+    assert projects.summary(doctor.Projects([], clones[:1])) == (
+        "1 clone of others' projects skipped"
+    )
+
+
+MD_FIX = _finding("agents-md-missing", fix="agents-md")
+SKILLS_FIX = _finding("claude-only-skills", fix="skills-dir")
+HOOK_FIX = _finding("hook-one-harness", fix="hooks")
+DIFFERS = _finding("hook-mismatch", fix="hooks", command=False)
+STUCK = _finding("hook-one-harness", fix="hooks", command=False)
+BY_HAND = _finding("instructions-untracked")
+# Findings, the fixes offered for them, and whether fixing all asks whose hooks to keep.
+OFFERED = {
+    "nothing": ([], [], False),
+    "by hand": ([BY_HAND], [], False),
+    "a hook tack can't copy": ([STUCK], [], False),
+    "and one it can": ([STUCK, HOOK_FIX], ["hooks"], False),
+    "a hook only one agent has, while another differs": ([STUCK, DIFFERS], ["hooks"], True),
+    "all": ([HOOK_FIX, BY_HAND, SKILLS_FIX, MD_FIX], ["agents-md", "skills-dir", "hooks"], False),
+    "not the stuck one": ([STUCK, MD_FIX, MD_FIX], ["agents-md"], False),
+}
+
+
+def test_only_fixes_that_apply_are_offered() -> None:
+    for case, (findings, fixes, asks) in OFFERED.items():
+        assert projects.offered(findings) == fixes, case
+        assert projects.asks_whose(findings, fixes) is asks, case
+        shown = projects.detail(doctor.Project(Path("/p"), findings)).plain
+        assert ("f fixes this project" in shown) is bool(fixes), case
+        for f in findings:
+            assert f.message in shown, case  # which says what to do by hand
+            assert f"{f.id}\n" not in shown.replace(f.message, ""), case
+        for name, does in projects.DOES.items():
+            assert (does in shown) is (name in fixes), case
+        assert ("by hand" in shown) is bool(findings and not fixes), case
+    assert not projects.asks_whose([DIFFERS, MD_FIX], ["agents-md"])
+
+
+def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill(home / "mine" / "skills", "a")
+    repo(home / "Code" / "p", {MD: "x\n"}, commit=False)
+    theirs = repo(home / "Code" / "theirs", {MD: "x\n"}, commit=False)
+    git(theirs, "remote", "add", "origin", "https://github.com/someone/x.git")
+    load(
+        home,
+        '[projects]\nroots = ["~/Code"]\nowners = ["me"]\n'
+        '[[source]]\nname = "mine"\npath = "~/mine"\n',
+    )
+    go, check = threading.Event(), doctor.check_projects
+
+    def held(cfg: Config) -> doctor.Projects:
+        assert go.wait(60)
+        return check(cfg)
+
+    monkeypatch.setattr(doctor, "check_projects", held)
+
+    async def main() -> None:
+        app = TackApp()
+        async with app.run_test(size=(160, 48)) as pilot:
+            try:
+                while not (rows(app, "skills") and rows(app, "checks")):
+                    await pilot.pause(0.02)
+                assert {r[1] for r in rows(app, "checks")} == {"not-synced"}  # global ones only
+                await pilot.press("2")
+                assert rows(app, "sources")[0][0] == "mine"
+                await pilot.press("4")
+                assert tab(app) == "projects"
+                assert summary(app) == detail(app, "projects") == projects.CHECKING
+            finally:
+                go.set()
+            while not rows(app, "projects"):
+                await pilot.pause(0.02)
+            assert rows(app, "projects") == [["~/Code/p", "1 error", OK, OK, OK]]
+            assert summary(app) == (
+                "1 project, 1 needs attention; 1 clone of others' projects skipped"
+            )
+            assert app.query_one("#projects-table", DataTable).has_focus
+
+    asyncio.run(asyncio.wait_for(main(), 60))
+
+
+def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
+    """One fix is refused, and stops no other. The project is itself a source
+    with `autocommit`, and nothing is committed there (DEC-40)."""
+    p = repo(
+        home / "Code" / "[p]",  # not markup
+        {
+            HOOKS: settings(("PostToolUse", "Edit", "./fmt")),
+            ".codex/hooks.json": settings(("PostToolUse", "Write", "./fmt")),
+            MD: "Rules.\n",
+            ".claude/skills/s/SKILL.md": "one\n",
+            ".agents/skills/s/SKILL.md": "another\n",
+        },
+    )
+    skill(p / "skills", "new")
+    before = tree(p)
+    load(
+        home,
+        '[projects]\nroots = ["~/Code"]\n'
+        '[[source]]\nname = "p"\npath = "~/Code/[p]"\nautocommit = true\n',
+    )
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await pilot.press("4", "f")
+        assert isinstance(app.screen, ChooseScreen)
+        assert "~/Code/[p]" in app.screen.question
+        await pilot.press("escape")
+        await settle(pilot)
+        assert not isinstance(app.screen, ActionScreen)
+
+        await pilot.press("f")
+        await pilot.click("#choice-1")  # codex's
+        await settle(pilot)
+        shown = body(app)
+        assert "would move CLAUDE.md -> AGENTS.md" in shown
+        assert "would write .claude/settings.json" in shown
+        assert "refused: skills-dir: " in shown
+        assert "p: not auto-committed: ~/Code/[p] is the project being fixed" in shown
+        await pilot.press("n")
+        await settle(pilot)
+        assert tree(p) == before
+
+        await pilot.press("F")  # one of them, which asks only for the hooks
+        assert isinstance(app.screen, ChooseScreen)
+        assert app.screen.choices == list(projects.DOES.values())
+        await pilot.click("#choice-0")
+        await settle(pilot)
+        assert "AGENTS.md" in body(app)
+        assert "settings.json" not in body(app)
+        await pilot.press("n")
+
+        await pilot.press("f")
+        await pilot.click("#choice-1")
+        await settle(pilot)
+        await pilot.press("y")
+        await settle(pilot)
+        assert isinstance(app.screen, ActionScreen)
+        assert app.screen.heading == "Fix ~/Code/[p]"  # above the result too
+        assert "refused: skills-dir: " in body(app)
+        await pilot.press("n")
+        await settle(pilot)
+        assert rows(app, "projects") == [["~/Code/[p]", OK, "1 warning", OK, OK]]
+
+    drive(scenario)
+    assert (p / "AGENTS.md").read_text() == "Rules.\n"
+    assert '"Write"' in (p / HOOKS).read_text()
+    assert git(p, "log", "--format=%s").split() == ["init"]
+
+
+def footer(app: TackApp) -> set[str]:
+    return {key.description for key in app.query(FooterKey)}
+
+
+def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here = repo(home / "here", {"sub/x": ""})
+    repo(home / "Code" / "p", {MD: "x\n"})
+    monkeypatch.chdir(here / "sub")
+    manifest = home / ".config" / "tack" / "tack.toml"
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        assert app.sub_title == "~/.config/tack/tack.toml (no file yet)"
+        await pilot.press("4")
+        assert app.query_one("#invitation").display
+        assert "Choose folders" in footer(app)
+        assert rows(app, "projects") == [["~/here", OK, OK, OK, OK]]
+        for answer in ("n", "y"):
+            await pilot.press("c")
+            app.screen.query_one("#folders", TextArea).load_text("../../Code\n")
+            await pilot.press("ctrl+s")
+            await settle(pilot)
+            assert '+roots = ["~/Code"]' in body(app)
+            assert not manifest.exists()
+            await pilot.press(answer)
+            await settle(pilot)
+        await pilot.press("n")
+        await settle(pilot)
+        assert tomllib.loads(manifest.read_text()) == {"projects": {"roots": ["~/Code"]}}
+        assert not app.query_one("#invitation").display
+        assert app.check_action("folders", ()) is False
+        assert "Choose folders" not in footer(app)
+        assert [r[0] for r in rows(app, "projects")] == ["~/Code/p", "~/here"]
+
+        manifest.write_text("nonsense = 1\n")
+        await pilot.press("r")
+        await settle(pilot)
+        assert "unknown key 'nonsense'" in detail(app, "projects")
+        assert not app.query_one("#invitation").display
+        assert app.check_action("folders", ()) is False
+
+    drive(scenario)

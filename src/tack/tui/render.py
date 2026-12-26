@@ -236,23 +236,18 @@ def source_detail(
     return out
 
 
-# --- doctor ---------------------------------------------------------------------
+# --- checks ---------------------------------------------------------------------
 
 
 def finding_detail(f: Finding) -> Text:
+    """A global finding's; a project's are in its detail (tack.tui.projects)."""
     out = Text()
     out.append(f.severity, style=SEVERITY_STYLE[f.severity])
     out.append(f"  {f.id}\n", style="bold")
-    out.append(f"{tilde(f.project) if f.project else 'global'}\n")
     if f.path is not None:
         out.append(f"{tilde(f.path)}\n")
     out.append(f"\n{f.message}\n")
-    if f.fix and f.project:
-        path = tilde(f.project)
-        if shlex.quote(str(f.project)) != str(f.project):
-            path = shlex.quote(str(f.project))
-        out.append(f"\nf applies the {f.fix} fix (tack fix {path} {f.fix})\n", style="green")
-    elif f.command:
+    if f.command:
         out.append(f"\n{shlex.join(f.command)} fixes it\n", style="green")
     return out
 

@@ -1009,8 +1009,9 @@ repository's working tree, `node_modules`, hidden directories, or excluded
 paths). `exclude` wins over both: a repository that is excluded, or inside an
 excluded directory, is skipped even when it is the current one or is itself
 listed in `roots` (DEC-42).
-With no project to cover, only the global checks run, and `status` and `doctor` say how to
-set `projects.roots`; tack never guesses where projects are. `tack doctor
+With no project to cover, only the global checks run, and `status` and `doctor`
+say why and what to do: how to set `projects.roots`, or that `exclude` leaves
+the repositories out. tack never guesses where projects are. `tack doctor
 PATH…` audits the given paths instead: a path that is a repository is one
 project, any other directory is searched like a root.
 

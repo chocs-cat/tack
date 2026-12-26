@@ -1,9 +1,10 @@
-"""The tack app: Skills & Plugins, Sources and Doctor tabs over the CLI's
-operations.
+"""The tack app: two views over the CLI's operations, one per scope (DEC-37).
+Global has the Skills & Plugins, Sources and Checks tabs; Projects is
+tack.tui.projects.
 
 Opening it runs the automatic path for tack's own plugin (tack.autopath).
 
-The local state (status and the audit) and the upstream fetch load in
+The local state (status and the audits, global first) and the upstream fetch load in
 background threads. Actions run through ActionScreen, which previews them as
 a dry run first; an action and a fetch share a lock, so they never work in
 one checkout at once. Quitting stops the fetch rather than waiting for it,
@@ -52,35 +53,45 @@ from tack import (
     plugins,
     scaffold,
     selfupgrade,
+    settings,
     status,
     sync,
     update,
 )
 from tack.config import Config, ConfigError
 from tack.doctor.findings import SEVERITIES, Finding
+from tack.doctor.projects import uncovered
 from tack.sync import Result
 from tack.text import plural, tilde
-from tack.tui import render
+from tack.tui import projects, render
 from tack.tui.dialogs import (
     Action,
     ActionScreen,
     AddScreen,
     ChooseScreen,
+    FoldersScreen,
     OfferScreen,
     page,
 )
 from tack.tui.settings import SettingsScreen
 from tack.tui.upgrade import UpgradeScreen
 
-# Each tab's id and title. Skills and plugins share the first (DEC-32).
-TABS = {"skills": "Skills & Plugins", "sources": "Sources", "doctor": "Doctor"}
-# The tabs each action belongs to; the others' belong to every tab.
-_TAB_ACTIONS: dict[str, tuple[str, ...]] = {
+# Global's tabs, each's id and title. Skills and plugins share the first (DEC-32).
+TABS = {"skills": "Skills & Plugins", "sources": "Sources", "checks": "Checks"}
+PROJECTS = "projects"  # the other view; its table and detail are named as a tab's
+PLACES = (*TABS, PROJECTS)
+GLOBAL_SCOPE = (
+    "What your agents have in every directory. tack manages it: it deploys what tack.toml says."
+)
+# The places each action belongs to; the others' belong to every one.
+_ACTIONS: dict[str, tuple[str, ...]] = {
     "update": ("sources",),
     "add": ("sources",),
     "remove": ("sources",),
     "pager": ("sources",),
-    "fix": ("doctor",),
+    "fix": (PROJECTS,),
+    "fix_one": (PROJECTS,),
+    "folders": (PROJECTS,),
     "sort_next": ("skills",),
     "sort_reverse": ("skills",),
     "group": ("skills",),
@@ -162,6 +173,7 @@ class TackApp(App[None]):
     TITLE = "tack"
     CSS = """
     TabPane { padding: 0; }
+    .scope { height: auto; padding: 0 1; }
     .pane { height: 1fr; }
     DataTable { width: 1fr; height: 1fr; }
     .detail { width: 1fr; height: 1fr; border-left: solid $primary; padding: 0 1; }
@@ -174,6 +186,9 @@ class TackApp(App[None]):
     #dialog-title { text-style: bold; margin-bottom: 1; }
     #dialog-buttons { height: auto; margin-top: 1; }
     #dialog-buttons Button { margin-right: 2; }
+    #invitation { display: none; color: $text-accent; }
+    #dialog-buttons.stacked Button { margin-bottom: 1; }
+    #dialog TextArea { height: 6; margin-bottom: 1; }
     #dialog Input { margin-bottom: 1; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -181,7 +196,9 @@ class TackApp(App[None]):
         Binding("u", "update", "Update"),
         Binding("a", "add", "Add"),
         Binding("x", "remove", "Remove"),
-        Binding("f", "fix", "Fix"),
+        Binding("f", "fix", "Fix project"),
+        Binding("F", "fix_one", "Fix one thing"),
+        Binding("c", "folders", "Choose folders"),
         Binding("p", "pager", "Pager"),
         Binding("o", "sort_next", "Sort"),
         Binding("O", "sort_reverse", "Reverse sort", show=False),
@@ -191,7 +208,8 @@ class TackApp(App[None]):
         Binding("U", "upgrade", "Upgrade tack"),
         Binding("1", "tab('skills')", "Skills & Plugins", show=False),
         Binding("2", "tab('sources')", "Sources", show=False),
-        Binding("3", "tab('doctor')", "Doctor", show=False),
+        Binding("3", "tab('checks')", "Checks", show=False),
+        Binding("4", "tab('projects')", "Projects", show=False),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -201,7 +219,10 @@ class TackApp(App[None]):
         self.cfg: Config | None = None
         self.status: status.Status | None = None
         self.abouts: dict[tuple[str, str], render.PluginAbout] = {}  # by source and plugin
-        self.audit: doctor.Report | None = None
+        self.audit: doctor.Report | None = None  # the global one
+        self.projects: doctor.Projects | None = None
+        self.uncovered = ("", "")  # with no project: why, and what to do
+        self._offered: tuple[str, int, bool] | None = None  # what the footer was built for
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
@@ -231,16 +252,28 @@ class TackApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield FixedHeader()
-        with TabbedContent(initial="skills"):
-            for tab, title in TABS.items():
-                with TabPane(title, id=tab), Horizontal(classes="pane"):
-                    kind = GroupedTable if tab == "skills" else DataTable
-                    table: DataTable[Any] = kind(id=f"{tab}-table", cursor_type="row")
-                    table.zebra_stripes = True
-                    yield table
-                    with VerticalScroll(classes="detail"):
-                        yield Static(id=f"{tab}-detail")
+        with TabbedContent(id="views", initial="global"):
+            with TabPane("Global", id="global"):
+                yield Static(GLOBAL_SCOPE, classes="scope")
+                with TabbedContent(id="tabs", initial="skills"):
+                    for tab, title in TABS.items():
+                        with TabPane(title, id=tab):
+                            yield from self._table_and_detail(tab)
+            with TabPane("Projects", id=PROJECTS):
+                yield Static(projects.SCOPE, classes="scope")
+                yield Static(projects.INVITATION, id="invitation", classes="scope")
+                yield Static(id="projects-summary", classes="scope")
+                yield from self._table_and_detail(PROJECTS)
         yield Footer()
+
+    def _table_and_detail(self, place: str) -> ComposeResult:
+        with Horizontal(classes="pane"):
+            kind = GroupedTable if place == "skills" else DataTable
+            table: DataTable[Any] = kind(id=f"{place}-table", cursor_type="row")
+            table.zebra_stripes = True
+            yield table
+            with VerticalScroll(classes="detail"):
+                yield Static(id=f"{place}-detail")
 
     def on_mount(self) -> None:
         self.title = f"tack {__version__}"
@@ -263,8 +296,8 @@ class TackApp(App[None]):
         if cfg is not None and due in ("switch", "refresh"):
             act = autopath.switch if due == "switch" else autopath.refresh
             # The tabs load once the path is done, so they show the result.
-            for tab in TABS:
-                self._detail(tab, Text("updating tack's plugin...", style="dim"))
+            for place in PLACES:
+                self._detail(place, Text("updating tack's plugin...", style="dim"))
             self._start_automatic(act, cfg)
             return
         self.action_refresh()
@@ -407,14 +440,23 @@ class TackApp(App[None]):
             self.cfg = None
             self._check_releases(None)
             self.notify(str(e), title="tack.toml", severity="error", timeout=30)
-            for tab in TABS:
-                self._detail(tab, Text(str(e), style="red"))
+            for place in PLACES:
+                self._detail(place, Text(str(e), style="red"))
+            self.projects = None
+            self._invite(False)
+            self._table(PROJECTS).clear()  # so that the error stays in the detail
+            self._projects_line("")
+            self._offer_actions()
             return
         self._check_releases(self.cfg)
         if not self._grouping_set:  # g changes it from then on
             self.view.grouped = self.cfg.tui.group_by_source
             self._grouping_set = True
         self.fetching = True
+        self._invite(not self.cfg.roots)
+        self._projects_line(projects.CHECKING)
+        if not self._table(PROJECTS).row_count:
+            self._detail(PROJECTS, Text(projects.CHECKING, style="dim"))
         self._load_local(self.cfg)
         # A refresh replaces the running fetch: stopped, it gives up the
         # checkouts lock at once rather than finish first (DEC-29).
@@ -428,6 +470,15 @@ class TackApp(App[None]):
             self._read_local(cfg)
 
     def _read_local(self, cfg: Config) -> None:
+        self._read_global(cfg)
+        # The projects are read last, as they take longest, and whatever is
+        # wrong with the sources.
+        audited, why = doctor.check_projects(cfg), ("", "")
+        if not audited.projects and not audited.clones:
+            why = uncovered(cfg)
+        self.call_from_thread(self._show_projects, cfg, audited, why)
+
+    def _read_global(self, cfg: Config) -> None:
         try:
             # Each agent's plugins are listed once, and the plugin plan made
             # once (it reads each plugin clone's state), for the plugins'
@@ -435,13 +486,13 @@ class TackApp(App[None]):
             inventories = agents.inventories(cfg.paths, config.PLUGIN_HARNESSES)
             plan = plugins.plan(cfg)
             st = status.status(cfg, inventories, plan)
-            audit = doctor.run(cfg, inventories=inventories, plugin_plan=plan)
+            audit = doctor.run(cfg, project_checks=False, inventories=inventories, plugin_plan=plan)
             kept = plugins.kept(plan, deploy.load_record(cfg.paths))
             abouts = render.plugin_abouts(plan, kept)
         except ConfigError as e:
             self.call_from_thread(self.notify, str(e), severity="error")
             return
-        self.call_from_thread(self._show_local, st, audit, abouts)
+        self.call_from_thread(self._show_local, cfg, st, audit, abouts)
 
     @work(thread=True, exclusive=True, group="upstream")
     def _load_upstream(self, cfg: Config, stop: threading.Event) -> None:
@@ -461,18 +512,26 @@ class TackApp(App[None]):
 
     def _show_local(
         self,
+        cfg: Config,
         st: status.Status,
         audit: doctor.Report,
         abouts: dict[tuple[str, str], render.PluginAbout],
     ) -> None:
-        # Errors first, then warnings, then info; by project within each.
-        order = {s: i for i, s in enumerate(SEVERITIES)}
-        audit.findings.sort(key=lambda f: (order[f.severity], str(f.project or "")))
+        if cfg is not self.cfg:  # a refresh replaced this reading
+            return
+        audit.findings.sort(key=lambda f: SEVERITIES.index(f.severity))
         self.status, self.audit, self.abouts = st, audit, abouts
         with contextlib.suppress(NoMatches):  # the app quit while this was loading
             self._fill_skills()
             self._fill_sources()
-            self._fill_doctor()
+            self._fill_checks()
+
+    def _show_projects(self, cfg: Config, audited: doctor.Projects, why: tuple[str, str]) -> None:
+        if cfg is not self.cfg:  # a refresh replaced this reading
+            return
+        self.projects, self.uncovered = audited, why
+        with contextlib.suppress(NoMatches):  # the app quit while this was loading
+            self._fill_projects()
 
     def _show_upstream(self, report: outdated.Report | None, stop: threading.Event) -> None:
         if stop.is_set():  # a newer fetch replaced this one as it finished
@@ -481,27 +540,48 @@ class TackApp(App[None]):
         with contextlib.suppress(NoMatches):  # the app quit while this was fetching
             self._fill_sources()
 
-    def _show_tab(self, tab: str) -> None:
-        """Activate `tab` and focus its table. Focusing a table queues a
-        message that activates the tab it's in; one still queued from earlier
-        would undo a tab set directly, but not this, which queues after it."""
-        self.query_one(TabbedContent).active = tab
-        self._table(tab).focus()
+    @property
+    def place(self) -> str:
+        """The one of `PLACES` on screen."""
+        view = self.query_one("#views", TabbedContent).active
+        return self.query_one("#tabs", TabbedContent).active if view == "global" else view
+
+    def _show_place(self, place: str) -> None:
+        """Activate a place and focus its table. Focusing a table queues
+        messages that activate the tab and the view it's in; one still queued
+        from earlier would undo what is set directly, but not this, which
+        queues after it."""
+        if place in TABS:
+            self.query_one("#tabs", TabbedContent).active = place
+        self.query_one("#views", TabbedContent).active = "global" if place in TABS else place
+        self._table(place).focus()
 
     @on(TabbedContent.TabActivated)
     def _tab_activated(self, event: TabbedContent.TabActivated) -> None:
-        tab = event.pane.id or ""
+        if event.tabbed_content.id not in ("views", "tabs"):  # another screen's
+            return
         with contextlib.suppress(NoMatches):  # the app is closing
-            # A late event for a tab that is no longer active is ignored:
-            # focusing its table would activate that tab again, and two such
-            # events would swap the tabs back and forth for good.
-            if tab != self.query_one(TabbedContent).active:
+            # A late event for a view or a tab that is no longer on screen is
+            # ignored: focusing its table would activate it again, and two such
+            # events would swap the two back and forth for good.
+            place = self.place
+            if event.pane.id not in (place, "global" if place in TABS else None):
                 return
-            if tab in TABS:
-                self._table(tab).focus()
-            self.refresh_bindings()
+            self._table(place).focus()
+            self._offer_actions()
 
-    # --- the tabs -------------------------------------------------------------
+    def _offer_actions(self) -> None:
+        """Have the footer show the actions that apply. It is built anew each
+        time, so only when they have changed."""
+        place, fixes, cfg = self.place, 0, self.cfg
+        if place == PROJECTS and (p := self._project()) is not None:
+            fixes = len(projects.offered(p.findings))
+        offered = (place, min(fixes, 2), cfg is not None and not cfg.roots)
+        if offered != self._offered:
+            self._offered = offered
+            self.default_screen.refresh_bindings()  # its footer, also behind a dialog
+
+    # --- the tables -----------------------------------------------------------
 
     def _table(self, tab: str) -> DataTable[Any]:
         return self.query_one(f"#{tab}-table", DataTable)
@@ -686,17 +766,40 @@ class TackApp(App[None]):
             rows.append((s.name, [s.name, s.kind, state]))
         self._refill("sources", ["source", "kind", "state"], rows)
 
-    def _fill_doctor(self) -> None:
+    def _fill_checks(self) -> None:
         if self.audit is None:
             return
         rows = []
         for i, f in enumerate(self.audit.findings):
-            where = tilde(f.project) if f.project else "global"
             severity = Text(f.severity, style=render.SEVERITY_STYLE[f.severity])
-            rows.append((str(i), [severity, f.id, where, f.fix or ""]))
-        self._refill("doctor", ["severity", "finding", "where", "fix"], rows)
+            rows.append((str(i), [severity, f.id]))
+        self._refill("checks", ["severity", "finding"], rows)
         if not rows:
-            self._detail("doctor", Text("no findings", style="green"))
+            self._detail("checks", Text("no findings", style="green"))
+
+    def _invite(self, invite: bool) -> None:
+        self.query_one("#invitation", Static).display = invite
+
+    def _projects_line(self, text: str) -> None:
+        self.query_one("#projects-summary", Static).update(text)
+
+    def _fill_projects(self) -> None:
+        if self.projects is None or self.cfg is None:
+            return
+        rows = [(str(p.path), projects.row(p)) for p in projects.ordered(self.projects.projects)]
+        self._refill(PROJECTS, ["project", *projects.AREAS], rows)
+        self._projects_line(projects.summary(self.projects))
+        if not rows:
+            why, remedy = self.uncovered
+            # With no folders chosen, the invitation says what to do.
+            body = f"{why}\n\n{remedy}" if why and self.cfg.roots else why
+            self._detail(PROJECTS, Text(body))
+
+    def _project(self) -> doctor.Project | None:
+        """The project under the cursor."""
+        key = self._selected(PROJECTS)
+        found = self.projects.projects if self.projects is not None else []
+        return next((p for p in found if str(p.path) == key), None)
 
     def _upstream(self, name: str) -> outdated.SourceReport | None:
         if self.upstream is None:
@@ -704,14 +807,20 @@ class TackApp(App[None]):
         return next((r for r in self.upstream.sources if r.name == name), None)
 
     def _finding(self) -> Finding | None:
-        key = self._selected("doctor")
+        key = self._selected("checks")
         return self.audit.findings[int(key)] if self.audit is not None and key else None
 
     @on(DataTable.RowHighlighted)
     def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        self._show_detail((event.data_table.id or "").removesuffix("-table"))
+        with contextlib.suppress(NoMatches):  # the app is closing
+            self._show_detail((event.data_table.id or "").removesuffix("-table"))
 
     def _show_detail(self, tab: str) -> None:
+        if tab == PROJECTS:
+            if (p := self._project()) is not None:
+                self._detail(tab, projects.detail(p))
+            self._offer_actions()  # which fixes there are
+            return
         key = self._selected(tab)
         if key is None or self.status is None:
             return
@@ -734,20 +843,28 @@ class TackApp(App[None]):
                 selects_plugins=spec is not None and spec.plugins != (),
             )
             self._detail(tab, detail)
-        elif tab == "doctor" and (f := self._finding()) is not None:
+        elif tab == "checks" and (f := self._finding()) is not None:
             self._detail(tab, render.finding_detail(f))
 
     # --- actions --------------------------------------------------------------
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Show each tab's actions only on the tabs they belong to."""
-        tabs = _TAB_ACTIONS.get(action)
-        if tabs is None:
+        """Show each place's actions only there, and a fix only where tack has one."""
+        places = _ACTIONS.get(action)
+        if places is None:
             return True
-        return self.query_one(TabbedContent).active in tabs
+        if self.place not in places:
+            return False
+        if action == "folders":
+            return self.cfg is not None and not self.cfg.roots
+        if action in ("fix", "fix_one"):
+            p = self._project()
+            fixes = len(projects.offered(p.findings)) if p is not None else 0
+            return fixes > (1 if action == "fix_one" else 0)
+        return True
 
     def action_tab(self, tab: str) -> None:
-        self._show_tab(tab)
+        self._show_place(tab)
 
     def _act(
         self,
@@ -829,35 +946,64 @@ class TackApp(App[None]):
             self._act(f"Remove {name}", lambda dry: edit.remove(cfg, name, dry_run=dry))
 
     def action_fix(self) -> None:
-        if self._busy():
+        """All of a project's fixes."""
+        if (p := self._project()) is not None:
+            self._fix(p, projects.offered(p.findings))
+
+    def action_fix_one(self) -> None:
+        p = self._project()
+        if p is None:
             return
-        f, cfg = self._finding(), self.cfg
-        if f is None or cfg is None:
+        does = {projects.DOES[name]: name for name in projects.offered(p.findings)}
+
+        def chosen(what: str | None) -> None:
+            if what is not None:
+                self._fix(p, [does[what]], what)
+
+        question = f"Which fix should tack make in {tilde(p.path)}?"
+        self.push_screen(ChooseScreen(question, list(does), stacked=True), chosen)
+
+    def action_folders(self) -> None:
+        """The invitation to choose the folders that hold projects (DEC-38)."""
+        cfg = self.cfg
+        if self._busy() or cfg is None:
             return
-        if f.fix is None or f.project is None:
-            self.notify(f"{f.id} has no fix tack can apply")
+
+        def named(folders: list[str] | None) -> None:
+            if folders:
+                self._act(
+                    "Choose project folders",
+                    lambda dry: settings.set_value(cfg, "projects.roots", folders, dry_run=dry),
+                )
+
+        self.push_screen(FoldersScreen(), named)
+
+    def _fix(self, p: doctor.Project, fixes: list[str], what: str = "") -> None:
+        """Apply `fixes` as `tack fix` does, first asking whose hooks to keep
+        when they differ (DEC-43)."""
+        cfg = self.cfg
+        if self._busy() or cfg is None or not fixes:
             return
-        fix, project = f.fix, f.project
+        where = tilde(p.path)
 
         def fixed(source: str | None) -> None:
             self._act(
-                f"Fix {fix} in {tilde(project)}",
-                lambda dry: scaffold.scaffold(cfg, fix, project, source=source, dry_run=dry),
+                f"Fix {where}: {what}" if what else f"Fix {where}",
+                lambda dry: scaffold.fix(cfg, p.path, fixes, source=source, dry_run=dry),
                 idle="nothing to fix",
-                fixing=project,
+                fixing=p.path,
             )
 
-        if f.id == "hook-mismatch":
-
-            def chosen(source: str | None) -> None:
-                if source is not None:
-                    fixed(source)
-
-            self.push_screen(
-                ChooseScreen("Whose version of the hook wins?", list(cfg.harnesses)), chosen
-            )
-        else:
+        if not projects.asks_whose(p.findings, fixes):
             fixed(None)
+            return
+
+        def chosen(source: str | None) -> None:
+            if source is not None:
+                fixed(source)
+
+        question = f"A hook differs between the agents in {where}. Whose version should tack keep?"
+        self.push_screen(ChooseScreen(question, list(cfg.harnesses)), chosen)
 
     def action_settings(self) -> None:
         if self._busy():
@@ -886,7 +1032,7 @@ class TackApp(App[None]):
         self.push_screen(SettingsScreen(cfg, save))
 
     def action_pager(self) -> None:
-        if self.query_one(TabbedContent).active != "sources":
+        if self.place != "sources":
             return
         name = self._selected("sources")
         up = self._upstream(name) if name else None

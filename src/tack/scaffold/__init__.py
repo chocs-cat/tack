@@ -1,6 +1,6 @@
 """`tack fix`: apply `doctor`'s fixes to one project (design.md *Fixing a
-project*). `scaffold` applies a single one, for the TUI and the command's old
-form, `tack scaffold FIX PATH`.
+project*), for the command and the TUI. `scaffold` applies a single one, for the
+command's old form, `tack scaffold FIX PATH`.
 
 A fix writes, moves and removes files so that the project's findings with
 that fix go away, and never commits. Each fix plans before it changes

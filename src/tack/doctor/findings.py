@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -8,6 +9,12 @@ Severity = Literal["error", "warn", "info"]
 Area = Literal["instructions", "skills", "plugins", "hooks", "sources"]
 Command = tuple[str, ...]
 SEVERITIES: tuple[Severity, ...] = ("error", "warn", "info")
+# Each severity for people: one, and several.
+WORDS: dict[Severity, tuple[str, str]] = {
+    "error": ("error", "errors"),
+    "warn": ("warning", "warnings"),
+    "info": ("info", "info"),
+}
 
 
 @dataclass(frozen=True)
@@ -22,3 +29,13 @@ class Finding:
     area: Area = field(kw_only=True)
     # The tack command that makes it go away, run as it is from anywhere (DEC-41).
     command: Command | None = None
+
+
+def counted(findings: Sequence[Finding]) -> str:
+    """How many of each severity, for people; "" for none."""
+    counts = {s: sum(f.severity == s for f in findings) for s in SEVERITIES}
+    return ", ".join(f"{n} {WORDS[s][n != 1]}" for s, n in counts.items() if n)
+
+
+def worst(findings: Sequence[Finding]) -> Severity | None:
+    return next((s for s in SEVERITIES if any(f.severity == s for f in findings)), None)
