@@ -755,9 +755,11 @@ class TackApp(App[None]):
         run: Action,
         idle: str = "nothing to do",
         then: Callable[[bool], None] | None = None,
+        fixing: Path | None = None,
     ) -> None:
         """Preview an action, run it once confirmed, then auto-commit as the CLI
-        does, and refresh the tabs; `then` hears whether it ran."""
+        does (but not in `fixing`, a project being fixed: DEC-40), and refresh
+        the tabs; `then` hears whether it ran."""
         cfg = self.cfg
         if cfg is None:
             self.notify("fix tack.toml first", severity="error")
@@ -766,7 +768,7 @@ class TackApp(App[None]):
         def with_commit(dry_run: bool) -> Result:
             result = run(dry_run)
             if not commit.disabled():
-                result.extend(commit.autocommit(cfg, dry_run=dry_run))
+                result.extend(commit.autocommit(cfg, dry_run=dry_run, fixing=fixing))
             return result
 
         def done(ran: bool | None) -> None:
@@ -842,6 +844,7 @@ class TackApp(App[None]):
                 f"Fix {fix} in {tilde(project)}",
                 lambda dry: scaffold.scaffold(cfg, fix, project, source=source, dry_run=dry),
                 idle="nothing to fix",
+                fixing=project,
             )
 
         if f.id == "hook-mismatch":

@@ -126,7 +126,7 @@ def _carried(
     """`duplicate-plugin-skill` for each plugin the manifest deploys to the
     harness whose files can be read, by name: the skills it carries that the
     manifest also links there (DEC-27), at the plugin's directory. No
-    `scaffold` fix: the fix is a manifest edit."""
+    `tack fix` fix: the fix is a manifest edit."""
     for name, sel in sorted(plan.plugins.get(h, {}).items()):
         if sel.directory is None or name in unreadable:
             continue

@@ -11,7 +11,7 @@ skills, and hooks.
 `tack sync` deploys skills and selected plugins from the manifest's sources,
 `tack status` shows which skills and plugins are where, `tack outdated` and
 `tack update` track upstream, `tack add`, `tack remove` and `tack config` edit
-the manifest, `tack doctor` audits, and `tack scaffold` applies the fixes it suggests. A
+the manifest, `tack doctor` audits, and `tack fix` applies the fixes it suggests. A
 `path` source with `autocommit = true` (and `autopush`) has its skill edits
 committed, and pushed, whenever a command that changes things runs. A bare
 `tack` opens a TUI over all of it: Skills & Plugins (grouped by source, and
@@ -101,9 +101,31 @@ tack config get           # the manifest's settings, and which are defaults
 tack config set projects.roots --add ~/Code   # change one; `unset` restores its default
 tack doctor               # audit the harnesses and the projects under projects.roots
 tack doctor --json        # for scripts; exit 1 when there is an error or warning
-tack scaffold hooks ~/Code/app --dry-run   # the diff a doctor fix would make
+tack fix                  # fix the project you are in (see Fixing a project)
 tack upgrade              # upgrade tack itself (see Upgrading)
 ```
+
+### Fixing a project
+
+```sh
+tack fix --dry-run              # the diff of every fix for the repository you are in
+tack fix ~/Code/app             # another project; shows the diff, then asks
+tack fix ~/Code/app agents-md   # only this fix
+tack fix ~/Code/app hooks --from claude-code   # whose version wins where hooks differ
+```
+
+`tack fix` applies the fixes `tack doctor` names for a project: `agents-md`
+(`CLAUDE.md` imports `AGENTS.md`), `skills-dir` (`.claude/skills` links to
+`.agents/skills`) and `hooks` (each hook is registered for both agents). It
+stages what it changes and never commits there, so you have one change to
+review and commit. A fix that can't be applied safely changes nothing and says
+why (exit `1`) while the others go ahead, and findings with no fix are listed
+as left to do by hand.
+
+In a terminal it asks before changing anything; `--yes` skips the question.
+Scripts and `--json` runs are never asked. `--json` adds `project` and
+`by_hand`, the findings with no fix, to what the other changing commands give.
+The command's old form, `tack scaffold FIX PATH`, still works.
 
 ## Manifest and plugins
 
@@ -264,7 +286,7 @@ plugin one file turns on or off and the other sets differently, or not at
 all, is reported at the file that turns it on (or off, against nothing),
 naming that agent, with what to add to the other file. It reads only those
 two files and runs no agent, so it runs under `--projects-only` too. There
-is no `scaffold` fix: only you know the other agent's name for the
+is no `tack fix` for it: only you know the other agent's name for the
 marketplace. A settings file that can't be parsed is `unreadable-file`, and
 the project's plugin settings go unchecked until it is fixed.
 
@@ -323,7 +345,7 @@ tack's package carries two skills for coding agents, as one plugin named
   reorganizes, a project's agent instructions: `AGENTS.md` as the one
   instructions file, `CLAUDE.md` importing it, project skills in
   `.agents/skills`. It applies that layout with
-  `tack scaffold` and checks it with `tack doctor`.
+  `tack fix` and checks it with `tack doctor`.
 
 tack offers it the first time you open the TUI or run a command in a
 terminal: install, not now, or don't ask again. Or deploy it yourself:

@@ -891,8 +891,8 @@ only report, and never commit.
 
 1. Skip, with a note, if the skills directory isn't in a git work tree, or the
    repository is mid-merge, mid-rebase, mid-cherry-pick or mid-revert, on a
-   detached HEAD, or has conflicts. `fix` also skips the repository of the
-   project it is fixing (DEC-40).
+   detached HEAD, or has conflicts. `fix`, from the TUI too, also skips the
+   repository of the project it is fixing (DEC-40).
 2. Stage only changes inside the source's skill directories (the directories
    in its `subdir`) — never anything else in the repository, not even a loose
    file beside them in `subdir`, so unrelated work is not swept into the
