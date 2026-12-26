@@ -16,8 +16,8 @@ It works at two scopes:
 | tack | **manages** it: installs, updates and removes | **checks** it, and fixes it when asked, never committing |
 | Commands | `sync`, `status`, `outdated`, `update`, `add`, `remove`, `doctor` | `status`, `doctor`, `fix` |
 
-A bare `tack` opens a TUI over the same operations, with every action
-previewed before it runs.
+A bare `tack` opens [a TUI](#the-tui) over the same operations, with every
+action previewed before it runs.
 
 ## Install
 
@@ -91,7 +91,7 @@ In a repository, with nothing configured, `tack doctor` says what one agent
 can't see there and gives the command that fixes it:
 
 ```sh
-tack                      # the TUI
+tack                      # the TUI (see below)
 tack status               # Global: what is deployed where. Projects: which are in step
 tack doctor               # what is wrong in each scope, and what fixes it
 ```
@@ -119,6 +119,34 @@ tack fix                  # fix the project you are in (see Fixing a project)
 
 `tack config get` lists the [settings](#settings), and `tack upgrade` upgrades
 tack itself.
+
+### The TUI
+
+`tack` opens on two views, one per scope. Each says how many things need
+attention in the other: errors and warnings count, a source that is only behind
+upstream doesn't.
+
+- **Global** has three tabs. *Skills & Plugins* (`1`) shows each one's state in
+  each agent, *Sources* (`2`) what changed upstream or is uncommitted, and
+  *Checks* (`3`) what is wrong.
+- **Projects** (`4`) shows whether each project's instructions, skills, hooks
+  and plugins are in step, those that need attention first.
+
+A problem is worded by what it does to your agents, with the key that fixes it
+or what to do by hand. The footer lists the keys that apply where you are:
+
+| Key | Where | What it does |
+|---|---|---|
+| `s` | Global | Sync. |
+| `u`, `a`, `x` | Sources | Update, add or remove a source. |
+| `p` | Sources | Show the upstream diff in your pager. |
+| `space`, `g`, `o` | Skills & Plugins | Fold a source, group by source or not, sort by the next column (`O` reverses). |
+| `f`, `F` | Projects | Fix all of a project, or one thing. |
+| `c` | Projects | Choose the folders that hold your projects, while none are chosen. |
+| `,`, `r`, `U`, `q` | Everywhere | Settings, refresh, upgrade tack, quit. |
+
+Every change is shown first, titled with what it acts on (Global, the project or
+`tack.toml`), and made once you confirm.
 
 ## Global
 
@@ -198,7 +226,7 @@ enables or disables plugins, and a source sync can't reach keeps its
 existing plugins. A sync with no plugin selections, marketplace directory,
 or recorded installs runs no agent CLI. Beyond `add`, plugin selections are
 edited by hand. The TUI's Skills & Plugins tab shows each selected plugin's
-state in each agent, and any problem `sync` reports about it.
+state in each agent, and what is wrong with it.
 
 `tack status` shows each selected plugin's state in each agent it targets,
 read through `claude plugin list` and `codex plugin list` (and their
