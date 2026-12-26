@@ -1,5 +1,5 @@
 {
   "name": "tack",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Skills that teach coding agents to run tack and to set up a project's agent instructions."
 }
