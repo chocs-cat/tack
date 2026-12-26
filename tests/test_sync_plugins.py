@@ -66,7 +66,7 @@ def run(cfg: Config, **kw: Any) -> sync.Result:
 
 
 def listing(c: Call) -> bool:
-    return c.args[-2:] == ["list", "--json"]
+    return "list" in c.args[1:3]
 
 
 def ran(standins: Standins, cli_name: str | None = None, *, since: int = 0) -> list[str]:

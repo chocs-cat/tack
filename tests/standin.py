@@ -163,6 +163,13 @@ class Standins:
         else:
             self.answer(cli, args, stderr=f"Error: {message}\n", code=1)
 
+    def hang(self, cli: str, child: Path) -> None:
+        """Make every command of `cli` wait forever for a process it starts,
+        whose id it writes to `child`."""
+        exe = self.bin_dir / cli
+        exe.write_text(f"#!/bin/sh\nsleep 600 &\necho $! > {shlex.quote(str(child))}\nwait\n")
+        exe.chmod(0o755)
+
     def remove(self, cli: str) -> None:
         """Take a stand-in away: it is no longer on PATH."""
         (self.bin_dir / cli).unlink()
@@ -478,6 +485,10 @@ def main(argv: list[str]) -> int:
         i = plain.index("--scope")
         scope = plain[i + 1]
         del plain[i : i + 2]
+
+    # Codex's features aren't modelled: no plugin here is from its remote catalog.
+    if cli == "codex" and plain[-2:] == ["--disable", "remote_plugin"]:
+        del plain[-2:]
 
     agent = Agent(cli, state)
     try:

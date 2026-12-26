@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from textual.pilot import Pilot
 
-from tack import autopath, config, deploy, sources, sync
+from tack import agents, autopath, config, deploy, sources, sync
 from tack.tui.app import TackApp
 from tack.tui.dialogs import OfferScreen
 from tests.helpers import load, write
@@ -111,7 +111,8 @@ def test_a_failed_switch_is_a_notification(home: Path, standins: Standins) -> No
     assert [s for s, m in said if "couldn't switch" in m] == ["error"]
 
 
-def test_a_refresh(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def stale(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> config.Config:
+    """tack's plugin deployed, then a tack that carries another version of it."""
     cfg = load(home, SHIPPED)
     sync.sync(cfg)
     package = tmp_path / "package"
@@ -122,6 +123,11 @@ def test_a_refresh(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     )
     write(package / "skills" / "tack" / "SKILL.md", "---\nname: tack\ndescription: New.\n---\n")
     monkeypatch.setattr(sources, "SHIPPED", package)
+    return cfg
+
+
+def test_a_refresh(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = stale(home, tmp_path, monkeypatch)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
@@ -130,6 +136,22 @@ def test_a_refresh(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     copy = cfg.paths.marketplace_dir / "plugins" / "tack" / "skills" / "tack" / "SKILL.md"
     assert "New." in copy.read_text()
+
+
+def test_an_agent_that_hangs_does_not_hold_the_app(
+    home: Path, tmp_path: Path, standins: Standins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale(home, tmp_path, monkeypatch)
+    monkeypatch.setattr(agents, "LIST_TIMEOUT_S", 2.0)
+    standins.hang("codex", tmp_path / "child")
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await settle(pilot)
+        assert [r[0] for r in rows(app, "sources")] == ["tack"]  # the tabs loaded
+
+    said = run_app(scenario)
+
+    assert any(s == "error" and "codex" in m and "didn't answer" in m for s, m in said)
 
 
 def test_quitting_does_not_cut_it_short(

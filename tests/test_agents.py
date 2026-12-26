@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -125,7 +126,7 @@ def test_command_arguments(paths: Paths) -> None:
         agents.list_marketplaces: ["claude", "plugin", "marketplace", "list", "--json"],
     }
     codex = {
-        agents.list_plugins: ["codex", "plugin", "list", "--json"],
+        agents.list_plugins: ["codex", "plugin", "list", "--disable", "remote_plugin", "--json"],
         agents.list_marketplaces: ["codex", "plugin", "marketplace", "list", "--json"],
     }
     for build, args in claude.items():
@@ -186,7 +187,7 @@ def test_commands_run_in_the_data_directory(paths: Paths, standins: Standins) ->
     calls = standins.calls()
     assert [(c.cli, c.args) for c in calls] == [
         ("claude", ["plugin", "list", "--json"]),
-        ("codex", ["plugin", "list", "--json"]),
+        ("codex", ["plugin", "list", "--disable", "remote_plugin", "--json"]),
     ]
     assert all(Path(c.cwd) == paths.data_dir.resolve() for c in calls)
     assert all(c.stdin_devnull for c in calls)
@@ -216,6 +217,34 @@ def test_commands_run_in_a_session_of_their_own(paths: Paths, standins: Standins
     calls = standins.calls()
     assert [c.cli for c in calls] == ["claude", "codex"]
     assert all(c.sid != os.getsid(0) for c in calls)
+
+
+def test_a_list_that_hangs_fails_and_is_ended(
+    paths: Paths, standins: Standins, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agents, "LIST_TIMEOUT_S", 1.0)
+    child = tmp_path / "child"
+    standins.hang("codex", child)
+
+    out = agents.run(agents.list_plugins("codex"), paths)
+
+    assert not out.missing
+    assert out.error == (
+        "`codex plugin list --disable remote_plugin --json` didn't answer within 1 seconds"
+    )
+    # What it had started is ended too: it holds the output tack reads.
+    deadline = time.monotonic() + 30
+    while _alive(int(child.read_text())):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def test_failure_messages(paths: Paths, standins: Standins) -> None:

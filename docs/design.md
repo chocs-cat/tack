@@ -610,7 +610,11 @@ editing the agent's files (principle 5). Each command runs with `--json` and
 stdin closed, in tack's data directory (or an empty temporary one) so that no
 project's plugin settings apply, and in a session of its own so that a tool
 watching the terminal's foreground processes doesn't take tack for a running
-agent. In each harness:
+agent. A `list` that hasn't answered after 15 seconds is ended and counts as
+failed. A command that changes the agent has no limit, since one cut short
+could leave the agent half-changed. Codex's `plugin list` runs without its
+remote catalog (`--disable remote_plugin`), which it may first have to
+download (see [Harness facts](#harness-facts-tack-relies-on)). In each harness:
 
 1. **Register** the marketplace, if a selected plugin targets the harness.
 2. **Install** each selected plugin the agent doesn't list from tack's
@@ -707,7 +711,7 @@ harness it targets: the first of these that applies.
 | State | Meaning |
 |---|---|
 | `collision` | Two sources select the name, for this harness or another (DEC-11). |
-| `unavailable` | The agent's CLI isn't on `PATH`, or its `plugin list` or `plugin marketplace list` fails. |
+| `unavailable` | The agent's CLI isn't on `PATH`, or its `plugin list` or `plugin marketplace list` fails or takes too long. |
 | `conflict` | The harness has a foreign marketplace named `tack`. |
 | `missing` | Not installed from tack's marketplace (in Claude Code, at user scope). |
 | `disabled` | Installed but turned off in the agent. |
@@ -954,7 +958,7 @@ output and the TUI word the problem instead.
 | `not-synced` | warn | A selected skill missing from a harness it targets, or a link pointing somewhere other than the manifest says — including a tack link to a skill no longer selected, a listed skill its source doesn't have, and a source that isn't there (a missing `path`, a git source not yet checked out). Also a selected plugin that isn't `installed` in a harness it targets (any other [state](#plugin-states)), a tack plugin no longer selected, a listed or selected plugin its source's catalog doesn't have or tack can't deploy, and whatever else `sync` would report about plugins (DEC-7, DEC-19). |
 | `name-collision` | error | Two sources select the same skill name for the same harness, or the same plugin name for any harnesses (DEC-11). |
 | `unmanaged-plugin` | info | A plugin installed in a harness at user scope from a marketplace other than tack's and not in `ignore_marketplaces`: installed by hand or by another manager, so nothing keeps it the same across agents and machines. Selecting it from its source does. |
-| `duplicate-plugin` | warn | A plugin tack deploys to a harness is also installed there, under the same name, from another marketplace: the agent loads both. |
+| `duplicate-plugin` | warn | A plugin tack deploys to a harness is also installed there, under the same name, from another marketplace: the agent loads both. One from Codex's `openai-curated-remote` isn't seen, as tack lists Codex's plugins without its remote catalog. |
 | `duplicate-plugin-skill` | warn | A plugin tack deploys to a harness carries a skill tack also links there: the agent loads it twice, as `<skill>` and as `<plugin>:<skill>` (DEC-27). |
 | `bad-skill` | warn | `SKILL.md` missing, without frontmatter, without a `description`, or with a `name` that differs from its directory. |
 | `dirty-source` | info | A `path` source has uncommitted or unpushed skill edits. |
@@ -1471,6 +1475,18 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   `config.toml`), and `remove` still uninstalls it. Registering the
   marketplace again lists it again, still installed (checked
   2026-10-07 against codex-cli 0.160.1 by `tools/agent_facts.py`).
+- **Codex's remote catalog.** `codex plugin list` reads every plugin of
+  Codex's remote marketplace, `openai-curated-remote`, from a file under
+  `~/.codex/cache/remote_plugin_catalog/`. On a signed-in setup the file was
+  339 MB, and the list took 0.7 seconds and 787 MB of memory with it in place.
+  tack had twice hung there on Codex shortly before the file was replaced, and
+  not since: so Codex seems to download it again at times, and `list` to wait
+  for that, though it wasn't seen doing so. With `--disable
+  remote_plugin` it took 0.2 seconds and 46 MB, and left out only the plugins
+  installed from `openai-curated-remote`. `plugin add`, `remove` and
+  `marketplace` take the flag too, and nothing of it is saved to
+  `config.toml`; an unknown feature name is an error (checked 2026-12-26
+  against codex-cli 0.180.0; the name is in its source since at least 0.150.0).
 - **`codex plugin marketplace list --json`** prints `{"marketplaces": […]}`,
   each with `name`, `root`, and `marketplaceSource` (`sourceType` `local` or
   `git`, and `source`, a path or URL).

@@ -45,7 +45,7 @@ def calls(standins: Standins, start: int = 0) -> list[str]:
 LISTS = [
     "claude plugin list --json",
     "claude plugin marketplace list --json",
-    "codex plugin list --json",
+    "codex plugin list --disable remote_plugin --json",
     "codex plugin marketplace list --json",
 ]
 
@@ -414,7 +414,8 @@ def test_a_plugin_whose_files_cant_be_read(
         (
             "list fails where only the marketplace involves it",
             "codex",
-            "`codex plugin list --json` failed: config.toml is broken; tack can't manage codex's "
+            "`codex plugin list --disable remote_plugin --json` failed: config.toml is broken; "
+            "tack can't manage codex's "
             "plugins until it succeeds",
         ),
         (

@@ -14,17 +14,22 @@ A command fails when it exits non-zero or doesn't print the JSON it should;
 the agent's message is Claude Code's `message`, else the last line either
 agent wrote to stderr (without Codex's `Error: ` prefix). A CLI that isn't on
 PATH is an outcome of its own, which `sync` reports as an `agent` problem.
+A `list` that hasn't answered in `LIST_TIMEOUT_S` is ended and has failed; a
+command that changes the agent has no limit, as one cut short could leave the
+agent half-changed.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 from collections.abc import Generator, Iterable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -36,6 +41,7 @@ from tack.config import Paths
 CLIS = config.PLUGIN_CLIS
 # How each agent says a marketplace is a local directory.
 _LOCAL = {"claude-code": "directory", "codex": "local"}
+LIST_TIMEOUT_S = 15.0  # they take about a second; the TUI waits for them on the way out
 
 Kind = Literal["list", "marketplace-list", "register", "install", "uninstall", "unregister"]
 
@@ -67,7 +73,10 @@ def _user(harness: str) -> tuple[str, ...]:
 
 
 def list_plugins(harness: str) -> Command:
-    return _command(harness, "list", "list")
+    """Codex's without its remote catalog: it may first download that, hundreds
+    of megabytes, and all it adds is Codex's own `openai-curated-remote`."""
+    local = ("--disable", "remote_plugin") if harness == "codex" else ()
+    return _command(harness, "list", "list", *local)
 
 
 def list_marketplaces(harness: str) -> Command:
@@ -115,17 +124,10 @@ def run(command: Command, paths: Paths) -> Outcome:
     cli = command.args[0]
     with _workdir(paths) as cwd:
         try:
-            r = subprocess.run(
-                command.args,
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,  # DEC-25
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            r = _call(command, cwd)
+        except subprocess.TimeoutExpired:
+            error = f"`{command}` didn't answer within {LIST_TIMEOUT_S:g} seconds"
+            return Outcome(command, error=error)
         except FileNotFoundError:
             return Outcome(command, error=f"`{cli}` isn't on PATH", missing=True)
         except OSError as e:
@@ -149,6 +151,31 @@ def run(command: Command, paths: Paths) -> Outcome:
     if not well_formed:
         return Outcome(command, error=_garbled(command, r.stderr))
     return Outcome(command, output=output)
+
+
+def _call(command: Command, cwd: Path) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run`, but whatever cuts it short, the time limit or Ctrl-C,
+    ends the agent's children too: one left holding the output open would be
+    waited for."""
+    reads = command.kind in ("list", "marketplace-list")
+    with subprocess.Popen(
+        command.args,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,  # DEC-25; so its process group is its own too
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ) as p:
+        try:
+            out, err = p.communicate(timeout=LIST_TIMEOUT_S if reads else None)
+        except BaseException:
+            with suppress(ProcessLookupError, PermissionError):  # it has just exited
+                os.killpg(p.pid, signal.SIGKILL)
+            raise
+    return subprocess.CompletedProcess(command.args, p.returncode, out, err)
 
 
 @contextmanager

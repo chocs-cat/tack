@@ -255,6 +255,8 @@ def codex_facts(a: Agent, mkt: Path) -> None:
         {"marketplaces": lambda v: v == []})  # fmt: skip
     has("plugin list is empty at first", a.json("list", "list"),
         {"installed": lambda v: v == [], "available": lambda v: isinstance(v, list)})  # fmt: skip
+    has("list takes --disable remote_plugin", a.json("list", "list", "--disable", "remote_plugin"),
+        {"installed": lambda v: v == []})  # fmt: skip
     for label, again in (("marketplace add", False), ("marketplace add again", True)):
         out = a.json(label, "marketplace", "add", str(mkt))
         has(label, out, {"marketplaceName": lambda v: v == "tack", "installedRoot": is_str,

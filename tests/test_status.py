@@ -542,7 +542,7 @@ def test_status_reads_plugins_without_writing(home: Path, standins: Standins) ->
     assert sorted(" ".join([c.cli, *c.args]) for c in standins.calls()[calls:]) == [
         "claude plugin list --json",
         "claude plugin marketplace list --json",
-        "codex plugin list --json",
+        "codex plugin list --disable remote_plugin --json",
         "codex plugin marketplace list --json",
     ]
 
