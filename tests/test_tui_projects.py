@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from textual.pilot import Pilot
 from textual.widgets import DataTable
 
 from tack import doctor
@@ -17,9 +18,10 @@ from tack.config import Config
 from tack.doctor.findings import SEVERITIES, Finding, Severity
 from tack.tui import projects
 from tack.tui.app import TackApp
-from tests.helpers import git, load, repo, skill, write
+from tack.tui.dialogs import ActionScreen, ChooseScreen
+from tests.helpers import git, load, repo, skill, tree, write
 from tests.test_doctor_hooks import settings
-from tests.test_tui import detail, rows, summary, tab
+from tests.test_tui import body, detail, drive, rows, settle, summary, tab
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -163,3 +165,64 @@ def test_usable_while_the_projects_are_checked(home: Path, monkeypatch: pytest.M
             assert app.query_one("#projects-table", DataTable).has_focus
 
     asyncio.run(asyncio.wait_for(main(), 60))
+
+
+def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
+    """One fix is refused, and stops no other."""
+    p = repo(
+        home / "Code" / "[p]",  # not markup
+        {
+            HOOKS: settings(("PostToolUse", "Edit", "./fmt")),
+            ".codex/hooks.json": settings(("PostToolUse", "Write", "./fmt")),
+            MD: "Rules.\n",
+            ".claude/skills/s/SKILL.md": "one\n",
+            ".agents/skills/s/SKILL.md": "another\n",
+        },
+    )
+    before = tree(p)
+    load(home, '[projects]\nroots = ["~/Code"]\n')
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await pilot.press("4", "f")
+        assert isinstance(app.screen, ChooseScreen)
+        assert "~/Code/[p]" in app.screen.question
+        await pilot.press("escape")
+        await settle(pilot)
+        assert not isinstance(app.screen, ActionScreen)
+
+        await pilot.press("f")
+        await pilot.click("#choice-1")  # codex's
+        await settle(pilot)
+        shown = body(app)
+        assert "would move CLAUDE.md -> AGENTS.md" in shown
+        assert "would write .claude/settings.json" in shown
+        assert "refused: skills-dir: " in shown
+        await pilot.press("n")
+        await settle(pilot)
+        assert tree(p) == before
+
+        await pilot.press("F")  # one of them, which asks only for the hooks
+        assert isinstance(app.screen, ChooseScreen)
+        assert app.screen.choices == list(projects.DOES.values())
+        await pilot.click("#choice-0")
+        await settle(pilot)
+        assert "AGENTS.md" in body(app)
+        assert "settings.json" not in body(app)
+        await pilot.press("n")
+
+        await pilot.press("f")
+        await pilot.click("#choice-1")
+        await settle(pilot)
+        await pilot.press("y")
+        await settle(pilot)
+        assert isinstance(app.screen, ActionScreen)
+        assert app.screen.heading == "Fix ~/Code/[p]"  # above the result too
+        assert "refused: skills-dir: " in body(app)
+        await pilot.press("n")
+        await settle(pilot)
+        assert rows(app, "projects") == [["~/Code/[p]", OK, "1 warning", OK, OK]]
+
+    drive(scenario)
+    assert (p / "AGENTS.md").read_text() == "Rules.\n"
+    assert '"Write"' in (p / HOOKS).read_text()
+    assert git(p, "log", "--format=%s").split() == ["init"]

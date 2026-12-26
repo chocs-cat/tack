@@ -105,4 +105,7 @@ def detail(p: doctor.Project) -> Text:
         out.append(f"- {DOES[name]}\n", style="green")
     if asks_whose(p.findings, fixes):
         out.append("It first asks whose version of the hooks to keep.\n")
+    if len(fixes) > 1:
+        out.append("F", style="bold")
+        out.append(" does only one of these.\n")
     return out

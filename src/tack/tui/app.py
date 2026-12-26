@@ -88,6 +88,7 @@ _ACTIONS: dict[str, tuple[str, ...]] = {
     "remove": ("sources",),
     "pager": ("sources",),
     "fix": (PROJECTS,),
+    "fix_one": (PROJECTS,),
     "sort_next": ("skills",),
     "sort_reverse": ("skills",),
     "group": ("skills",),
@@ -182,6 +183,7 @@ class TackApp(App[None]):
     #dialog-title { text-style: bold; margin-bottom: 1; }
     #dialog-buttons { height: auto; margin-top: 1; }
     #dialog-buttons Button { margin-right: 2; }
+    #dialog-buttons.stacked Button { margin-bottom: 1; }
     #dialog Input { margin-bottom: 1; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -190,6 +192,7 @@ class TackApp(App[None]):
         Binding("a", "add", "Add"),
         Binding("x", "remove", "Remove"),
         Binding("f", "fix", "Fix project"),
+        Binding("F", "fix_one", "Fix one thing"),
         Binding("p", "pager", "Pager"),
         Binding("o", "sort_next", "Sort"),
         Binding("O", "sort_reverse", "Reverse sort", show=False),
@@ -825,9 +828,10 @@ class TackApp(App[None]):
             return True
         if self.place not in places:
             return False
-        if action == "fix":
+        if action in ("fix", "fix_one"):
             p = self._project()
-            return p is not None and bool(projects.offered(p.findings))
+            fixes = len(projects.offered(p.findings)) if p is not None else 0
+            return fixes > (1 if action == "fix_one" else 0)
         return True
 
     def action_tab(self, tab: str) -> None:
@@ -916,6 +920,19 @@ class TackApp(App[None]):
         """All of a project's fixes."""
         if (p := self._project()) is not None:
             self._fix(p, projects.offered(p.findings))
+
+    def action_fix_one(self) -> None:
+        p = self._project()
+        if p is None:
+            return
+        does = {projects.DOES[name]: name for name in projects.offered(p.findings)}
+
+        def chosen(what: str | None) -> None:
+            if what is not None:
+                self._fix(p, [does[what]], what)
+
+        question = f"Which fix should tack make in {tilde(p.path)}?"
+        self.push_screen(ChooseScreen(question, list(does), stacked=True), chosen)
 
     def _fix(self, p: doctor.Project, fixes: list[str], what: str = "") -> None:
         """Apply `fixes` as `tack fix` does, first asking whose hooks to keep
