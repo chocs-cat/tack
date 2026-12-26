@@ -19,6 +19,7 @@ from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.widgets import DataTable, Input, Static, TabbedContent
+from textual.widgets._footer import FooterKey
 from textual.widgets._header import HeaderTitle
 from textual.widgets._tabbed_content import ContentTab, ContentTabs
 
@@ -120,6 +121,10 @@ def detail(app: TackApp, name: str) -> str:
 
 def summary(app: TackApp) -> str:
     return str(app.query_one("#projects-summary", Static).render())
+
+
+def footer(app: TackApp) -> set[str]:
+    return {key.description for key in app.query(FooterKey)}
 
 
 def body(app: TackApp) -> str:
@@ -238,9 +243,11 @@ def test_groups_skills_by_source(home: Path, tmp_path: Path) -> None:
         await pilot.press("g")  # ungrouped: the cursor goes to mine's first skill
         assert rows(app, "skills")[0] == ["a", "skill", "mine", "missing", "linked"]
         assert app._selected("skills") == "mine/skill/a"
+        assert "Fold" not in footer(app)
         await pilot.press("g")  # grouped again, still folded: onto mine's row
         assert len(rows(app, "skills")) == 3
         assert app._selected("skills") == "mine"
+        assert "Fold" in footer(app)
 
     drive(scenario)
 

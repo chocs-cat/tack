@@ -151,7 +151,7 @@ class GroupedTable(DataTable[Any]):
         return cast("TackApp", self.app)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        return self.tack.view.grouped or action != "toggle_fold"
+        return action != "toggle_fold" or (self.tack.view.grouped and self.row_count > 0)
 
     def action_toggle_fold(self) -> None:
         self.tack.fold(None)
@@ -177,6 +177,9 @@ class TackApp(App[None]):
     .pane { height: 1fr; }
     DataTable { width: 1fr; height: 1fr; }
     .detail { width: 1fr; height: 1fr; border-left: solid $primary; padding: 0 1; }
+    .stacked { layout: vertical; }
+    .stacked DataTable { height: auto; max-height: 50%; }
+    .stacked .detail { border-left: none; border-top: solid $primary; }
     ModalScreen { align: center middle; }
     #dialog {
         width: 90%; height: auto; max-height: 90%;
@@ -222,7 +225,7 @@ class TackApp(App[None]):
         self.audit: doctor.Report | None = None  # the global one
         self.projects: doctor.Projects | None = None
         self.uncovered = ("", "")  # with no project: why, and what to do
-        self._offered: tuple[str, int, bool] | None = None  # what the footer was built for
+        self._offered: tuple[str, ...] = ()  # what the footer was built for
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
@@ -267,7 +270,8 @@ class TackApp(App[None]):
         yield Footer()
 
     def _table_and_detail(self, place: str) -> ComposeResult:
-        with Horizontal(classes="pane"):
+        # A project's states need the whole width.
+        with Horizontal(classes="pane stacked" if place == PROJECTS else "pane"):
             kind = GroupedTable if place == "skills" else DataTable
             table: DataTable[Any] = kind(id=f"{place}-table", cursor_type="row")
             table.zebra_stripes = True
@@ -573,10 +577,9 @@ class TackApp(App[None]):
     def _offer_actions(self) -> None:
         """Have the footer show the actions that apply. It is built anew each
         time, so only when they have changed."""
-        place, fixes, cfg = self.place, 0, self.cfg
-        if place == PROJECTS and (p := self._project()) is not None:
-            fixes = len(projects.offered(p.findings))
-        offered = (place, min(fixes, 2), cfg is not None and not cfg.roots)
+        fold = self._table("skills").check_action("toggle_fold", ())
+        actions = [action for action in _ACTIONS if self.check_action(action, ())]
+        offered = (self.place, *actions, *(["toggle_fold"] if fold else []))
         if offered != self._offered:
             self._offered = offered
             self.default_screen.refresh_bindings()  # its footer, also behind a dialog
@@ -786,14 +789,25 @@ class TackApp(App[None]):
     def _fill_projects(self) -> None:
         if self.projects is None or self.cfg is None:
             return
-        rows = [(str(p.path), projects.row(p)) for p in projects.ordered(self.projects.projects)]
-        self._refill(PROJECTS, ["project", *projects.AREAS], rows)
+        self._fill_project_rows()
         self._projects_line(projects.summary(self.projects))
-        if not rows:
-            why, remedy = self.uncovered
-            # With no folders chosen, the invitation says what to do.
-            body = f"{why}\n\n{remedy}" if why and self.cfg.roots else why
-            self._detail(PROJECTS, Text(body))
+        if not self.projects.projects:
+            self._detail(PROJECTS, projects.nothing(*self.uncovered))
+
+    def _fill_project_rows(self) -> None:
+        if self.projects is None:
+            return
+        listed = projects.ordered(self.projects.projects)
+        cells = projects.table(listed, self.size.width)
+        rows = [(str(p.path), c) for p, c in zip(listed, cells, strict=True)]
+        self._refill(PROJECTS, ["project", *projects.AREAS], rows)
+
+    def on_resize(self) -> None:
+        def resized() -> None:
+            with contextlib.suppress(NoMatches):  # the app is closing
+                self._fill_project_rows()
+
+        self.call_later(resized)  # once the app has its new size
 
     def _project(self) -> doctor.Project | None:
         """The project under the cursor."""
@@ -816,10 +830,13 @@ class TackApp(App[None]):
             self._show_detail((event.data_table.id or "").removesuffix("-table"))
 
     def _show_detail(self, tab: str) -> None:
+        self._fill_detail(tab)
+        self._offer_actions()  # what applies to the row
+
+    def _fill_detail(self, tab: str) -> None:
         if tab == PROJECTS:
             if (p := self._project()) is not None:
                 self._detail(tab, projects.detail(p))
-            self._offer_actions()  # which fixes there are
             return
         key = self._selected(tab)
         if key is None or self.status is None:
