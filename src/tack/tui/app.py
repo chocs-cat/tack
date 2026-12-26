@@ -53,6 +53,7 @@ from tack import (
     plugins,
     scaffold,
     selfupgrade,
+    settings,
     status,
     sync,
     update,
@@ -68,6 +69,7 @@ from tack.tui.dialogs import (
     ActionScreen,
     AddScreen,
     ChooseScreen,
+    FoldersScreen,
     OfferScreen,
     page,
 )
@@ -89,6 +91,7 @@ _ACTIONS: dict[str, tuple[str, ...]] = {
     "pager": ("sources",),
     "fix": (PROJECTS,),
     "fix_one": (PROJECTS,),
+    "folders": (PROJECTS,),
     "sort_next": ("skills",),
     "sort_reverse": ("skills",),
     "group": ("skills",),
@@ -183,7 +186,9 @@ class TackApp(App[None]):
     #dialog-title { text-style: bold; margin-bottom: 1; }
     #dialog-buttons { height: auto; margin-top: 1; }
     #dialog-buttons Button { margin-right: 2; }
+    #invitation { display: none; color: $text-accent; }
     #dialog-buttons.stacked Button { margin-bottom: 1; }
+    #dialog TextArea { height: 6; margin-bottom: 1; }
     #dialog Input { margin-bottom: 1; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -193,6 +198,7 @@ class TackApp(App[None]):
         Binding("x", "remove", "Remove"),
         Binding("f", "fix", "Fix project"),
         Binding("F", "fix_one", "Fix one thing"),
+        Binding("c", "folders", "Choose folders"),
         Binding("p", "pager", "Pager"),
         Binding("o", "sort_next", "Sort"),
         Binding("O", "sort_reverse", "Reverse sort", show=False),
@@ -254,6 +260,7 @@ class TackApp(App[None]):
                             yield from self._table_and_detail(tab)
             with TabPane("Projects", id=PROJECTS):
                 yield Static(projects.SCOPE, classes="scope")
+                yield Static(projects.INVITATION, id="invitation", classes="scope")
                 yield Static(id="projects-summary", classes="scope")
                 yield from self._table_and_detail(PROJECTS)
         yield Footer()
@@ -435,6 +442,7 @@ class TackApp(App[None]):
             for place in PLACES:
                 self._detail(place, Text(str(e), style="red"))
             self.projects = None
+            self._invite(False)
             self._table(PROJECTS).clear()  # so that the error stays in the detail
             self._projects_line("")
             return
@@ -443,6 +451,7 @@ class TackApp(App[None]):
             self.view.grouped = self.cfg.tui.group_by_source
             self._grouping_set = True
         self.fetching = True
+        self._invite(not self.cfg.roots)
         self._projects_line(projects.CHECKING)
         if not self._table(PROJECTS).row_count:
             self._detail(PROJECTS, Text(projects.CHECKING, style="dim"))
@@ -755,6 +764,9 @@ class TackApp(App[None]):
         if not rows:
             self._detail("checks", Text("no findings", style="green"))
 
+    def _invite(self, invite: bool) -> None:
+        self.query_one("#invitation", Static).display = invite
+
     def _projects_line(self, text: str) -> None:
         self.query_one("#projects-summary", Static).update(text)
 
@@ -765,7 +777,10 @@ class TackApp(App[None]):
         self._refill(PROJECTS, ["project", *projects.AREAS], rows)
         self._projects_line(projects.summary(self.projects))
         if not rows:
-            self._detail(PROJECTS, Text("\n\n".join(filter(None, self.uncovered))))
+            why, remedy = self.uncovered
+            # With no folders chosen, the invitation says what to do.
+            body = f"{why}\n\n{remedy}" if why and self.cfg.roots else why
+            self._detail(PROJECTS, Text(body))
         self.refresh_bindings()
 
     def _project(self) -> doctor.Project | None:
@@ -828,6 +843,8 @@ class TackApp(App[None]):
             return True
         if self.place not in places:
             return False
+        if action == "folders":
+            return self.cfg is not None and not self.cfg.roots
         if action in ("fix", "fix_one"):
             p = self._project()
             fixes = len(projects.offered(p.findings)) if p is not None else 0
@@ -933,6 +950,21 @@ class TackApp(App[None]):
 
         question = f"Which fix should tack make in {tilde(p.path)}?"
         self.push_screen(ChooseScreen(question, list(does), stacked=True), chosen)
+
+    def action_folders(self) -> None:
+        """The invitation to choose the folders that hold projects (DEC-38)."""
+        cfg = self.cfg
+        if self._busy() or cfg is None:
+            return
+
+        def named(folders: list[str] | None) -> None:
+            if folders:
+                self._act(
+                    "Choose project folders",
+                    lambda dry: settings.set_value(cfg, "projects.roots", folders, dry_run=dry),
+                )
+
+        self.push_screen(FoldersScreen(), named)
 
     def _fix(self, p: doctor.Project, fixes: list[str], what: str = "") -> None:
         """Apply `fixes` as `tack fix` does, first asking whose hooks to keep

@@ -7,11 +7,12 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import tomllib
 from pathlib import Path
 
 import pytest
 from textual.pilot import Pilot
-from textual.widgets import DataTable
+from textual.widgets import DataTable, TextArea
 
 from tack import doctor
 from tack.config import Config
@@ -226,3 +227,39 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
     assert (p / "AGENTS.md").read_text() == "Rules.\n"
     assert '"Write"' in (p / HOOKS).read_text()
     assert git(p, "log", "--format=%s").split() == ["init"]
+
+
+def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here = repo(home / "here", {"sub/x": ""})
+    repo(home / "Code" / "p", {MD: "x\n"})
+    monkeypatch.chdir(here / "sub")
+    manifest = home / ".config" / "tack" / "tack.toml"
+
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        await pilot.press("4")
+        assert app.query_one("#invitation").display
+        assert rows(app, "projects") == [["~/here", OK, OK, OK, OK]]
+        for answer in ("n", "y"):
+            await pilot.press("c")
+            app.screen.query_one("#folders", TextArea).load_text("../../Code\n")
+            await pilot.press("ctrl+s")
+            await settle(pilot)
+            assert '+roots = ["~/Code"]' in body(app)
+            assert not manifest.exists()
+            await pilot.press(answer)
+            await settle(pilot)
+        await pilot.press("n")
+        await settle(pilot)
+        assert tomllib.loads(manifest.read_text()) == {"projects": {"roots": ["~/Code"]}}
+        assert not app.query_one("#invitation").display
+        assert app.check_action("folders", ()) is False
+        assert [r[0] for r in rows(app, "projects")] == ["~/Code/p", "~/here"]
+
+        manifest.write_text("nonsense = 1\n")
+        await pilot.press("r")
+        await settle(pilot)
+        assert "unknown key 'nonsense'" in detail(app, "projects")
+        assert not app.query_one("#invitation").display
+        assert app.check_action("folders", ()) is False
+
+    drive(scenario)

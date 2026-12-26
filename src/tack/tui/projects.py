@@ -23,6 +23,10 @@ SCOPE = (
 )
 WIDEST = 40  # a path in a row; the detail has all of it
 CHECKING = "checking your projects..."
+INVITATION = (
+    "No project folders are chosen yet: press c to name the folders that hold your projects, "
+    "and tack checks every git repository in them."
+)
 # What each fix does, in words. Its changes to a project are the preview's.
 DOES = {
     "agents-md": "keep the instructions in AGENTS.md, and have CLAUDE.md import it",

@@ -1,5 +1,5 @@
 """The TUI's dialogs: an action's preview and result, the form for adding a
-source, and a choice among a few things."""
+source, the one for naming project folders, and a choice among a few things."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, Static
+from textual.widgets import Button, Input, Label, Static, TextArea
 
 from tack import git
 from tack.config import ConfigError, UsageError
@@ -201,6 +201,44 @@ class AddScreen(ModalScreen[dict[str, Any] | None]):
                 "subdir": self._value("subdir"),
             }
         )
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class FoldersScreen(ModalScreen[list[str] | None]):
+    """The folders that hold the user's projects, named by them (DEC-38);
+    dismissed with them as typed, or None."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+s", "preview", "Preview"),
+        Binding("escape", "cancel", "Cancel"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Label("Which folders hold your projects?", id="dialog-title")
+            yield Static(
+                "One per line, such as ~/Code. tack checks every git repository in them, and "
+                "changes one only when you ask."
+            )
+            yield TextArea(id="folders")
+            with Horizontal(id="dialog-buttons"):
+                yield Button("Preview (ctrl+s)", id="submit", variant="primary")
+                yield Button("Cancel (esc)", id="cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "submit":
+            self.action_preview()
+        else:
+            self.action_cancel()
+
+    def action_preview(self) -> None:
+        lines = self.query_one("#folders", TextArea).text.splitlines()
+        if folders := [line.strip() for line in lines if line.strip()]:
+            self.dismiss(folders)
+        else:
+            self.notify("name at least one folder", severity="warning")
 
     def action_cancel(self) -> None:
         self.dismiss(None)
