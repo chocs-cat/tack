@@ -1,14 +1,23 @@
 ---
 name: tack
-description: Manage agent skills and plugins and audit agent setup with the `tack` CLI — deploy skills and selected plugins to Claude Code and Codex from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, change a setting (project roots, a source's ref or harnesses, auto-commit), see which skills are deployed where, check what changed upstream and take it, and audit projects so both agents see the same instructions (AGENTS.md / CLAUDE.md), skills (.agents/skills / .claude/skills) and hooks. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, asks what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so Claude Code and Codex read the same instructions, skills and hooks.
+description: "Run the `tack` CLI, which makes your coding agents interchangeable: whether you start Claude Code or Codex, you get the same skills, plugins, instructions and hooks, globally and in your projects. Global: deploy skills and plugins from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, change a setting, see what is deployed where, check what changed upstream and take it. Projects: check that both agents see the same instructions (AGENTS.md / CLAUDE.md), skills (.agents/skills / .claude/skills), hooks and plugins in a repository, and fix it. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, asks what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so Claude Code and Codex read the same instructions, skills and hooks."
 ---
 
 # tack
 
-tack deploys **skills** and selected **plugins** to coding agents (a
-*harness*: `claude-code` and `codex` are built in) from one manifest of
-**sources**, and audits projects
-so both agents see the same instructions, skills and hooks.
+tack makes your coding agents interchangeable: whether you start Claude Code
+or Codex, you get the same skills, plugins, instructions and hooks, globally
+and in your projects. It works at two scopes:
+
+- **Global**, what the user's agents have everywhere. tack *manages* it: it
+  installs, updates and removes **skills** and **plugins** as one manifest of
+  **sources** says, in each agent (a *harness*: `claude-code` and `codex` are
+  built in).
+- **Projects**, what a repository gives any agent that opens it. The
+  repository's own committed files decide that; tack *checks* them, and changes
+  them only through `tack fix`, never committing.
+
+The words it uses:
 
 - A **source** is a `path` (a local directory the user edits, linked in
   place) or a `git` repository (cloned by tack, pinned to a commit). One more
@@ -53,13 +62,38 @@ local changes. The user's own skills live in `path` sources; edit them there.
 ## Look before acting
 
 ```sh
-tack status --json            # sources (state, pin, pending edits), skills and plugins (state per harness)
-tack doctor --json            # audit the harnesses and the projects under [projects] roots
-tack doctor --json ~/Code/app # audit one project (or search one directory)
+tack status --json            # Global: sources, skills and plugins; Projects: each one's findings
+tack doctor --json            # what is wrong in both scopes (--global-only, --projects-only)
+tack doctor --json ~/Code/app # one project (or every one in a directory)
 tack outdated --json          # how far each git source is behind upstream
 tack outdated SOURCE --diff   # the diff of the skills and plugins that changed
 tack config get --json        # the manifest's settings (value in effect; set: whether the manifest has the key)
 ```
+
+`status` and `doctor` cover the same projects: the repository you are in, and
+those under `projects.roots`, but not one under `projects.exclude`, or a clone of someone
+else's when `projects.owners` is set. `clones` lists the clones skipped;
+naming one to `doctor` checks it.
+
+### Findings
+
+`doctor --json` gives `findings`, and `status --json` gives `projects`, each
+with its `path` and its `findings` (`status` runs only the project checks).
+`doctor` exits `1` on any error or warning, `status` always `0`. A finding has a
+stable `id`, a `severity` (`error`, `warn`, `info`), a `message`, the `path` and
+the `harness` it is about, its `project` (null for a global one), its `area`
+(`instructions`, `skills`, `plugins`, `hooks` or `sources`), the `fix` that
+`tack fix` applies, where one exists, and its `command`:
+
+- **A list**: the tack command that makes the finding go away, to run as it is
+  from any directory. Show the user what it would do (`--dry-run`) and, once
+  they agree, run it, adding `--yes` to a `tack fix`.
+- **Null**: tack can't fix it, or the user has a choice to make first. Ask
+  them; `message` says what to do by hand, or names the command and the choice
+  (`fix … --from` for a hook that differs, `sync --adopt` to replace something
+  tack doesn't own).
+
+### What `status` and `outdated` say
 
 `status` lists each skill with `harnesses: {"claude-code": "linked", ...}`;
 a state is `linked`, `missing`, `stale` (a link pointing elsewhere),
@@ -117,7 +151,7 @@ selections are edited in the manifest by hand. The TUI shows them
 beside the skills, by source (its tabs, keyed `1`–`3`, are Skills & Plugins,
 Sources and Doctor); for an agent, `status --json` has the same states.
 
-## Changing things
+## Global: changing what the agents have
 
 Run every changing command with `--dry-run --json` first, show the user what
 it would do, and run it for real once they agree.
@@ -276,9 +310,10 @@ or to another program, so `doctor` doesn't report them as unmanaged. Like
 `ignore`, it adds to the built-in list (Claude Code's `builtin`, `inline`,
 `skills-dir` and `synced`; Codex's `openai-bundled`, `openai-curated-remote`
 and `openai-primary-runtime`); a harness defined in the manifest can't take
-it, since only the built-in ones take plugins. `[projects] roots`, `exclude`
-and `owners` set what `doctor` audits (a repo whose `origin` belongs to
-someone not in `owners` is skipped as a clone).
+it, since only the built-in ones take plugins. `[projects] roots`,
+`exclude` and `owners` say which projects tack checks beside the one you are
+in (a repo whose `origin` belongs to someone not in `owners` is skipped as a
+clone).
 
 ### Adding a new skill
 
@@ -287,46 +322,9 @@ frontmatter giving `name` (the same as the directory) and `description`.
 With `skills = "*"` (the default) the next `tack sync` links it into every
 harness; with a list, add the name to it first.
 
-## Upgrading tack
+### What `doctor` finds globally
 
-Upgrade tack only when the user asks; a new release being out isn't asking. Show them the dry run first, and run the
-upgrade once they agree.
-
-```sh
-tack upgrade --dry-run --json   # whether there is a newer release, and the commands
-tack upgrade --json             # upgrade with the tool that installed tack
-```
-
-`upgrade` upgrades tack itself, with Homebrew, uv, pipx or pip, whichever
-installed it (`tack update` moves sources' pins, not tack). It reads no
-manifest. It gives `{action, commands, before, after, latest, via, error}`:
-
-- `action` is `planned` (a dry run with something newer), `upgraded`, `current`
-  (nothing newer: nothing ran), `failed` or `unsupported`. The last two exit `1`.
-- `commands` are the ones run or to run, each a list of arguments. `before` and
-  `after` are the installed versions, `latest` the newest this install can get,
-  `via` is `homebrew`, `uv`, `pipx` or `pip`; each is null when unknown.
-- `error` says what to tell the user: why this install can't be upgraded and
-  what to do instead, or, when the newest version couldn't be found out, the
-  commands to run by hand. `failed` also covers an installer that fails, one
-  that isn't on `PATH`, and a version that is still the old one afterwards.
-
-By itself tack only looks for a release, at most once a day, and tells the
-person using it, in a terminal or the TUI, where `U` upgrades it; you see none of
-that with `--json`. If they want
-it to stop, `tack config set upgrade.check false`; `upgrade` still works.
-
-The installer's output goes to stderr and it may ask for a password on the
-terminal. Afterwards `tack sync` refreshes tack's plugin.
-
-## Auditing projects
-
-`doctor` findings have a stable `id`, a `severity` (`error`, `warn`, `info`),
-a `message`, the `path`, the `harness` a finding is about, the `project`
-(null for global ones), and the `fix` that `tack fix` applies, where one exists. It exits
-`1` on any error or warning.
-
-`doctor` also audits plugins. It reads every installed agent's plugins
+`doctor` checks skills, instructions, hooks and plugins. It reads every installed agent's plugins
 (`plugin list` and `plugin marketplace list`, once each for each agent whose
 CLI is on `PATH`) whether or not the manifest selects any; `--projects-only`
 runs no agent. A finding about an agent's plugins names it in `harness` and
@@ -363,7 +361,41 @@ foreign `tack` marketplace when a selected plugin targets the agent or tack
 has recorded installs there. It names the plugins it stops that have no
 finding of their own; with none, it says only what is wrong and the fix.
 
-The conventions it checks: `AGENTS.md` is the project's instructions and
+## Upgrading tack
+
+Upgrade tack only when the user asks; a new release being out isn't asking. Show them the dry run first, and run the
+upgrade once they agree.
+
+```sh
+tack upgrade --dry-run --json   # whether there is a newer release, and the commands
+tack upgrade --json             # upgrade with the tool that installed tack
+```
+
+`upgrade` upgrades tack itself, with Homebrew, uv, pipx or pip, whichever
+installed it (`tack update` moves sources' pins, not tack). It reads no
+manifest. It gives `{action, commands, before, after, latest, via, error}`:
+
+- `action` is `planned` (a dry run with something newer), `upgraded`, `current`
+  (nothing newer: nothing ran), `failed` or `unsupported`. The last two exit `1`.
+- `commands` are the ones run or to run, each a list of arguments. `before` and
+  `after` are the installed versions, `latest` the newest this install can get,
+  `via` is `homebrew`, `uv`, `pipx` or `pip`; each is null when unknown.
+- `error` says what to tell the user: why this install can't be upgraded and
+  what to do instead, or, when the newest version couldn't be found out, the
+  commands to run by hand. `failed` also covers an installer that fails, one
+  that isn't on `PATH`, and a version that is still the old one afterwards.
+
+By itself tack only looks for a release, at most once a day, and tells the
+person using it, in a terminal or the TUI, where `U` upgrades it; you see none of
+that with `--json`. If they want
+it to stop, `tack config set upgrade.check false`; `upgrade` still works.
+
+The installer's output goes to stderr and it may ask for a password on the
+terminal. Afterwards `tack sync` refreshes tack's plugin.
+
+## Projects
+
+The conventions `doctor` checks: `AGENTS.md` is the project's instructions and
 `CLAUDE.md` imports it (`@AGENTS.md`); `.agents/skills` is the one real
 skills directory and `.claude/skills` a symlink to it; every project hook is
 registered for both harnesses (`.claude/settings.json` and

@@ -3,20 +3,21 @@
   <img alt="tack" src="https://raw.githubusercontent.com/chocs-cat/tack/master/docs/logo-light.svg" height="64">
 </picture>
 
-Keep your coding agents' skills and plugins deployed identically to Claude
-Code and Codex from one manifest of sources — your own skill repos and
-pinned third-party ones — and audit your projects so either agent sees the same instructions,
-skills, and hooks.
+tack makes your coding agents interchangeable: whether you start Claude Code
+or Codex, you get the same skills, plugins, instructions and hooks, globally
+and in your projects.
 
-`tack sync` deploys skills and selected plugins from the manifest's sources,
-`tack status` shows which skills and plugins are where, `tack outdated` and
-`tack update` track upstream, `tack add`, `tack remove` and `tack config` edit
-the manifest, `tack doctor` audits, and `tack fix` applies the fixes it suggests. A
-`path` source with `autocommit = true` (and `autopush`) has its skill edits
-committed, and pushed, whenever a command that changes things runs. A bare
-`tack` opens a TUI over all of it: Skills & Plugins (grouped by source, and
-sortable), Sources and Doctor tabs, keyed `1` to `3`, and a Settings screen
-for the manifest, with every action previewed before it runs.
+It works at two scopes:
+
+| | **Global** (the user level) | **Projects** |
+|---|---|---|
+| Covers | What your agents have everywhere | What a repository gives any agent that opens it |
+| Decided by | You, in one manifest, `tack.toml` | The repository's own committed files |
+| tack | **manages** it: installs, updates and removes | **checks** it, and fixes it when asked, never committing |
+| Commands | `sync`, `status`, `outdated`, `update`, `add`, `remove`, `doctor` | `status`, `doctor`, `fix` |
+
+A bare `tack` opens a TUI over the same operations, with every action
+previewed before it runs.
 
 ## Install
 
@@ -86,48 +87,42 @@ upgrade the TUI says why and carries on.
 
 ## Use
 
+In a repository, with nothing configured, `tack doctor` says what one agent
+can't see there and gives the command that fixes it:
+
 ```sh
 tack                      # the TUI
+tack status               # Global: what is deployed where. Projects: which are in step
+tack doctor               # what is wrong in each scope, and what fixes it
+```
+
+**Global**, from the manifest:
+
+```sh
 tack add --shipped        # tack's own skills, as a plugin (see Agent skills)
 tack add https://github.com/cloudflare/skills.git --skill wrangler
 tack add https://github.com/anthropics/claude-plugins-official.git --plugin skill-creator
 tack sync --dry-run       # what would change
 tack sync                 # fetch pinned sources, link skills into every harness
-tack status               # sources, pins, and where skills and plugins are deployed
 tack outdated --diff      # what upstream changed in the skills and plugins you deploy
 tack update cloudflare    # take it: move the pin, then sync
 tack remove cloudflare    # its table, pin, links, checkout and plugin clones
-tack config get           # the manifest's settings, and which are defaults
-tack config set projects.roots --add ~/Code   # change one; `unset` restores its default
-tack doctor               # audit the harnesses and the projects under projects.roots
-tack doctor --json        # for scripts; exit 1 when there is an error or warning
-tack fix                  # fix the project you are in (see Fixing a project)
-tack upgrade              # upgrade tack itself (see Upgrading)
 ```
 
-### Fixing a project
+**Projects**, from their own files:
 
 ```sh
-tack fix --dry-run              # the diff of every fix for the repository you are in
-tack fix ~/Code/app             # another project; shows the diff, then asks
-tack fix ~/Code/app agents-md   # only this fix
-tack fix ~/Code/app hooks --from claude-code   # whose version wins where hooks differ
+tack config set projects.roots --add ~/Code   # check every repository under ~/Code too
+tack doctor --projects-only
+tack fix                  # fix the project you are in (see Fixing a project)
 ```
 
-`tack fix` applies the fixes `tack doctor` names for a project: `agents-md`
-(`CLAUDE.md` imports `AGENTS.md`), `skills-dir` (`.claude/skills` links to
-`.agents/skills`) and `hooks` (each hook is registered for both agents). It
-stages what it changes and never commits there, so you have one change to
-review and commit. A fix that can't be applied safely changes nothing and says
-why (exit `1`) while the others go ahead, and findings with no fix are listed
-as left to do by hand.
+`tack config get` lists the [settings](#settings), and `tack upgrade` upgrades
+tack itself.
 
-In a terminal it asks before changing anything; `--yes` skips the question.
-Scripts and `--json` runs are never asked. `--json` adds `project` and
-`by_hand`, the findings with no fix, to what the other changing commands give.
-The command's old form, `tack scaffold FIX PATH`, still works.
+## Global
 
-## Manifest and plugins
+### Sources
 
 Sources live in `~/.config/tack/tack.toml` (or `$TACK_CONFIG/tack.toml`).
 Each `[[source]]` selects skills and, optionally, plugins:
@@ -142,6 +137,11 @@ Each `[[source]]` selects skills and, optionally, plugins:
 | `plugins` | `[]` | Plugins from the source's catalog: `"*"`, or a list shaped like `skills`. Only `claude-code` and `codex` take plugins. |
 | `harnesses` | every harness | Limit the whole source; a skill or plugin entry may limit itself further. An empty list is an error. |
 | `autocommit` / `autopush` | `false` | Commit a path source's skill edits when tack changes things, and optionally push them. |
+
+A `path` source with `autocommit = true` (and `autopush`) has its skill edits
+committed, and pushed, whenever a command that changes things runs.
+
+### Plugins
 
 For a source that supplies only plugins, which `tack add … --plugin
 skill-creator` writes:
@@ -198,9 +198,7 @@ enables or disables plugins, and a source sync can't reach keeps its
 existing plugins. A sync with no plugin selections, marketplace directory,
 or recorded installs runs no agent CLI. Beyond `add`, plugin selections are
 edited by hand. The TUI's Skills & Plugins tab shows each selected plugin's
-state in each agent, under its source beside the source's skills; a plugin's
-detail gives its source and pin, tack's copy, its version and description, the
-skills it supplies, and any problem `sync` reports about it.
+state in each agent, and any problem `sync` reports about it.
 
 `tack status` shows each selected plugin's state in each agent it targets,
 read through `claude plugin list` and `codex plugin list` (and their
@@ -245,10 +243,14 @@ broken), and each commit `plugins`. A source that selects no plugins is
 reported as before. `tack update` then takes the change: tack's copy is
 refreshed and the plugin reinstalled in Codex.
 
-`tack doctor` audits plugins too. It lists every installed agent's plugins
-(the same two `list` commands, for each agent whose CLI is on `PATH`),
-whether or not the manifest selects any; `--projects-only` runs neither.
-A finding about an agent's plugins names the agent:
+### What `tack doctor` checks globally
+
+It reports skills that are missing, broken, out of date or installed by hand;
+instruction files that give your agents different instructions; hooks only one
+agent runs; and sources with pending edits. For plugins, it lists every
+installed agent's (with the same two `list` commands, for each agent whose CLI
+is on `PATH`), whether or not the manifest selects any; `--projects-only` runs
+neither. A finding about an agent's plugins names the agent:
 
 - `not-synced` (warn): a selected plugin that is `missing`, `disabled` or
   `stale` in an agent, or that an agent can't take (`unavailable`,
@@ -277,18 +279,87 @@ foreign `tack` marketplace when a selected plugin targets the agent or tack
 has recorded installs there. Its finding names the plugins it stops that
 have no finding of their own, or says only what is wrong with the agent.
 
-One plugin finding is per project. `plugin-one-harness` (warn) compares the
-plugin settings a project commits: `enabledPlugins` in
-`.claude/settings.json` against `enabled` in each
+## Projects
+
+### Which projects
+
+`tack status`, `tack doctor` and the TUI cover the repository you are in, and
+every git repository under `projects.roots`, each once. A repository under
+`projects.exclude` is left out, even when you are in it. With
+`projects.owners` set, so is a clone of someone else's project; tack says how
+many it skipped. `tack doctor PATH…` checks the projects you name instead, a
+clone included, and `--global-only` leaves projects out.
+
+### What tack checks
+
+| Id | What is wrong | Fix |
+|---|---|---|
+| `agents-md-missing` | Codex gets no instructions: `CLAUDE.md` has some, but there is no `AGENTS.md`. | `agents-md` |
+| `claude-md-no-import` | `CLAUDE.md` doesn't import `AGENTS.md`, so the two will drift. | `agents-md` |
+| `local-md-suppresses-agents` | Claude Code reads `CLAUDE.local.md` but not `AGENTS.md`, which nothing imports. | `agents-md` |
+| `instructions-untracked` | One instruction file is committed and the other isn't. | |
+| `codex-skills-dir`, `claude-only-skills`, `codex-only-skills` | One agent can't see a skill. | `skills-dir` |
+| `duplicate-skill-copies` | Each agent loads its own copy of a skill. | `skills-dir` |
+| `hook-one-harness`, `hook-mismatch` | A hook runs in one agent only, or differently in each. | `hooks` |
+| `hook-hardcoded-home` | A hook names a home directory, so it breaks elsewhere. | |
+| `plugin-one-harness` | A plugin is turned on or off for one agent only. | |
+| `unreadable-file` | A hook or plugin settings file doesn't parse. | |
+
+`agents-md` makes `CLAUDE.md` import `AGENTS.md`, `skills-dir` makes
+`.claude/skills` a link to `.agents/skills`, and `hooks` registers each hook for
+both agents.
+
+`plugin-one-harness` compares the plugin settings a project commits:
+`enabledPlugins` in `.claude/settings.json` against `enabled` in each
 `[plugins."<name>@<marketplace>"]` table of `.codex/config.toml`, matching
 a plugin by its name whichever marketplace each agent calls it from. A
 plugin one file turns on or off and the other sets differently, or not at
 all, is reported at the file that turns it on (or off, against nothing),
 naming that agent, with what to add to the other file. It reads only those
-two files and runs no agent, so it runs under `--projects-only` too. There
-is no `tack fix` for it: only you know the other agent's name for the
+two files and runs no agent. There is no `tack fix` for it: only you know the other agent's name for the
 marketplace. A settings file that can't be parsed is `unreadable-file`, and
 the project's plugin settings go unchecked until it is fixed.
+
+### Fixing a project
+
+```sh
+tack fix --dry-run              # the diff of every fix for the repository you are in
+tack fix ~/Code/app             # another project; shows the diff, then asks
+tack fix ~/Code/app agents-md   # only this fix
+tack fix ~/Code/app hooks --from claude-code   # whose version wins where hooks differ
+```
+
+`tack fix` applies the fixes `tack doctor` names for a project. It stages what
+it changes and never commits there, so you have one change to review and
+commit. A fix that can't be applied safely changes nothing and says
+why (exit `1`) while the others go ahead, and findings with no fix are listed
+as left to do by hand.
+
+In a terminal it asks before changing anything; `--yes` skips the question.
+Scripts and `--json` runs are never asked. `--json` adds `project` and
+`by_hand`, the findings with no fix, to what the other changing commands give.
+The command's old form, `tack scaffold FIX PATH`, still works.
+
+## For scripts
+
+Every command takes `--json`. `tack doctor` exits `1` when there is an error
+or a warning; `tack status` exits `0` whatever it finds. A finding has:
+
+| Field | Value |
+|---|---|
+| `id`, `severity` | What kind it is, and `error`, `warn` or `info`. |
+| `message` | The problem and, without a `command`, what to do by hand. |
+| `path`, `harness` | The file or directory and the agent it is about, or null. |
+| `project` | The project's path; null for a global finding. |
+| `fix` | The `tack fix` fix for it, or null. |
+| `area` | `instructions`, `skills`, `plugins`, `hooks` or `sources`. |
+| `command` | The tack command that makes the finding go away, a list of arguments to run as it is from any directory. Null when there is none, or when you have a choice to make first (`hooks --from`, `sync --adopt`). |
+
+`doctor --json` gives `findings`, with `projects` and `clones`, the paths
+checked and skipped. `status --json` gives `projects`, each with its `path` and
+its `findings`, and `clones`, beside its `sources`, `skills` and `plugins`.
+
+## Settings
 
 `tack config` reads and changes the settings the TUI's Settings screen
 edits; skill and plugin selections, `ignore_marketplaces`, harness paths and

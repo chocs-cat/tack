@@ -125,7 +125,9 @@ class SettingsScreen(ModalScreen[bool]):
                 )
             with TabPane("Projects", id="tab-projects"), VerticalScroll():
                 yield Static(
-                    "doctor audits the git repositories under these roots.", classes="note"
+                    "tack checks the repository you are in and the git repositories under these "
+                    "roots.",
+                    classes="note",
                 )
                 for key, hint in (
                     ("roots", "one directory per line; ~ expands"),
