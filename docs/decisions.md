@@ -564,3 +564,23 @@ to know which ones it must not run.
 Added 2026-12-26; decided by the agent under the maintainer's delegation.
 
 *Where:* design.md, *`doctor` checks*.
+
+## DEC-42: An exclusion wins over a root (2026-12)
+
+A repository that `projects.exclude` names, or that is inside a directory it
+names, isn't covered, even when `projects.roots` lists that repository itself.
+Only naming it to `tack doctor` checks it. So "excluded" means one thing
+wherever a repository is found: under a root, as a root, or as the current one
+(DEC-38). Up to 0.9.1, a root that was itself a repository was checked whatever
+`exclude` said, while an excluded root that only held repositories was not.
+
+The alternative was letting a listed repository win, as the more specific
+setting: `exclude = ["~/Code/Archive"]` with `~/Code/Archive/app` in `roots`
+would still check `app`. It keeps what 0.9.1 did, but adding a repository to
+`exclude` would then not always leave it out. A manifest that relied on it has
+to exclude the other directories one by one instead.
+
+Added 2026-12-26 in #164; decided by the agent under the maintainer's
+delegation.
+
+*Where:* design.md, *Projects fields* and *`doctor` checks* (*Per project*).

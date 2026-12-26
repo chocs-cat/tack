@@ -252,6 +252,8 @@ def finding_detail(f: Finding) -> Text:
         if shlex.quote(str(f.project)) != str(f.project):
             path = shlex.quote(str(f.project))
         out.append(f"\nf applies the {f.fix} fix (tack fix {path} {f.fix})\n", style="green")
+    elif f.command:
+        out.append(f"\n{shlex.join(f.command)} fixes it\n", style="green")
     return out
 
 

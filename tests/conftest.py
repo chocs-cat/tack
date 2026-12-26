@@ -3,12 +3,17 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from argparse import ArgumentParser
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tack import __version__, autopath, notice, selfupgrade
+from tack.cli import build_parser
+from tack.doctor.findings import Finding
+from tack.scaffold import FIXES
 from tests import install_layouts as layouts
 from tests import standin
 from tests.install_layouts import NEW, Machine
@@ -31,7 +36,9 @@ _ENV = (
 @pytest.fixture(autouse=True)
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A scratch home directory, and git configured only from a scratch file,
-    so nothing in the suite reads or writes the real ones."""
+    so nothing in the suite reads or writes the real ones. Each test starts
+    outside any repository, wherever pytest runs and puts its directories:
+    tack covers the one it is in (DEC-38)."""
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
@@ -46,6 +53,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.resolve().parent))
+    monkeypatch.chdir(tmp_path)
     assert Path.home() != REAL_HOME
     return h
 
@@ -147,3 +156,36 @@ def uv(machine: Machine, use: Callable[..., None]) -> layouts.Layout:
 def _no_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     """The TUI's restart would replace the process running the tests."""
     monkeypatch.setattr(os, "execv", lambda *args: pytest.fail(f"a test would become {args}"))
+
+
+@pytest.fixture(scope="session")
+def _parser() -> ArgumentParser:
+    return build_parser()
+
+
+@pytest.fixture(autouse=True)
+def _sound_findings(monkeypatch: pytest.MonkeyPatch, _parser: ArgumentParser) -> None:
+    """Every finding any test produces has an `area`, and a `command` tack's
+    own parser takes and that means the same in another directory (design.md
+    *`doctor` checks*)."""
+    make = Finding.__init__
+
+    def checked(self: Finding, *args: Any, **kwargs: Any) -> None:
+        make(self, *args, **kwargs)
+        assert self.area in ("instructions", "skills", "plugins", "hooks", "sources")
+        if self.command is None:
+            return
+        assert self.command[0] == "tack"
+        try:
+            parsed = _parser.parse_args(self.command[1:])
+        except SystemExit:
+            raise AssertionError(f"tack can't parse {self.command}") from None
+        assert parsed.config is None or Path(parsed.config).is_absolute()
+        if self.project is None:
+            assert parsed.command in ("sync", "update")
+        else:
+            assert (parsed.path, parsed.fixes) == (str(self.project), [self.fix])
+            assert self.project.is_absolute()
+            assert self.fix in FIXES
+
+    monkeypatch.setattr(Finding, "__init__", checked)

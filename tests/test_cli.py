@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -13,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tack import __version__
-from tack.cli import main
+from tack.cli import build_parser, main
 from tests.helpers import (
     commit,
     git,
@@ -33,6 +36,13 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     code = main(list(argv))
     out, err = capsys.readouterr()
     return code, out, err
+
+
+def global_part(status: str) -> list[str]:
+    """`status`'s text without its projects."""
+    heading, rest = status.split("\n\n", 1)
+    assert heading == "Global"
+    return rest.split("\n\nProjects\n")[0].splitlines()
 
 
 def manifest(home: Path, text: str) -> None:
@@ -66,35 +76,75 @@ def test_doctor_json(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
         {
             "id": "agents-md-missing",
             "severity": "error",
-            "message": "CLAUDE.md has instructions but there is no AGENTS.md: "
-            "Codex gets none of them",
+            "message": "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md",
             "path": str(machine / "Code" / "bad" / "CLAUDE.md"),
             "harness": None,
             "project": str(machine / "Code" / "bad"),
             "fix": "agents-md",
+            "area": "instructions",
+            "command": ["tack", "fix", str(machine / "Code" / "bad"), "agents-md"],
         }
     ]
 
 
-def test_doctor_text(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_doctor_and_status_text(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Both scopes, each problem with the command `--json` gives for it."""
+    (machine / ".agents" / "skills" / "a").unlink()
+    bad = shlex.quote(str(machine / "Code" / "bad"))
+    missing = (
+        "codex can't see skill 'a', which the manifest deploys from mine (~/mine/skills/a): "
+        "it isn't linked there"
+    )
+    unread = "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md"
+
     code, out, _ = run(capsys, "doctor")
     assert code == 1
     assert out.splitlines() == [
         "manifest: ~/.config/tack/tack.toml",
         "",
-        "~/Code/bad",
-        "  error  agents-md-missing  CLAUDE.md  (fix: agents-md)",
-        "         "
-        + " " * len("agents-md-missing")
-        + "  CLAUDE.md has instructions but there is no AGENTS.md: Codex gets none of them",
+        "Global",
+        f"  warning  {missing}",
+        "           in: ~/.agents/skills/a",
+        "           fix: tack sync",
         "",
-        "1 error -- checked 2 harnesses, 2 projects",
+        "Projects",
+        "  ~/Code/bad",
+        f"    error    {unread}",
+        "             in: CLAUDE.md",
+        f"             fix: tack fix {bad} agents-md",
+        "  1 project in step",
+        "",
+        "1 error, 1 warning -- checked 2 harnesses, 2 projects",
+    ]
+    findings = json.loads(run(capsys, "doctor", "--json")[1])["findings"]
+    fixes = [shlex.split(line.split("fix: ")[1]) for line in out.splitlines() if "fix: " in line]
+    assert fixes == [f["command"] for f in findings]
+
+    code, out, _ = run(capsys, "status")
+    assert code == 0
+    assert out.splitlines() == [
+        "Global",
+        "",
+        "sources",
+        "  mine  ~/mine",
+        "        1 skill",
+        "",
+        "skill  source  claude-code  codex",
+        "a      mine    linked       missing",
+        "",
+        "Projects",
+        "  ~/Code/bad   1 error",
+        f"    error    {unread}",
+        "             in: CLAUDE.md",
+        f"             fix: tack fix {bad} agents-md",
+        "  ~/Code/good  in step",
     ]
 
 
 def test_doctor_scopes_and_paths(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = run(capsys, "doctor", "--global-only")
-    assert (code, out.splitlines()[-1]) == (0, "no findings -- checked 2 harnesses, 0 projects")
+    assert (code, out.splitlines()[-1]) == (0, "no findings -- checked 2 harnesses")
+    assert "Projects" not in out
 
     link(machine / ".claude" / "skills" / "stray", machine / "nowhere")
     code, out, _ = run(capsys, "doctor", "--projects-only", "--json")
@@ -129,6 +179,37 @@ def test_clones_are_skipped_unless_named(machine: Path, capsys: pytest.CaptureFi
     assert code == 1
     assert (data["projects"], data["clones"]) == ([str(clone)], [])
     assert [f["id"] for f in data["findings"]] == ["agents-md-missing"]
+
+
+def test_the_current_repository_is_covered(
+    home: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nothing configured (DEC-38), from a subdirectory."""
+    project = repo(home / "p", {"CLAUDE.md": "x\n", "sub/x": ""})
+    link(home / ".claude" / "skills" / "stray", home / "nowhere")  # doctor's, not status's
+    monkeypatch.chdir(project / "sub")
+
+    code, out, _ = run(capsys, "doctor", "--json")
+    audit = json.loads(out)
+    assert (code, audit["projects"]) == (1, [str(project)])
+    assert [f["id"] for f in audit["findings"]] == ["dangling-link", "agents-md-missing"]
+
+    code, out, _ = run(capsys, "status", "--json")
+    st = json.loads(out)
+    assert code == 0
+    assert list(st) == ["sources", "skills", "plugins", "projects", "clones"]
+    assert st["projects"] == [{"path": str(project), "findings": audit["findings"][1:]}]
+    assert (st["sources"], st["clones"]) == ([], [])
+    code, out, _ = run(capsys, "status")
+    assert (code, "~/p " in out, "projects.roots" in out) == (0, True, False)
+
+    code, out, _ = run(capsys, "doctor", "--global-only", "--json")
+    assert (json.loads(out)["projects"], len(json.loads(out)["findings"])) == ([], 1)
+
+    monkeypatch.chdir(home)
+    for command in ("status", "doctor"):
+        assert "tack config set projects.roots" in run(capsys, command)[1]
+    assert "projects.roots" not in run(capsys, "doctor", "--global-only")[1]
 
 
 def test_sync_and_status(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -166,7 +247,7 @@ def test_sync_and_status(home: Path, capsys: pytest.CaptureFixture[str]) -> None
 
     code, out, _ = run(capsys, "status")
     assert code == 0
-    assert out.splitlines() == [
+    assert global_part(out) == [
         "sources",
         "  mine  ~/mine",
         "        2 skills",
@@ -202,7 +283,7 @@ def test_status_shows_plugins(home: Path, capsys: pytest.CaptureFixture[str]) ->
 
     code, out, _ = run(capsys, "status")
     assert code == 0
-    assert out.splitlines() == [
+    assert global_part(out) == [
         "sources",
         "  mine   ~/mine",
         "         1 skill",
@@ -226,7 +307,7 @@ def test_status_shows_plugins_in_place_of_skills(
 
     code, out, _ = run(capsys, "status")
     assert code == 0
-    assert out.splitlines() == [
+    assert global_part(out) == [
         "sources",
         "  plugs  ~/plugs",
         "         0 skills; 1 plugin",
@@ -255,7 +336,7 @@ def test_status_says_which_directory_a_missing_source_lacks(
 
     code, out, _ = run(capsys, "status")
     assert code == 0
-    assert out.splitlines() == ["sources", "  gone  ~/gone", f"        {note}; 0 skills"]
+    assert global_part(out) == ["sources", "  gone  ~/gone", f"        {note}; 0 skills"]
     assert json.loads(run(capsys, "status", "--json")[1])["sources"][0]["state"] == "missing"
 
 
@@ -331,7 +412,7 @@ def test_usage_errors_exit_two(home: Path, capsys: pytest.CaptureFixture[str]) -
 
 def test_status_without_sources(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = run(capsys, "status")
-    assert (code, out.strip()) == (0, "no sources in ~/.config/tack/tack.toml")
+    assert (code, global_part(out)) == (0, ["no sources in ~/.config/tack/tack.toml"])
 
 
 def test_corrupt_state_is_a_config_error(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -543,8 +624,13 @@ def test_fix_usage(
     with pytest.raises(SystemExit):
         main(["--help"])
     shown = capsys.readouterr().out
-    assert "\n    fix " in shown
-    assert "scaffold" not in shown
+    listed = re.findall(r"^  ([a-z]+) ", shown, re.M)
+    (commands,) = [a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction)]
+    assert sorted([*listed, "scaffold"]) == sorted(commands.choices)
+    titles = [line.split(":")[0] for line in shown.splitlines() if re.match(r"[A-Zt][^:]*", line)]
+    assert [t for t in titles if t in ("Global", "Projects", "tack itself")] == [
+        "Global", "Projects", "tack itself",
+    ]  # fmt: skip
 
 
 def test_fix_auto_commits_skills_but_not_in_the_project(

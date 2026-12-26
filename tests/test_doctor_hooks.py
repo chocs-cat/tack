@@ -131,7 +131,7 @@ def test_project_hook_one_harness(home: Path) -> None:
     write(p / ".claude" / "settings.json", settings(("PreToolUse", "Bash", "./check.py")))
     (f,) = project_findings(home, p)
     assert (f.id, f.severity, f.fix, f.project) == ("hook-one-harness", "warn", "hooks", p)
-    assert f.message == "PreToolUse [Bash] `./check.py` has no counterpart for codex"
+    assert f.message == ("PreToolUse [Bash] `./check.py` doesn't run in codex, only in claude-code")
 
 
 def test_claude_only_hook_with_args(home: Path) -> None:
@@ -164,7 +164,7 @@ def test_claude_only_hook_with_args(home: Path) -> None:
     assert (f.id, f.severity, f.fix) == ("hook-one-harness", "warn", "hooks")
     assert f.message == (
         "PreToolUse [Bash] `python3 '${CLAUDE_PROJECT_DIR}/.claude/hooks/check.py'` "
-        "has no counterpart for codex"
+        "doesn't run in codex, only in claude-code"
     )
     # The same script registered for Codex, however it is spelled, pairs up.
     write(
@@ -191,7 +191,7 @@ def test_project_hook_mismatch(
     write(p / ".codex" / "hooks.json", settings(codex))
     (f,) = project_findings(home, p)
     assert f.id == "hook-mismatch"
-    assert f.message.startswith("counterpart hooks differ -- claude-code: ")
+    assert f.message.startswith("the same hook runs differently -- claude-code: ")
 
 
 def test_project_matchers_merge_across_entries(home: Path) -> None:
@@ -234,7 +234,7 @@ def test_global_file_two_harnesses_list_is_unreadable_once(home: Path) -> None:
     manifest = '[harness.codex]\nhooks = ["~/.claude/settings.json"]\n'
     (finding,) = hooks.check_global(load(home, manifest))
     assert (finding.id, finding.harness, finding.path) == ("unreadable-file", "claude-code", bad)
-    assert finding.message.startswith("can't parse hook file: ")
+    assert "can't read this hook file" in finding.message
 
 
 def test_project_file_two_harnesses_list_is_unreadable_once(home: Path) -> None:

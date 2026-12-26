@@ -199,7 +199,7 @@ plugins = ["skill-creator"]
 | Field | Default | Meaning |
 |---|---|---|
 | `roots` | none | Directories searched for projects (see [`doctor` checks](#doctor-checks)). |
-| `exclude` | none | Paths not searched. |
+| `exclude` | none | Paths left out, with everything under them, even when `roots` lists them (DEC-42). |
 | `owners` | none (every repo is yours) | Who your repositories belong to. A repository whose `origin` remote belongs to another owner is a *clone* of someone else's project, and `doctor` skips it. |
 
 Paths expand `~`, and a relative path is relative to the manifest's directory.
@@ -1006,8 +1006,10 @@ tack covers two sets of projects, each repository once: the one the current
 directory is in, whether or not any roots are set (DEC-38), and every git
 repository found under `projects.roots` (not descending into another
 repository's working tree, `node_modules`, hidden directories, or excluded
-paths). An excluded repository is skipped even when it is the current one.
-With neither, only the global checks run, and `status` and `doctor` say how to
+paths). `exclude` wins over both: a repository that is excluded, or inside an
+excluded directory, is skipped even when it is the current one or is itself
+listed in `roots` (DEC-42).
+With no project to cover, only the global checks run, and `status` and `doctor` say how to
 set `projects.roots`; tack never guesses where projects are. `tack doctor
 PATH…` audits the given paths instead: a path that is a repository is one
 project, any other directory is searched like a root.

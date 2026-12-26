@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from tack.config import Config
+from tack.doctor.commands import command, explain, shown
 from tack.doctor.findings import Finding
 
 
@@ -153,10 +154,12 @@ def _read_all(
                         Finding(
                             "unreadable-file",
                             "error",
-                            f"can't parse hook file: {e}",
+                            f"{name} can't read this hook file, which doesn't parse; "
+                            f"correct it: {e}",
                             path=f,
                             harness=name,
                             project=project,
+                            area="hooks",
                         )
                     )
             result = parsed[f]
@@ -182,9 +185,11 @@ def check_global(cfg: Config) -> Iterator[Finding]:
         yield Finding(
             "hook-one-harness",
             "info",
-            f"{describe(hook)} is registered for {', '.join(by_harness)}, not {', '.join(lacking)}",
+            f"{describe(hook)} is registered for {', '.join(by_harness)}, not "
+            f"{', '.join(lacking)}; register it there by hand if it should run there too",
             path=hook.file,
             harness=have,
+            area="hooks",
         )
 
 
@@ -199,17 +204,37 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
         for hook in hs:
             index[hook.signature].setdefault(name, []).append(hook)
 
+    # The `hooks` fix changes nothing while a hook file can't be read, or while
+    # it has to be told whose version of a hook wins.
+    choose = shown(cfg, "fix", project, "hooks", "--from", "HARNESS")
+    differ = any(len({variant(hs) for hs in by.values()}) > 1 for by in index.values())
     for by_harness in index.values():
-        hook = next(iter(by_harness.values()))[0]
+        have = next(iter(by_harness))
+        hook = by_harness[have][0]
         lacking = [n for n in cfg.harnesses if n not in by_harness]
         if lacking:
+            by_hand = ""
+            if errors:
+                by_hand = "correct the hook file that can't be parsed first"
+            elif differ:
+                by_hand = f"another hook differs between them, so say whose to keep: {choose}"
+            elif not all(_copies(h) for hs in by_harness.values() for h in hs):
+                by_hand = "tack copies only command hooks, so register it there by hand"
+            elif no_json := [n for n in lacking if not _writable(cfg, n)]:
+                by_hand = f"tack has no JSON hook file to write for {', '.join(no_json)}"
             yield Finding(
                 "hook-one-harness",
                 "warn",
-                f"{describe(hook)} has no counterpart for {', '.join(lacking)}",
+                explain(
+                    f"{describe(hook)} doesn't run in {', '.join(lacking)}, only in "
+                    f"{', '.join(by_harness)}",
+                    by_hand,
+                ),
                 path=hook.file,
                 project=project,
                 fix="hooks",
+                area="hooks",
+                command=None if by_hand else command(cfg, "fix", project, "hooks"),
             )
             continue
         if len({variant(hs) for hs in by_harness.values()}) > 1:
@@ -217,10 +242,11 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
             yield Finding(
                 "hook-mismatch",
                 "warn",
-                f"counterpart hooks differ -- {detail}",
+                f"the same hook runs differently -- {detail}; say whose to keep: {choose}",
                 path=hook.file,
                 project=project,
                 fix="hooks",
+                area="hooks",
             )
 
     seen: set[tuple[Path, str]] = set()
@@ -231,11 +257,23 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
                 yield Finding(
                     "hook-hardcoded-home",
                     "info",
-                    f"{describe(hook)} names a home directory; it breaks on another "
-                    "machine or clone",
+                    f"{describe(hook)} names a home directory, so it breaks on another "
+                    "machine or clone; name the script from the repository's root instead",
                     path=hook.file,
                     project=project,
+                    area="hooks",
                 )
+
+
+def _copies(hook: Hook) -> bool:
+    """Whether the `hooks` fix can copy a hook to another harness."""
+    return hook.spec.get("type", "command") == "command" and isinstance(
+        hook.spec.get("command"), str
+    )
+
+
+def _writable(cfg: Config, harness: str) -> bool:
+    return any(f.endswith(".json") for f in cfg.harnesses[harness].project_hooks)
 
 
 def variant(hooks: list[Hook]) -> frozenset[tuple[str, str, frozenset[str]]]:

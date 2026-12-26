@@ -30,7 +30,7 @@ def test_codex_skills_dir(home: Path) -> None:
     skill(p / ".codex" / "skills", "a")
     (f,) = project_skills.check(load(home), p)
     assert (f.id, f.severity, f.fix) == ("codex-skills-dir", "error", "skills-dir")
-    assert f.message.endswith("skills there: a")
+    assert f.message == "Codex can't see 1 skill in .codex/skills, which it doesn't read: a"
 
 
 def test_codex_skills_dir_linked_to_agents_is_harmless(home: Path) -> None:
@@ -51,7 +51,7 @@ def test_codex_only_skills(home: Path) -> None:
     assert (f.id, f.severity, f.fix) == ("codex-only-skills", "error", "skills-dir")
     assert (
         f.message
-        == "Claude Code can't see skills in .agents/skills that aren't in .claude/skills: b"
+        == "Claude Code can't see 1 skill in .agents/skills that .claude/skills doesn't have: b"
     )
     assert dup.id == "duplicate-skill-copies"
 

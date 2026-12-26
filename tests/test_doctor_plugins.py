@@ -199,7 +199,7 @@ def test_leftovers_agree_with_sync(home: Path, standins: Standins, case: str) ->
     leftovers = {
         (f.message.split("@", 1)[0], f.harness)
         for f in check(cfg)
-        if f.message.endswith("`tack sync` uninstalls it")
+        if "@tack is installed in" in f.message
     }
     dry = sync.sync(cfg, dry_run=True, now=WHEN)
     assert leftovers == {_uninstalled(c) for c in dry.changes if c.action == "uninstall"}
@@ -211,8 +211,7 @@ def test_a_leftover_finding(home: Path, standins: Standins) -> None:
     (f,) = check(cfg)
     assert (f.id, f.severity, f.harness, f.path) == ("not-synced", "warn", "claude-code", None)
     assert f.message == (
-        "a@tack is installed in claude-code, but the manifest doesn't deploy 'a' there; "
-        "`tack sync` uninstalls it"
+        "a@tack is installed in claude-code, but the manifest doesn't deploy 'a' there"
     )
 
 
@@ -338,7 +337,7 @@ def test_problems_agree_with_sync(home: Path, standins: Standins, case: str) -> 
     `conflict`, by harness."""
     cfg = PROBLEMS[case](home, standins)
     assert {s.state for s in status.status(cfg).sources} == {"ok"}
-    found = [f for f in check(cfg) if not f.message.endswith("`tack sync` uninstalls it")]
+    found = [f for f in check(cfg) if "@tack is installed in" not in f.message]
     problems = sync.sync(cfg, dry_run=True, now=WHEN).problems
     assert problems
     assert {p.kind for p in problems} <= {"collision", "source", "agent", "conflict"}
@@ -389,8 +388,8 @@ def test_a_plugin_whose_files_cant_be_read(
 
     (f,) = check(cfg)
     assert (f.id, f.severity, f.path, f.harness) == ("not-synced", "warn", directory, None)
-    assert (
-        f.message == f"plugin 'a' from 'one' can't be copied, so tack leaves it as it is: {reason}"
+    assert f.message.startswith(
+        f"plugin 'a' from 'one' can't be copied, so tack leaves it as it is: {reason};"
     )
 
 
@@ -427,7 +426,7 @@ def test_a_harness_finding_naming_no_plugin(
 ) -> None:
     cfg = PROBLEMS[case](home, standins)
     found = [f for f in check(cfg) if f.harness == harness and f.path is None]
-    found = [f for f in found if not f.message.endswith("`tack sync` uninstalls it")]
+    found = [f for f in found if "@tack is installed in" not in f.message]
     assert [(f.id, f.severity, f.message) for f in found] == [("not-synced", "warn", message)]
 
 
@@ -444,12 +443,12 @@ def test_a_harness_finding_leaves_out_an_unreadable_plugin(home: Path, standins:
             home / "one" / "plugins" / "a",
             None,
             "plugin 'a' from 'one' can't be copied, so tack leaves it as it is: "
-            "no plugin directory at ~/one/plugins/a",
+            "no plugin directory at ~/one/plugins/a; make its files readable in the source",
         ),
         (
             home / "one" / "plugins" / "b",
             "claude-code",
-            "plugin 'b' from 'one' isn't installed in claude-code; `tack sync` installs it",
+            "plugin 'b' from 'one' isn't installed in claude-code",
         ),
         (
             None,
@@ -504,21 +503,24 @@ def test_source_findings_and_collisions(home: Path, standins: Standins) -> None:
             "warn",
             catalog,
             None,
-            "the manifest selects plugin 'nope' from 'one', whose catalog has no such plugin",
+            "the manifest selects plugin 'nope' from 'one', whose catalog has no such plugin; "
+            "take it out of the source's plugins in the manifest",
         ),
         (
             "not-synced",
             "warn",
             catalog,
             None,
-            "plugin 'x' from 'one' can't be deployed: `npm` sources can't be pinned",
+            "plugin 'x' from 'one' can't be deployed: `npm` sources can't be pinned; "
+            "take it out of the source's plugins in the manifest",
         ),
         (
             "not-synced",
             "warn",
             home / "bare",
             None,
-            "the manifest selects plugin 'p' from 'bare', which has no plugin catalog",
+            "the manifest selects plugin 'p' from 'bare', which has no plugin catalog; "
+            "take it out of the source's plugins in the manifest",
         ),
         (
             "not-synced",
@@ -527,7 +529,7 @@ def test_source_findings_and_collisions(home: Path, standins: Standins) -> None:
             None,
             f"source 'broken' has a broken plugin catalog, so tack leaves its plugins as they "
             f"are: {broken}: Expecting property name enclosed in double quotes: "
-            "line 1 column 2 (char 1)",
+            "line 1 column 2 (char 1); the catalog has to be corrected in the source",
         ),
     ]
     # Each plugin tack can't deploy is reported once, for its source; a
@@ -566,8 +568,7 @@ def test_a_clone_not_cloned_is_missing_and_no_source_finding(
     cfg = configure(home, "one", one=["r"])
     clone = cfg.paths.clones_dir / "one" / "r"
     assert [(f.id, f.path, f.harness, f.message) for f in check(cfg)] == [
-        ("not-synced", clone, h, f"plugin 'r' from 'one' isn't installed in {h}; `tack sync` "
-            "installs it")
+        ("not-synced", clone, h, f"plugin 'r' from 'one' isn't installed in {h}")
         for h in BOTH
     ]  # fmt: skip
 
@@ -817,11 +818,13 @@ def test_doctor_json_lists_plugin_findings(
         {
             "id": "not-synced",
             "severity": "warn",
-            "message": f"plugin 'a' from 'one' isn't installed in {h}; `tack sync` installs it",
+            "message": f"plugin 'a' from 'one' isn't installed in {h}",
             "path": str(home / "one" / "plugins" / "a"),
             "harness": h,
             "project": None,
             "fix": None,
+            "area": "plugins",
+            "command": ["tack", "sync"],
         }
         for h in BOTH
     ]

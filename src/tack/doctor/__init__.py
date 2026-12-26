@@ -5,7 +5,6 @@ Each check group is a module yielding Findings; `run` collects them.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,11 +12,25 @@ from pathlib import Path
 from tack.config import Config
 from tack.doctor import hooks, instructions, plugins, project_plugins, project_skills, skills
 from tack.doctor.findings import SEVERITIES, Finding, Severity
-from tack.doctor.projects import discover, is_clone
+from tack.doctor.projects import covered
 from tack.plugins import Plan
 from tack.status import Inventories
 
-__all__ = ["Finding", "Report", "check_project", "run"]
+__all__ = ["Finding", "Project", "Projects", "Report", "check_project", "check_projects", "run"]
+
+
+@dataclass
+class Project:
+    path: Path
+    findings: list[Finding]
+
+
+@dataclass
+class Projects:
+    """The projects tack covers, with their findings, and the clones skipped."""
+
+    projects: list[Project]
+    clones: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -49,8 +62,8 @@ def run(
     inventories: Inventories | None = None,
     plugin_plan: Plan | None = None,
 ) -> Report:
-    """Audit. `paths` replaces the configured project roots when given; a path
-    naming a repository is audited even if it is a clone. `inventories`, when
+    """Audit. `paths`, when given, replaces the projects tack covers
+    (`projects.covered`). `inventories`, when
     given, is every agent's inventory, already read (the TUI shares one
     reading with `status`), and `plugin_plan` is `plugins.plan(cfg)`, already
     made (the TUI shares one with `status` too)."""
@@ -60,18 +73,16 @@ def run(
         findings += plugins.check(cfg, inventories, plugin_plan)
         findings += instructions.check_global(cfg)
         findings += hooks.check_global(cfg)
-    projects: list[Path] = []
-    clones: list[Path] = []
-    if project_checks:
-        named = {os.path.normpath(p) for p in paths}
-        for repo in discover(paths or cfg.roots, cfg.exclude):
-            if str(repo) not in named and is_clone(repo, cfg.owners):
-                clones.append(repo)
-            else:
-                projects.append(repo)
-        for project in projects:
-            findings += check_project(cfg, project)
-    return Report(cfg.manifest, projects, findings, clones)
+    audited = check_projects(cfg, paths) if project_checks else Projects([])
+    for project in audited.projects:
+        findings += project.findings
+    return Report(cfg.manifest, [p.path for p in audited.projects], findings, audited.clones)
+
+
+def check_projects(cfg: Config, paths: Sequence[Path] = ()) -> Projects:
+    """The per-project checks alone, which `status` shows too."""
+    projects, clones = covered(cfg, paths)
+    return Projects([Project(p, check_project(cfg, p)) for p in projects], clones)
 
 
 def check_project(cfg: Config, project: Path) -> list[Finding]:

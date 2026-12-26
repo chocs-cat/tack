@@ -127,7 +127,7 @@ def not_in(commit: str, url: str) -> str:
 
 def in_the_way(d: Path) -> str:
     """What tack says of something at its checkout's path that isn't one."""
-    return f"{tilde(d)} is in the way and isn't a git checkout"
+    return f"{tilde(d)} is in the way and isn't a git checkout; move it away"
 
 
 def _fetch(checkout: Path, url: str, commit: str, *, by_id: bool = False) -> bool:
@@ -177,10 +177,15 @@ def refusal(d: Path, blocked: str | None) -> str | None:
     return None
 
 
+def held_back(d: Path) -> str | None:
+    """Why tack would refuse to move its checkout at `d` as it is now, if so."""
+    return refusal(d, _blocked(d))
+
+
 def _refuse(d: Path) -> bool:
     """Whether tack's checkout at `d` is there, refusing one it can't move
     (design.md *The lockfile*): the checkout is left as it is."""
-    if (why := refusal(d, _blocked(d))) is not None:
+    if (why := held_back(d)) is not None:
         raise SourceError(why)
     return d.exists()
 

@@ -91,10 +91,12 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
                 yield Finding(
                     "unreadable-file",
                     "error",
-                    f"can't parse plugin settings file: {e}",
+                    f"{harness} can't read this plugin settings file, which doesn't parse; "
+                    f"correct it: {e}",
                     path=path,
                     harness=harness,
                     project=project,
+                    area="plugins",
                 )
     if unreadable:  # one side's settings are unknown
         return
@@ -118,4 +120,5 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
             path=project / FILES[h],
             harness=h,
             project=project,
+            area="plugins",
         )

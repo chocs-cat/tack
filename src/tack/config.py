@@ -20,7 +20,7 @@ import re
 import shlex
 import subprocess
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -225,19 +225,21 @@ class Config:
     tui: Tui = Tui()
     plugin_offer: bool = True  # `[plugin] offer`
     upgrade_check: bool = True  # `[upgrade] check`
+    explicit: bool = False  # its directory was given (`--config`), not the environment's
 
 
 def load(config_dir: Path | None = None) -> Config:
     """Read the manifest from `config_dir` (or the environment's default)."""
     paths = Paths.from_env(config_dir.absolute() if config_dir else None)
-    file = paths.manifest
+    file, explicit = paths.manifest, config_dir is not None
     if not file.is_file():
-        return Config(paths=paths, manifest=None, harnesses=_harnesses({}, file))
+        harnesses = _harnesses({}, file)
+        return Config(paths=paths, manifest=None, harnesses=harnesses, explicit=explicit)
     try:
         data = tomllib.loads(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ConfigError(f"{file}: {e}") from e
-    return parse(data, file, paths)
+    return replace(parse(data, file, paths), explicit=explicit)
 
 
 def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:

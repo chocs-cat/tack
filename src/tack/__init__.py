@@ -1,4 +1,5 @@
-"""tack: keep agent skills deployed identically to every coding agent, and audit
-projects so Claude Code and Codex stay interchangeable."""
+"""tack makes your coding agents interchangeable: whether you start Claude Code
+or Codex, you get the same skills, plugins, instructions and hooks, globally
+and in your projects."""
 
 __version__ = "0.9.1"  # x-release-please-version

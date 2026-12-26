@@ -39,8 +39,8 @@ def test_unmanaged_and_ignored_entries(home: Path) -> None:
         ("unmanaged-skill", claude / "chezmoi-made", "claude-code"),
         ("unmanaged-skill", claude / "hand-made", "claude-code"),
     ]
-    assert "links to ~/lib/chezmoi-made" in fs[0].message
-    assert fs[1].message == "a real directory, outside tack"
+    assert "a link to ~/lib/chezmoi-made" in fs[0].message
+    assert "'hand-made' from outside tack (a real directory)" in fs[1].message
 
 
 def test_dangling_link(home: Path) -> None:
@@ -65,14 +65,12 @@ def test_not_synced_cases(home: Path) -> None:
         ("not-synced", codex / "a"),
         ("not-synced", codex / "c"),
     }
-    assert "links to ~/old-copy/a; the manifest deploys it from mine" in (
-        fs["not-synced", claude / "a"].message
-    )
+    assert "'a' (a link to ~/old-copy/a) than the one" in fs["not-synced", claude / "a"].message
     assert fs["not-synced", codex / "a"].message == (
-        "a real directory; the manifest deploys it from mine (~/mine/skills/a); "
-        "`tack sync --adopt` replaces it"
+        "codex has another skill 'a' (a real directory) than the one the manifest deploys from "
+        "mine (~/mine/skills/a); `tack sync --adopt` replaces it, moving a real directory aside"
     )
-    assert fs["not-synced", codex / "c"].message.startswith("missing;")
+    assert fs["not-synced", codex / "c"].message.startswith("codex can't see skill 'c'")
 
 
 def test_stale_tack_link_is_not_synced(home: Path) -> None:
@@ -83,7 +81,7 @@ def test_stale_tack_link_is_not_synced(home: Path) -> None:
     link(home / ".agents" / "skills" / "keep", home / "mine" / "skills" / "keep")
     (f,) = findings(home, MINE.replace('path = "~/mine"', 'path = "~/mine"\nskills = ["keep"]'))
     assert (f.id, f.path) == ("not-synced", entry)
-    assert "a tack link the manifest no longer deploys to claude-code" in f.message
+    assert "which the manifest no longer deploys there" in f.message
 
 
 def test_listed_skill_missing_from_source(home: Path) -> None:
@@ -125,16 +123,12 @@ def test_path_source_presence_without_a_skills_directory(home: Path, selection: 
         assert fs == []
     else:
         (finding,) = fs
-        assert (finding.id, finding.message) == (
-            "not-synced",
-            "source 'mine' has no skills directory at ~/mine/skills",
-        )
+        assert finding.id == "not-synced"
+        assert "'mine' has no skills directory at ~/mine/skills, so" in finding.message
     root.rmdir()
     (finding,) = findings(home, manifest)
-    assert (finding.id, finding.message) == (
-        "not-synced",
-        "source 'mine' has no directory at ~/mine",
-    )
+    assert finding.id == "not-synced"
+    assert "'mine' has no directory at ~/mine, so" in finding.message
 
 
 @pytest.mark.parametrize("selection", ["[]", '"*"'])
@@ -143,11 +137,8 @@ def test_a_source_whose_root_is_a_file(home: Path, selection: str) -> None:
     there, as `status` says, not "no skills directory" (#43)."""
     write(home / "mine", "not a directory\n")
     (finding,) = findings(home, MINE + f"skills = {selection}\n")
-    assert (finding.id, finding.message, finding.path) == (
-        "not-synced",
-        "source 'mine' has no directory at ~/mine",
-        home / "mine",
-    )
+    assert (finding.id, finding.path) == ("not-synced", home / "mine")
+    assert "'mine' has no directory at ~/mine, so" in finding.message
 
 
 def test_name_collision(home: Path) -> None:
@@ -200,7 +191,7 @@ def test_bad_skill_is_reported_for_selected_skills_only(home: Path) -> None:
     fs = findings(home, MINE + 'skills = ["broken"]\n')
     bad = [f for f in fs if f.id == "bad-skill"]
     assert [(f.path, f.message) for f in bad] == [
-        (home / "mine" / "skills" / "broken", "no SKILL.md")
+        (home / "mine" / "skills" / "broken", "agents may not load skill 'broken': no SKILL.md")
     ]
 
 
@@ -236,14 +227,14 @@ def test_dirty_source(home: Path, tmp_path: Path) -> None:
     write(mine / "skills" / "new" / "notes.md", "untracked\n")
     (f,) = [f for f in findings(home, MINE) if f.id == "dirty-source"]
     assert f.severity == "info"
-    assert f.message == "source 'mine' has uncommitted edits to a, new"
+    assert f.message.startswith("source 'mine' has uncommitted edits to a, new;")
 
     git(mine, "add", "skills/a")
     git(mine, "commit", "-q", "-m", "edit a")
     git(mine, "mv", "skills/b", "skills/b2")
     (f,) = [f for f in findings(home, MINE) if f.id == "dirty-source"]
-    assert f.message == (
-        "source 'mine' has uncommitted edits to b, b2, new; unpushed commits touching a"
+    assert f.message.startswith(
+        "source 'mine' has uncommitted edits to b, b2, new; unpushed commits touching a;"
     )
 
 

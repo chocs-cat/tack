@@ -51,6 +51,7 @@ def test_on_in_claude_unset_in_codex(home: Path) -> None:
         harness="claude-code",
         project=p,
         fix=None,
+        area="plugins",
     )
 
 
@@ -68,6 +69,7 @@ def test_on_in_codex_unset_in_claude(home: Path) -> None:
         harness="codex",
         project=p,
         fix=None,
+        area="plugins",
     )
 
 
@@ -222,7 +224,7 @@ def test_unreadable_reported_once_by_the_hooks_check(home: Path, which: str) -> 
     findings = doctor.check_project(load(home), p)
     (finding,) = [f for f in findings if f.id == "unreadable-file"]
     assert finding.path == bad
-    assert "can't parse hook file" in finding.message
+    assert "can't read this hook file" in finding.message
     assert "plugin-one-harness" not in ids(findings)
 
 
@@ -247,7 +249,7 @@ def test_unreadable_reported_once_by_this_check(
         harness,
         p,
     )
-    assert finding.message.startswith("can't parse plugin settings file: ")
+    assert "can't read this plugin settings file" in finding.message
     assert finding.fix is None
     assert "plugin-one-harness" not in ids(findings)
 
@@ -262,7 +264,7 @@ def test_unreadable_listed_by_the_other_harness(home: Path) -> None:
     findings = doctor.check_project(load(home, manifest), p)
     (finding,) = [f for f in findings if f.id == "unreadable-file"]
     assert (finding.path, finding.harness) == (bad, "codex")
-    assert "can't parse hook file" in finding.message
+    assert "can't read this hook file" in finding.message
     assert "plugin-one-harness" not in ids(findings)
 
 
