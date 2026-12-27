@@ -152,8 +152,11 @@ beside the skills, by source; for an agent, `status --json` has the same
 states. To point the user there: its Global view has the tabs Skills & Plugins,
 Sources and Checks (`1`–`3`), and `4` is its Projects view. Each view says how
 many things need attention in the other, a problem names the key that fixes it,
-and the footer lists only the keys that apply (`s` syncs in Global, `u` updates
-a source in Sources, `f` fixes a project).
+and the footer shows the most useful keys that apply, as many as fit (`s` syncs in
+Global, `u` updates a source in Sources, `f` fixes a project); `?` lists every key.
+A state has a glyph as well as a colour: `✓` fine, `!` needs attention, `✗` an
+error, `◐` under way, `○` for information. `ctrl+p`, then Theme, switches between a
+dark and a light theme until the app closes.
 
 ## Global: changing what the agents have
 

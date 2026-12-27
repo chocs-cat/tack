@@ -133,7 +133,11 @@ upstream doesn't.
   and plugins are in step, those that need attention first.
 
 A problem is worded by what it does to your agents, with the key that fixes it
-or what to do by hand. The footer lists the keys that apply where you are:
+or what to do by hand. A state has a glyph as well as a colour: `✓` fine, `!` needs
+attention, `✗` an error, `◐` under way, `○` for information.
+
+The footer shows the keys most useful where you are, as many as fit, and `?` lists
+them all:
 
 | Key | Where | What it does |
 |---|---|---|
@@ -143,10 +147,14 @@ or what to do by hand. The footer lists the keys that apply where you are:
 | `space`, `g`, `o` | Skills & Plugins | Fold a source, group by source or not, sort by the next column (`O` reverses). |
 | `f`, `F` | Projects | Fix all of a project, or one thing. |
 | `c` | Projects | Choose the folders that hold your projects, while none are chosen. |
-| `,`, `r`, `U`, `q` | Everywhere | Settings, refresh, upgrade tack, quit. |
+| `,`, `r`, `U`, `?`, `q` | Everywhere | Settings, refresh, upgrade tack, every key, quit. |
 
 Every change is shown first, titled with what it acts on (Global, the project or
-`tack.toml`), and made once you confirm.
+`tack.toml`), and made once you confirm. The keys in the footer and in a dialog can
+be clicked too.
+
+There is a dark and a light theme: press `ctrl+p` and choose *Theme*. tack starts in
+the dark one, and the one you pick lasts until it closes.
 
 ## Global
 

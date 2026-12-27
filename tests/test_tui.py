@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -14,8 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from catkit_py.tui import GLYPHS, STYLES, FixedHeader
+from catkit_py.tui import GLYPHS, STYLES, FixedHeader, KeysPanel
+from rich.console import Console
 from rich.text import Text
+from textual.binding import Binding
 from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.pilot import Pilot
@@ -29,7 +32,7 @@ from tack.doctor.findings import Finding
 from tack.status import SourceStatus
 from tack.text import tilde
 from tack.tui import render
-from tack.tui.app import TackApp
+from tack.tui.app import GroupedTable, TackApp
 from tack.tui.dialogs import ActionScreen, AddScreen
 from tests import standin
 from tests.helpers import (
@@ -276,11 +279,15 @@ def test_groups_skills_by_source(home: Path, tmp_path: Path) -> None:
         await pilot.press("g")  # ungrouped: the cursor goes to mine's first skill
         assert rows(app, "skills")[0] == ["a", "skill", "mine", "missing", "linked"]
         assert app._selected("skills") == "mine/skill/a"
-        assert "Fold" not in footer(app)
+        table = app.query_one("#skills-table", DataTable)
+        assert table.check_action("toggle_fold", ()) is False
         await pilot.press("g")  # grouped again, still folded: onto mine's row
         assert len(rows(app, "skills")) == 3
         assert app._selected("skills") == "mine"
         assert "Fold" in footer(app)
+        app.query_one("#tabs ContentTabs").focus()  # where space does nothing
+        await pilot.pause()
+        assert "Fold" not in footer(app)
 
     drive(scenario)
 
@@ -381,7 +388,8 @@ def test_stays_on_skills_and_updates_a_source(home: Path, tmp_path: Path) -> Non
         await pilot.press("2")
         assert tab(app) == "sources"
         assert rows(app, "sources")[1] == ["up", "git", "1 behind"]
-        assert not {"Update", "Pager"} & footer(app)  # on `mine`, a path source
+        for action in ("update", "pager"):  # on `mine`, a path source
+            assert app.check_action(action, ()) is False
         await pilot.press("down")
         assert {"Update", "Pager"} <= footer(app)
         detail = str(app.query_one("#sources-detail", Static).render())
@@ -398,7 +406,8 @@ def test_stays_on_skills_and_updates_a_source(home: Path, tmp_path: Path) -> Non
         await pilot.press("n")
         await settle(pilot)
         assert rows(app, "sources")[1] == ["up", "git", "current"]
-        assert not {"Update", "Pager"} & footer(app)  # the fetch found nothing more
+        for action in ("update", "pager"):  # the fetch found nothing more
+            assert app.check_action(action, ()) is False
         app.action_refresh()  # until it ends, nobody knows
         assert app.check_action("update", ()) is True
         await settle(pilot)
@@ -1072,18 +1081,58 @@ def test_header_shows_the_version_and_manifest_and_stays_one_line(
     drive(scenario)
 
 
-def test_a_bad_manifest_is_shown(home: Path) -> None:
-    write(home / ".config" / "tack" / "tack.toml", "nonsense = 1\n")
+def test_the_list_of_keys_has_every_binding(home: Path) -> None:
+    async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+        for close in ("question_mark", "escape"):
+            await pilot.press("question_mark")
+            await pilot.pause()
+            assert isinstance(app.screen, KeysPanel)
+            console = Console(width=200, force_terminal=False, no_color=True)
+            with console.capture() as listed:
+                console.print(app.screen.query_one(".body Static", Static).content)
+            rows = [re.split(r"\s{2,}", line.strip()) for line in listed.get().splitlines()]
+            does = {key: row[-1] for row in rows for key in row[0].split(", ")}
+            for binding in Binding.make_bindings([*TackApp.BINDINGS, *GroupedTable.BINDINGS]):
+                assert binding.tooltip, binding
+                assert does[app.get_key_display(binding)] == binding.tooltip
+            assert "ctrl+p" in does or "^p" in does
+            assert ["Mouse"] in rows
+            assert ["Other"] not in rows  # each is in a group
+            await pilot.press(close)
+            await pilot.pause()
+            assert app.screen is app.default_screen
+
+    drive(scenario)
+
+
+def test_a_bad_manifest_is_shown(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = write(home / ".config" / "tack" / "tack.toml", "nonsense = 1\n")
+    go, read = threading.Event(), status.status
+
+    def held(*args: Any) -> status.Status:
+        assert go.wait(30)
+        return read(*args)
+
+    monkeypatch.setattr(status, "status", held)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         assert "unknown key 'nonsense'" in str(app.query_one("#skills-detail", Static).render())
         assert app.sub_title == "~/.config/tack/tack.toml"
         for view in ("global", "projects"):
             assert "tack can't check this now" in attention(app, view)
-        assert footer(app) == {"Refresh", "Upgrade tack", "Quit", "palette"}
+        assert footer(app) == {"Refresh", "Keys", "Quit"}
         await pilot.press("s", "comma")  # nothing to act on
         await settle(pilot)
         assert app.screen is app.default_screen
+
+        manifest.write_text("")
+        try:
+            await pilot.press("r")
+            await pilot.pause()
+            assert app.status is None  # Global isn't read yet
+            assert footer(app) == {"Sync", "Refresh", "Keys", "Settings", "Quit"}
+        finally:
+            go.set()
 
     drive(scenario)
 

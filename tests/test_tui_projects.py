@@ -354,7 +354,6 @@ def test_invites_to_choose_folders(home: Path, monkeypatch: pytest.MonkeyPatch) 
         assert tomllib.loads(manifest.read_text()) == {"projects": {"roots": ["~/Code"]}}
         assert not app.query_one("#invitation").display
         assert app.check_action("folders", ()) is False
-        assert "Choose folders" not in footer(app)
         assert [r[0] for r in rows(app, "projects")] == ["~/Code/p", "~/here"]
 
         manifest.write_text("nonsense = 1\n")

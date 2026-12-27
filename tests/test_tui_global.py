@@ -19,7 +19,7 @@ from tack.config import Config
 from tack.doctor.findings import Command, Finding, Severity
 from tack.sources import Clone
 from tack.status import SourceStatus
-from tack.tui import offers, render
+from tack.tui import keys, offers, render
 from tack.tui.offers import Here
 from tests.helpers import configure, elsewhere, link, load, skill, write
 from tests.test_status import NPM, WHEN, plugin_source, run_sync
@@ -262,3 +262,28 @@ def test_only_actions_that_apply_are_offered() -> None:
         assert {a for a in offers.ACTIONS if offers.offered(a, here)} == expected, here
         for always in ("refresh", "upgrade", "quit", "tab"):
             assert offers.offered(always, here), here
+
+
+LIST = ("toggle_fold", "group", "sort_next")
+EVERYWHERE = ("keys", "settings", "quit")
+# Where the app is, and what the bar shows there, first the most useful, without a release.
+BARS = [
+    (SKILLS, ("sync", "refresh"), EVERYWHERE),
+    (replace(SKILLS, items=True), ("sync", *LIST, "refresh"), EVERYWHERE),
+    (SOURCES, ("sync", "add", "refresh"), EVERYWHERE),
+    (replace(GIT, upstream=BEHIND), ("update", "sync", "add", "remove", "pager", "refresh"),
+     EVERYWHERE),
+    (CHECKS, ("sync", "refresh"), EVERYWHERE),
+    (PROJECTS, ("folders", "refresh"), EVERYWHERE),
+    (replace(PROJECTS, roots=True, fixes=2), ("fix", "fix_one", "refresh"), EVERYWHERE),
+    *((replace(here, readable=False), ("refresh",), ("keys", "quit"))
+      for here in (SKILLS, SOURCES, CHECKS, PROJECTS)),
+]  # fmt: skip
+
+
+def test_what_the_keys_bar_shows() -> None:
+    for here, useful, right in BARS:
+        shown = keys.bar(here, folds=here.items, release=False)
+        assert (shown.useful, shown.right) == (useful, right), here
+        shown = keys.bar(here, folds=here.items, release=True)
+        assert (shown.useful, shown.right) == ((*useful[:-1], "upgrade", "refresh"), right), here

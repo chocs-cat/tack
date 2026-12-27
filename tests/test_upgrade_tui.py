@@ -28,7 +28,7 @@ from tests.conftest import start_looks_with
 from tests.helpers import load, skill, write
 from tests.install_layouts import NEW, Machine
 from tests.test_settings_tui import open_settings
-from tests.test_tui import body, rows, settle
+from tests.test_tui import body, footer, rows, settle
 from tests.test_tui_autopath import run_app
 from tests.test_tui_dialogs import answer, hints
 
@@ -84,11 +84,13 @@ def test_a_kept_version_and_the_setting(home: Path, uv: layouts.Layout, looks: l
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
         assert NEW in app.title
+        assert "Upgrade tack" in footer(app)
         assert any("is out" in n.message for n in app._notifications)
         await pilot.press("r")
         await settle(pilot)
         await switch(app, pilot, False)
         assert app.title == f"tack {__version__}"
+        assert "Upgrade tack" not in footer(app)
         assert not any("is out" in n.message for n in app._notifications)
         await switch(app, pilot, True)
         assert NEW in app.title

@@ -28,7 +28,7 @@ from typing import Any, ClassVar, cast
 
 from catkit_py import selfupgrade
 from catkit_py.selfupgrade import Install
-from catkit_py.tui import Brand, FixedHeader, LookApp
+from catkit_py.tui import BarKeys, Brand, FixedHeader, KeysBar, KeysPanel, LookApp
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -38,7 +38,7 @@ from textual.content import Content
 from textual.css.query import NoMatches
 from textual.screen import Screen
 from textual.timer import Timer
-from textual.widgets import DataTable, Footer, Static, TabbedContent, TabPane
+from textual.widgets import DataTable, Static, TabbedContent, TabPane
 
 from tack import (
     __version__,
@@ -64,7 +64,7 @@ from tack.doctor.findings import SEVERITIES, Finding
 from tack.doctor.projects import uncovered
 from tack.sync import Result
 from tack.text import plural, tilde
-from tack.tui import offers, projects, render
+from tack.tui import keys, offers, projects, render
 from tack.tui.dialogs import (
     Action,
     ActionScreen,
@@ -121,9 +121,9 @@ class GroupedTable(DataTable[Any]):
     grouped."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("space", "toggle_fold", "Fold"),
-        Binding("left,h", "fold", "Fold", show=False),
-        Binding("right,l", "unfold", "Unfold", show=False),
+        Binding("space", "toggle_fold", "Fold", tooltip="Fold or unfold the source"),
+        Binding("left,h", "fold", "Fold", tooltip="Fold the source"),
+        Binding("right,l", "unfold", "Unfold", tooltip="Unfold the source"),
     ]
 
     @property
@@ -163,26 +163,36 @@ class TackApp(LookApp[None]):
     .dialog .strong { text-style: bold; }
     #invitation { display: none; color: $text-accent; }
     """
+    # Each one's label is for the bar, and its tooltip for the list of keys (tack.tui.keys).
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("s", "sync", "Sync"),
-        Binding("u", "update", "Update"),
-        Binding("a", "add", "Add"),
-        Binding("x", "remove", "Remove"),
-        Binding("f", "fix", "Fix project"),
-        Binding("F", "fix_one", "Fix one thing"),
-        Binding("c", "folders", "Choose folders"),
-        Binding("p", "pager", "Pager"),
-        Binding("o", "sort_next", "Sort"),
-        Binding("O", "sort_reverse", "Reverse sort", show=False),
-        Binding("g", "group", "Group"),
-        Binding("r", "refresh", "Refresh"),
-        Binding("comma", "settings", "Settings"),
-        Binding("U", "upgrade", "Upgrade tack"),
-        Binding("1", "tab('skills')", "Skills & Plugins", show=False),
-        Binding("2", "tab('sources')", "Sources", show=False),
-        Binding("3", "tab('checks')", "Checks", show=False),
-        Binding("4", "tab('projects')", "Projects", show=False),
-        Binding("q", "quit", "Quit"),
+        Binding("s", "sync", "Sync", tooltip="Make your agents match tack.toml"),
+        Binding("u", "update", "Update", tooltip="Take the source's upstream changes"),
+        Binding("a", "add", "Add", tooltip="Add a source"),
+        Binding("x", "remove", "Remove", tooltip="Remove the source, and what it deployed"),
+        Binding("f", "fix", "Fix project", tooltip="Fix all tack can in the project"),
+        Binding("F", "fix_one", "Fix one thing", tooltip="Fix one thing in it, which you choose"),
+        Binding("c", "folders", "Choose folders", tooltip="Name the folders of your projects"),
+        Binding("p", "pager", "Pager", tooltip="Show the source's upstream diff in your pager"),
+        Binding("o", "sort_next", "Sort", tooltip="Sort by the next column"),
+        Binding("O", "sort_reverse", "Reverse sort", tooltip="Reverse the sort"),
+        Binding("g", "group", "Group", tooltip="Group by source, or stop grouping"),
+        Binding("r", "refresh", "Refresh", tooltip="Check everything again"),
+        Binding("comma", "settings", "Settings", tooltip="Change tack's settings"),
+        Binding("U", "upgrade", "Upgrade tack", tooltip="Upgrade tack to its newest release"),
+        Binding("1", "tab('skills')", "Skills & Plugins", tooltip="Global, Skills & Plugins"),
+        Binding("2", "tab('sources')", "Sources", tooltip="Global, Sources"),
+        Binding("3", "tab('checks')", "Checks", tooltip="Global, Checks"),
+        Binding("4", "tab('projects')", "Projects", tooltip="Projects"),
+        Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
+        Binding("q", "quit", "Quit", tooltip="Quit tack"),
+    ]
+    # Every key of the main screen: Textual's own that matter here, too.
+    MAIN_KEYS: ClassVar[list[BindingType]] = [
+        *GroupedTable.BINDINGS,
+        *BINDINGS,
+        Binding("enter", "select_cursor", tooltip="On a source, fold or unfold it"),
+        Binding("ctrl+p", "command_palette", tooltip="Pick a theme, and other commands"),
+        Binding("ctrl+q", "quit"),
     ]
 
     def __init__(self, config_dir: Path | None = None) -> None:
@@ -198,7 +208,7 @@ class TackApp(LookApp[None]):
         # Whether each view's last answer stands: a refresh keeps the rows, but
         # an old answer isn't "all well".
         self.known: dict[str, render.Known] = {"global": "checking", PROJECTS: "checking"}
-        self._offered: tuple[str, ...] = ()  # what the footer was built for
+        self._drawn: BarKeys | None = None  # what the keys bar shows
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
@@ -242,7 +252,7 @@ class TackApp(LookApp[None]):
                 yield Static(projects.INVITATION, id="invitation", classes="scope")
                 yield Static(id="projects-summary", classes="scope")
                 yield from self._table_and_detail(PROJECTS)
-        yield Footer()
+        yield KeysBar(self.MAIN_KEYS, self._draw_bar)
 
     def _table_and_detail(self, place: str) -> ComposeResult:
         # A project's states need the whole width, and so does a problem.
@@ -361,6 +371,8 @@ class TackApp(LookApp[None]):
         if found == self.release:
             return
         self.release = found
+        with contextlib.suppress(NoMatches):  # the app is closing
+            self._offer_actions()
         self.title = f"tack {__version__}" + (f" ({found} is out: U upgrades)" if found else "")
         if found is None:
             self.clear_notifications()  # the setting was turned off
@@ -454,6 +466,7 @@ class TackApp(LookApp[None]):
         self._fetch_stop.set()
         self._fetch_stop = threading.Event()
         self._load_upstream(self.cfg, self._fetch_stop)
+        self._offer_actions()  # a corrected manifest's, before anything is read (#172)
 
     @work(thread=True, exclusive=True, group="local")
     def _load_local(self, cfg: Config) -> None:
@@ -592,15 +605,28 @@ class TackApp(LookApp[None]):
             self._offer_actions()
 
     def _offer_actions(self) -> None:
-        """Have the footer show the actions that apply. It is built anew each
+        """Have the keys bar show the actions that apply. It is built anew each
         time, so only when they have changed."""
-        fold = self._table("skills").check_action("toggle_fold", ())
-        here = self._here()
-        actions = [action for action in offers.ACTIONS if offers.offered(action, here)]
-        offered = (here.place, *actions, *(["toggle_fold"] if fold else []))
-        if offered != self._offered:
-            self._offered = offered
-            self.default_screen.refresh_bindings()  # its footer, also behind a dialog
+        if self._bar() != self._drawn:
+            self.default_screen.refresh_bindings()  # its bar, also behind a dialog
+
+    def _bar(self) -> BarKeys:
+        table = self._table("skills")
+        # The key is the table's: with the focus on the tabs, it does nothing.
+        focused = self.default_screen.focused is table
+        folds = focused and bool(table.check_action("toggle_fold", ()))
+        return keys.bar(self._here(), folds=folds, release=self.release is not None)
+
+    def _draw_bar(self) -> BarKeys:
+        """For the bar, which also draws itself: when the focus moves, for one."""
+        try:
+            self._drawn = self._bar()
+        except NoMatches:  # the app is closing
+            return BarKeys()
+        return self._drawn
+
+    def action_keys(self) -> None:
+        self.push_screen(KeysPanel(self.MAIN_KEYS, keys.GROUPS, {"Mouse": keys.MOUSE}))
 
     # --- the tables -----------------------------------------------------------
 
