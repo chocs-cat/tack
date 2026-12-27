@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/chocs-cat/tack/compare/v0.10.2...v0.11.0) (2026-12-27)
+
+
+### Features
+
+* **tui:** use the look shared with corral, with a light theme and state glyphs ([#181](https://github.com/chocs-cat/tack/issues/181)) ([4e71eb1](https://github.com/chocs-cat/tack/commit/4e71eb10452d488a51448fedda4896824759695d)), refs [#172](https://github.com/chocs-cat/tack/issues/172)
+
 ## [0.10.2](https://github.com/chocs-cat/tack/compare/v0.10.1...v0.10.2) (2026-12-26)
 
 
