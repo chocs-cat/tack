@@ -143,7 +143,7 @@ def heading(app: TackApp) -> str:
 
 
 def body(app: TackApp) -> str:
-    return said(app.screen.query_one("#dialog-body", Static).render())
+    return said(app.screen.query_one(".body Static", Static).render())
 
 
 def machine(home: Path, tmp_path: Path, *, project: dict[str, str] | None = None) -> Path:

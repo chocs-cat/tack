@@ -289,7 +289,7 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
         assert not isinstance(app.screen, ActionScreen)
 
         await pilot.press("f")
-        await pilot.click("#choice-1")  # codex's
+        await pilot.press("down", "enter")  # codex's
         await settle(pilot)
         shown = body(app)
         assert "would move CLAUDE.md -> AGENTS.md" in shown
@@ -303,14 +303,14 @@ def test_fixes_all_of_a_project_asking_whose_hooks_to_keep(home: Path) -> None:
         await pilot.press("F")  # one of them, which asks only for the hooks
         assert isinstance(app.screen, ChooseScreen)
         assert app.screen.choices == list(projects.DOES.values())
-        await pilot.click("#choice-0")
+        await pilot.press("enter")
         await settle(pilot)
         assert "AGENTS.md" in body(app)
         assert "settings.json" not in body(app)
         await pilot.press("n")
 
         await pilot.press("f")
-        await pilot.click("#choice-1")
+        await pilot.press("down", "enter")
         await settle(pilot)
         await pilot.press("y")
         await settle(pilot)

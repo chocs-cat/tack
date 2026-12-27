@@ -30,6 +30,7 @@ from tests.install_layouts import NEW, Machine
 from tests.test_settings_tui import open_settings
 from tests.test_tui import body, rows, settle
 from tests.test_tui_autopath import run_app
+from tests.test_tui_dialogs import answer, hints
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -179,16 +180,21 @@ def test_cancelled_and_failed_upgrades(
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
-        await upgrade_screen(app, pilot)
-        await pilot.press("n")
-        await settle(pilot)
+        for cancel in ("n", "escape", "click n cancel"):
+            await upgrade_screen(app, pilot)
+            assert hints(app) == "y confirm   n cancel"
+            await answer(pilot, cancel)
+            assert app.screen is app.default_screen
         assert machine.runs == []
 
-        screen = await upgrade_screen(app, pilot)
-        await pilot.press("y")
-        await until(pilot, lambda: screen.state == "done")
-        assert "exited with status 3" in body(app)
-        await pilot.press("n")
+        for confirm, close in (("enter", "enter"), ("click y confirm", "click n close")):
+            screen = await upgrade_screen(app, pilot)
+            await answer(pilot, confirm)
+            await until(pilot, lambda screen=screen: screen.state == "done")
+            assert "exited with status 3" in body(app)
+            assert hints(app) == "n close"
+            await answer(pilot, close)
+            assert app.screen is app.default_screen
         await pilot.press("s")  # the app works on
         await settle(pilot)
         assert isinstance(app.screen, ActionScreen)
@@ -200,7 +206,7 @@ def test_cancelled_and_failed_upgrades(
         assert app.restart is None
 
     run_app(scenario)
-    assert machine.runs == ["uv tool upgrade tack-agents"]
+    assert machine.runs == ["uv tool upgrade tack-agents"] * 2
 
 
 @pytest.mark.parametrize("why", ["current", "no answer", "unsupported"])
@@ -224,8 +230,8 @@ def test_nothing_to_run(
         await settle(pilot)
         screen = await upgrade_screen(app, pilot)
         assert body(app) == said
-        await pilot.press("y")
-        assert screen.state == "done"
+        await pilot.press("y", "enter")
+        assert (app.screen, screen.state) == (screen, "done")
 
     run_app(scenario)
     assert machine.runs == []

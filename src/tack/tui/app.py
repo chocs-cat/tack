@@ -160,18 +160,8 @@ class TackApp(LookApp[None]):
     .detail { width: 1fr; height: 1fr; }
     .stacked { layout: vertical; }
     .stacked DataTable { height: auto; max-height: 50%; }
-    #dialog {
-        width: 90%; height: auto; max-height: 90%;
-        border: thick $primary; background: $surface; padding: 1 2;
-    }
-    #dialog VerticalScroll { height: auto; max-height: 30; }
-    #dialog-title { text-style: bold; margin-bottom: 1; }
-    #dialog-buttons { height: auto; margin-top: 1; }
-    #dialog-buttons Button { margin-right: 2; }
+    .dialog .strong { text-style: bold; }
     #invitation { display: none; color: $text-accent; }
-    #dialog-buttons.stacked Button { margin-bottom: 1; }
-    #dialog TextArea { height: 6; margin-bottom: 1; }
-    #dialog Input { margin-bottom: 1; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("s", "sync", "Sync"),
@@ -1012,7 +1002,7 @@ class TackApp(LookApp[None]):
                 self._fix(p, [does[what]], what)
 
         question = f"Which fix should tack make in {tilde(p.path)}?"
-        self.push_screen(ChooseScreen(question, list(does), stacked=True), chosen)
+        self.push_screen(ChooseScreen(question, list(does)), chosen)
 
     def action_folders(self) -> None:
         """The invitation to choose the folders that hold projects (DEC-38)."""
