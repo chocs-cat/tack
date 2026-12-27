@@ -262,6 +262,7 @@ configuration error.
 | Field | Default | Meaning |
 |---|---|---|
 | `group_by_source` | `true` | Whether the Skills & Plugins tab opens grouped by source (see [The TUI](#the-tui)). |
+| `theme` | `"dark"` | The theme the TUI starts in, `"dark"` or `"light"`. The TUI saves the one you pick (DEC-46). |
 
 ### Plugin and upgrade fields
 
@@ -273,12 +274,13 @@ configuration error.
 ### Writing the manifest
 
 tack edits `tack.toml` only through `add`/`remove`, `config set`/`unset`, the
-TUI's Settings, and the offer of [its own plugin](#tacks-own-plugin) and the
-switch to it, and as text, so comments and layout survive: every line it
+TUI's Settings and its [theme](#the-tui), and the offer of
+[its own plugin](#tacks-own-plugin) and the switch to it, and as text, so comments and layout survive: every line it
 isn't changing stays as it was, and a removed source takes the comment lines
 directly above it along.
-A key that is absent and set to its default stays absent. The edit is kept
-only if the new text parses to the old manifest with exactly those changes;
+A key that is absent and set to its default stays absent. Each edit starts
+from the file as it is when it is written, one that didn't exist when tack
+started included. The edit is kept only if the new text parses to the old manifest with exactly those changes;
 otherwise tack writes nothing and asks for the change to be made by hand (exit
 `2`). (A TOML round-trip library was the first plan, but tomlkit keeps a
 table's leading comments in the table before it, so cutting a table moves its
@@ -446,14 +448,15 @@ source's directory is never touched.
 
 ### Settings
 
-`tack config` reads and changes the manifest's settings, the same ones as the
-TUI's Settings (DEC-33). `add` and `remove` change which sources there are;
-everything else in the manifest is edited by hand.
+`tack config` reads and changes the manifest's settings: the ones in the TUI's
+Settings, and the TUI's theme (DEC-33). `add` and `remove` change which sources
+there are; everything else in the manifest is edited by hand.
 
 | Key | Value |
 |---|---|
 | `after_save` | a string |
 | `tui.group_by_source`, `plugin.offer`, `upgrade.check` | `true` or `false` |
+| `tui.theme` | `dark` or `light` |
 | `projects.roots`, `projects.exclude` | a list of paths |
 | `projects.owners` | a list |
 | `harness.<name>.ignore` | a list: the manifest's own entries, without the built-in ones |
@@ -1166,11 +1169,25 @@ or tab. The audit and the upstream fetch
 (`outdated --diff`) run in the background, so it opens at once and fills each
 view as they finish; each run lists each agent's plugins once.
 
+**The look** is [catkit-py](https://github.com/chocs-cat/catkit-py)'s, shared
+with corral, a sibling tool (DEC-45): its themes, status colours and glyphs,
+stylesheet, header, keys bar and dialogs. tack brings its brand, which of its
+states is which status, its keys and its own screens. A state is never told by
+its colour alone. The keys bar shows the keys most worth pressing now, as many
+as fit, and `?` lists every key.
+
+**The theme** is dark or light, and is picked in the command palette
+(`ctrl+p`); Settings doesn't list it. A pick is saved in the manifest at once,
+with no dry run (DEC-46). It waits for an action that is writing, but not for a
+preview or a fetch, and the last one picked is the one saved. When saving or
+`after_save` fails, a notification says so and the theme stays on until the app
+closes. With a manifest that can't be read, the app starts dark.
+
 **Actions.** The app changes nothing the CLI can't: it syncs, updates, adds
 and removes sources, fixes projects (all of a project's fixes, or one), edits
 settings, and [upgrades tack](#upgrading-tack). Every action first shows its dry run, auto-commit included, and does nothing until
-you confirm. The preview and the result name what they act on: Global, the
-project, or, for settings and project folders, the manifest. Opening the app
+you confirm; only picking a theme is saved without one. The preview and the
+result name what they act on: Global, the project, or, for settings and project folders, the manifest. Opening the app
 commits nothing, and changes nothing but
 [tack's own plugin](#offering-switching-and-refreshing). An action waits for a running
 fetch, so the two never work in one checkout at once. Quitting stops the fetch,
@@ -1194,7 +1211,7 @@ fixes chosen, all or one, include `hooks` and a hook differs between the
 agents, the app first asks whose version to keep, as `--from` does; cancelling
 that changes nothing (DEC-43).
 
-**Settings** edits the settings `tack config` does (see
+**Settings** edits the settings `tack config` does, except the theme (see
 [Settings](#settings)). Saving shows the manifest's diff and writes nothing
 until you confirm. Skill and plugin selections, `ignore_marketplaces`, harness
 paths and new harnesses are edited by hand.
@@ -1522,7 +1539,8 @@ codex-cli 0.160.1 as above, all but the stdin wait:
 - Python ≥ 3.11 (`tomllib`), packaged with uv and hatchling. Distribution name
   `tack-agents` (`tack` is taken on PyPI); the command is `tack`.
 - Two dependencies, always installed: `textual` (the TUI) and `catkit-py`
-  ([upgrading tack](#upgrading-tack)). No TOML writer (see
+  ([upgrading tack](#upgrading-tack), and the TUI's look). tack's Textual range
+  stays within the one catkit-py supports. No TOML writer (see
   [Writing the manifest](#writing-the-manifest)), and git through
   `subprocess`.
 - The TUI and the CLI call the same functions.

@@ -434,6 +434,9 @@ replacing lists only, where adding one entry means repeating the rest and
 risks dropping some; and syncing after each change as `add` and `remove` do,
 which would still leave a new `ref` waiting for `tack update`.
 
+Changed 2026-12-27: `tack config` also covers `tui.theme`, which Settings
+doesn't list, because the theme is picked in the command palette (DEC-46).
+
 *Where:* design.md, *Settings*, *The TUI*.
 
 ## DEC-34: tack ships its agent plugin, and the manifest turns it on (2026-12)
@@ -617,3 +620,39 @@ zero, and would stop meaning that something is wrong.
 Added 2026-12-26; decided by the agent under the maintainer's delegation.
 
 *Where:* design.md, *The TUI*.
+
+## DEC-45: The TUI's look is catkit-py's, shared with corral (2026-12)
+
+tack's TUI takes its themes, status colours and glyphs, stylesheet, header,
+keys bar and dialogs from `catkit_py.tui`, with an accent of its own. An
+improvement made there reaches both tools, and someone who knows one finds the
+same keys and dialogs in the other. The cost is that a change to the look is
+made and released in catkit-py first, and that the app has two themes, dark and
+light, and none of Textual's others.
+
+The alternative was keeping tack's own versions, which leaves tack free to
+differ but means fixing and improving everything twice.
+
+Added 2026-12-27 (#178).
+
+*Where:* design.md, *The TUI*.
+
+## DEC-46: A picked theme is saved in the manifest at once (2026-12)
+
+Picking a theme in the TUI writes `theme` in the manifest's `[tui]` table,
+without the dry run and confirmation every other change gets. The pick is
+already on the screen, so a preview would show nothing new, and a dialog at
+every switch would be in the way. In the manifest, the theme follows the user
+to other machines and `tack config` can set it. Settings doesn't list it: there
+the same setting would wait for a confirmation.
+
+The costs: each pick runs `after_save`, so with a dotfiles tool that commits,
+each is a commit; and a tack too old to know `theme` refuses a manifest that
+has it. `dark`, the default, removes the key.
+
+The alternative was a file in tack's state directory: simpler, and a pick would
+never touch the manifest, but each machine would keep a theme of its own.
+
+Added 2026-12-27 (#178).
+
+*Where:* design.md, *TUI fields*, *The TUI*.
