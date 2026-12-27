@@ -12,6 +12,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
+from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
@@ -45,23 +46,15 @@ class SettingsScreen(ModalScreen[bool]):
         Binding("escape", "cancel", "Cancel"),
     ]
 
-    DEFAULT_CSS = """
+    DEFAULT_CLASSES = "form"
+    # Not DEFAULT_CSS, which the shared stylesheet would win over.
+    CSS = """
     SettingsScreen { align: left top; background: $background; }
-    SettingsScreen #settings-title { padding: 0 1; background: $panel; width: 1fr; }
     SettingsScreen TabbedContent { height: 1fr; }
     SettingsScreen VerticalScroll { height: 1fr; padding: 0 2; }
-    SettingsScreen .note { color: $text-muted; height: auto; margin-top: 1; }
-    SettingsScreen .row { height: auto; margin-top: 1; }
-    SettingsScreen .row > Label { width: 18; padding-top: 1; }
-    SettingsScreen .row > Input { width: 1fr; }
-    SettingsScreen .row > TextArea { width: 1fr; height: 5; }
+    SettingsScreen .row > TextArea { height: 5; }
     SettingsScreen .row > Checkbox { width: auto; }
-    SettingsScreen .row > Label.inline { width: auto; padding: 1 2 0 4; }
-    SettingsScreen .hint { color: $text-muted; margin-left: 18; height: auto; }
-    SettingsScreen .source { margin-top: 2; text-style: bold; height: auto; }
-    SettingsScreen #bottom { height: auto; padding: 0 1; border-top: solid $panel; }
-    SettingsScreen #file { width: 1fr; padding-top: 1; color: $text-muted; }
-    SettingsScreen #bottom Button { margin-left: 1; }
+    SettingsScreen .row > .inline { width: auto; padding: 1 2 0 4; }
     """
 
     def __init__(self, cfg: Config, save: Save) -> None:
@@ -87,11 +80,11 @@ class SettingsScreen(ModalScreen[bool]):
     # --- layout ------------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static("[b]Settings[/b]", id="settings-title")
+        yield Static("Settings", classes="title-bar")
         with TabbedContent(id="settings-tabs"):
             with TabPane("General", id="tab-general"), VerticalScroll():
                 with Horizontal(classes="row"):
-                    yield Label("after_save")
+                    yield Label("After saving", classes="field")
                     yield Input(
                         self.raw.get("after_save", ""), placeholder="(none)", id="after-save"
                     )
@@ -101,7 +94,7 @@ class SettingsScreen(ModalScreen[bool]):
                     classes="hint",
                 )
                 with Horizontal(classes="row"):
-                    yield Label("Group by source")
+                    yield Label("Group by source", classes="field")
                     yield Switch(self.cfg.tui.group_by_source, id="group")
                 yield Static(
                     "whether Skills & Plugins opens grouped by source (g switches it until "
@@ -109,14 +102,14 @@ class SettingsScreen(ModalScreen[bool]):
                     classes="hint",
                 )
                 with Horizontal(classes="row"):
-                    yield Label("Offer the plugin")
+                    yield Label("Offer the plugin", classes="field")
                     yield Switch(self.cfg.plugin_offer, id="offer")
                 yield Static(
                     "whether tack offers its own plugin while tack.toml doesn't have it",
                     classes="hint",
                 )
                 with Horizontal(classes="row"):
-                    yield Label("Look for releases")
+                    yield Label("New releases", classes="field")
                     yield Switch(self.cfg.upgrade_check, id="check")
                 yield Static(
                     "whether tack looks for its own new releases, at most once a day, and says "
@@ -139,7 +132,7 @@ class SettingsScreen(ModalScreen[bool]):
                     ),
                 ):
                     with Horizontal(classes="row"):
-                        yield Label(key)
+                        yield Label(key.capitalize(), classes="field")
                         yield TextArea(self._lines(self._table("projects").get(key)), id=key)
                     yield Static(hint, classes="hint")
             with TabPane("Harnesses", id="tab-harnesses"), VerticalScroll():
@@ -151,7 +144,7 @@ class SettingsScreen(ModalScreen[bool]):
                 )
                 for i, h in enumerate(self.harnesses):
                     with Horizontal(classes="row"):
-                        yield Label(h)
+                        yield Label(h, classes="field", markup=False)
                         ignore = self._table("harness", h).get("ignore")
                         yield TextArea(self._lines(ignore), id=f"ignore-{i}")
                     always = ["dot-entries", *BUILTIN_HARNESSES.get(h, {}).get("ignore", [])]
@@ -169,10 +162,10 @@ class SettingsScreen(ModalScreen[bool]):
                         where = "tack's own plugin"
                     else:
                         where = tilde(src.path) if src.path is not None else str(src.git)
-                    yield Static(Text.assemble(src.name, "  ", (where, "dim")), classes="source")
+                    yield Static(Text.assemble(src.name, "  ", (where, "dim")), classes="section")
                     if src.git is not None:
                         with Horizontal(classes="row"):
-                            yield Label("ref")
+                            yield Label("Ref", classes="field")
                             yield Input(
                                 raw.get("ref", ""),
                                 placeholder="(the remote's default branch)",
@@ -180,26 +173,26 @@ class SettingsScreen(ModalScreen[bool]):
                             )
                     if not src.shipped:
                         with Horizontal(classes="row"):
-                            yield Label("subdir")
+                            yield Label("Subdir", classes="field")
                             yield Input(
                                 raw.get("subdir", ""), placeholder="skills", id=f"subdir-{i}"
                             )
                     with Horizontal(classes="row"):
-                        yield Label("harnesses")
+                        yield Label("Harnesses", classes="field")
                         chosen = raw.get("harnesses", self.harnesses)
                         for j, h in enumerate(self.harnesses):
-                            yield Checkbox(h, h in chosen, id=f"harness-{i}-{j}")
+                            yield Checkbox(Content(h), h in chosen, id=f"harness-{i}-{j}")
                     if src.path is not None:
                         with Horizontal(classes="row"):
-                            yield Label("autocommit")
+                            yield Label("Autocommit", classes="field")
                             yield Switch(src.autocommit, id=f"autocommit-{i}")
-                            yield Label("autopush", classes="inline")
+                            yield Label("Autopush", classes="inline")
                             yield Switch(
                                 src.autopush, id=f"autopush-{i}", disabled=not src.autocommit
                             )
-        with Horizontal(id="bottom"):
+        with Horizontal(classes="foot"):
             new = "" if self.cfg.manifest else " (a new file)"
-            yield Static(f"saved to {tilde(self.file)}{new}", id="file")
+            yield Static(f"saved to {tilde(self.file)}{new}", classes="hint", markup=False)
             yield Button("Save", variant="primary", id="save")
             yield Button("Cancel", id="cancel")
         yield Footer()

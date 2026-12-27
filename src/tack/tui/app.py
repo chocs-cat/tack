@@ -28,17 +28,17 @@ from typing import Any, ClassVar, cast
 
 from catkit_py import selfupgrade
 from catkit_py.selfupgrade import Install
+from catkit_py.tui import BarKeys, Brand, FixedHeader, KeysBar, KeysPanel, LookApp
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
-from textual.events import Click
 from textual.screen import Screen
 from textual.timer import Timer
-from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
+from textual.widgets import DataTable, Static, TabbedContent, TabPane
 
 from tack import (
     __version__,
@@ -64,7 +64,7 @@ from tack.doctor.findings import SEVERITIES, Finding
 from tack.doctor.projects import uncovered
 from tack.sync import Result
 from tack.text import plural, tilde
-from tack.tui import offers, projects, render
+from tack.tui import keys, offers, projects, render
 from tack.tui.dialogs import (
     Action,
     ActionScreen,
@@ -116,21 +116,14 @@ class _View:
     folded: set[str] = field(default_factory=set)
 
 
-class FixedHeader(Header):
-    """A Header that stays one line: Textual's grows taller on click."""
-
-    def on_click(self, event: Click) -> None:
-        event.prevent_default()  # stops Header's own handler, later in the MRO
-
-
 class GroupedTable(DataTable[Any]):
     """The skills and plugins table, whose source rows fold while it is
     grouped."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("space", "toggle_fold", "Fold"),
-        Binding("left,h", "fold", "Fold", show=False),
-        Binding("right,l", "unfold", "Unfold", show=False),
+        Binding("space", "toggle_fold", "Fold", tooltip="Fold or unfold the source"),
+        Binding("left,h", "fold", "Fold", tooltip="Fold the source"),
+        Binding("right,l", "unfold", "Unfold", tooltip="Unfold the source"),
     ]
 
     @property
@@ -156,51 +149,50 @@ class GroupedTable(DataTable[Any]):
             self.action_cursor_right()
 
 
-class TackApp(App[None]):
+class TackApp(LookApp[None]):
     TITLE = "tack"
+    BRAND = Brand("tack", "┬", accent="#39c5cf", accent_light="#08666f")
     CSS = """
     TabPane { padding: 0; }
     .scope { height: auto; padding: 0 1; }
     .pane { height: 1fr; }
     DataTable { width: 1fr; height: 1fr; }
-    .detail { width: 1fr; height: 1fr; border-left: solid $primary; padding: 0 1; }
+    .detail { width: 1fr; height: 1fr; }
     .stacked { layout: vertical; }
     .stacked DataTable { height: auto; max-height: 50%; }
-    .stacked .detail { border-left: none; border-top: solid $primary; }
-    ModalScreen { align: center middle; }
-    #dialog {
-        width: 90%; height: auto; max-height: 90%;
-        border: thick $primary; background: $surface; padding: 1 2;
-    }
-    #dialog VerticalScroll { height: auto; max-height: 30; }
-    #dialog-title { text-style: bold; margin-bottom: 1; }
-    #dialog-buttons { height: auto; margin-top: 1; }
-    #dialog-buttons Button { margin-right: 2; }
+    .dialog .strong { text-style: bold; }
     #invitation { display: none; color: $text-accent; }
-    #dialog-buttons.stacked Button { margin-bottom: 1; }
-    #dialog TextArea { height: 6; margin-bottom: 1; }
-    #dialog Input { margin-bottom: 1; }
     """
+    # Each one's label is for the bar, and its tooltip for the list of keys (tack.tui.keys).
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("s", "sync", "Sync"),
-        Binding("u", "update", "Update"),
-        Binding("a", "add", "Add"),
-        Binding("x", "remove", "Remove"),
-        Binding("f", "fix", "Fix project"),
-        Binding("F", "fix_one", "Fix one thing"),
-        Binding("c", "folders", "Choose folders"),
-        Binding("p", "pager", "Pager"),
-        Binding("o", "sort_next", "Sort"),
-        Binding("O", "sort_reverse", "Reverse sort", show=False),
-        Binding("g", "group", "Group"),
-        Binding("r", "refresh", "Refresh"),
-        Binding("comma", "settings", "Settings"),
-        Binding("U", "upgrade", "Upgrade tack"),
-        Binding("1", "tab('skills')", "Skills & Plugins", show=False),
-        Binding("2", "tab('sources')", "Sources", show=False),
-        Binding("3", "tab('checks')", "Checks", show=False),
-        Binding("4", "tab('projects')", "Projects", show=False),
-        Binding("q", "quit", "Quit"),
+        Binding("s", "sync", "Sync", tooltip="Make your agents match tack.toml"),
+        Binding("u", "update", "Update", tooltip="Take the source's upstream changes"),
+        Binding("a", "add", "Add", tooltip="Add a source"),
+        Binding("x", "remove", "Remove", tooltip="Remove the source, and what it deployed"),
+        Binding("f", "fix", "Fix project", tooltip="Fix all tack can in the project"),
+        Binding("F", "fix_one", "Fix one thing", tooltip="Fix one thing in it, which you choose"),
+        Binding("c", "folders", "Choose folders", tooltip="Name the folders of your projects"),
+        Binding("p", "pager", "Pager", tooltip="Show the source's upstream diff in your pager"),
+        Binding("o", "sort_next", "Sort", tooltip="Sort by the next column"),
+        Binding("O", "sort_reverse", "Reverse sort", tooltip="Reverse the sort"),
+        Binding("g", "group", "Group", tooltip="Group by source, or stop grouping"),
+        Binding("r", "refresh", "Refresh", tooltip="Check everything again"),
+        Binding("comma", "settings", "Settings", tooltip="Change tack's settings"),
+        Binding("U", "upgrade", "Upgrade tack", tooltip="Upgrade tack to its newest release"),
+        Binding("1", "tab('skills')", "Skills & Plugins", tooltip="Global, Skills & Plugins"),
+        Binding("2", "tab('sources')", "Sources", tooltip="Global, Sources"),
+        Binding("3", "tab('checks')", "Checks", tooltip="Global, Checks"),
+        Binding("4", "tab('projects')", "Projects", tooltip="Projects"),
+        Binding("question_mark", "keys", "Keys", tooltip="Show this list"),
+        Binding("q", "quit", "Quit", tooltip="Quit tack"),
+    ]
+    # Every key of the main screen: Textual's own that matter here, too.
+    MAIN_KEYS: ClassVar[list[BindingType]] = [
+        *GroupedTable.BINDINGS,
+        *BINDINGS,
+        Binding("enter", "select_cursor", tooltip="On a source, fold or unfold it"),
+        Binding("ctrl+p", "command_palette", tooltip="Pick a theme, and other commands"),
+        Binding("ctrl+q", "quit"),
     ]
 
     def __init__(self, config_dir: Path | None = None) -> None:
@@ -216,7 +208,7 @@ class TackApp(App[None]):
         # Whether each view's last answer stands: a refresh keeps the rows, but
         # an old answer isn't "all well".
         self.known: dict[str, render.Known] = {"global": "checking", PROJECTS: "checking"}
-        self._offered: tuple[str, ...] = ()  # what the footer was built for
+        self._drawn: BarKeys | None = None  # what the keys bar shows
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
@@ -260,16 +252,17 @@ class TackApp(App[None]):
                 yield Static(projects.INVITATION, id="invitation", classes="scope")
                 yield Static(id="projects-summary", classes="scope")
                 yield from self._table_and_detail(PROJECTS)
-        yield Footer()
+        yield KeysBar(self.MAIN_KEYS, self._draw_bar)
 
     def _table_and_detail(self, place: str) -> ComposeResult:
         # A project's states need the whole width, and so does a problem.
-        with Horizontal(classes="pane stacked" if place in ("checks", PROJECTS) else "pane"):
+        stacked = place in ("checks", PROJECTS)
+        with Horizontal(classes="pane stacked" if stacked else "pane"):
             kind = GroupedTable if place == "skills" else DataTable
             table: DataTable[Any] = kind(id=f"{place}-table", cursor_type="row")
             table.zebra_stripes = True
             yield table
-            with VerticalScroll(classes="detail"):
+            with VerticalScroll(classes=f"detail divided-{'top' if stacked else 'left'}"):
                 yield Static(id=f"{place}-detail")
 
     def on_mount(self) -> None:
@@ -296,7 +289,7 @@ class TackApp(App[None]):
             act = autopath.switch if due == "switch" else autopath.refresh
             # The tabs load once the path is done, so they show the result.
             for place in PLACES:
-                self._detail(place, Text("updating tack's plugin...", style="dim"))
+                self._detail(place, render.marked("muted", "updating tack's plugin..."))
             self._start_automatic(act, cfg)
             return
         self.action_refresh()
@@ -378,6 +371,8 @@ class TackApp(App[None]):
         if found == self.release:
             return
         self.release = found
+        with contextlib.suppress(NoMatches):  # the app is closing
+            self._offer_actions()
         self.title = f"tack {__version__}" + (f" ({found} is out: U upgrades)" if found else "")
         if found is None:
             self.clear_notifications()  # the setting was turned off
@@ -445,7 +440,7 @@ class TackApp(App[None]):
             self.projects = None
             self._invite(False)
             self._table(PROJECTS).clear()  # so that the error stays in the detail
-            self._detail(PROJECTS, Text(str(e), style="red"))
+            self._detail(PROJECTS, render.marked("error", str(e)))
             self._projects_line("")
             self._know(PROJECTS, "failed")
             self._offer_actions()
@@ -460,17 +455,18 @@ class TackApp(App[None]):
         self._know(PROJECTS, "checking")
         for tab in TABS:
             if not self._table(tab).row_count:
-                self._detail(tab, Text("checking what your agents have...", style="dim"))
+                self._detail(tab, render.marked("muted", "checking what your agents have..."))
         self._invite(not self.cfg.roots)
         self._projects_line(projects.CHECKING)
         if not self._table(PROJECTS).row_count:
-            self._detail(PROJECTS, Text(projects.CHECKING, style="dim"))
+            self._detail(PROJECTS, render.marked("muted", projects.CHECKING))
         self._load_local(self.cfg)
         # A refresh replaces the running fetch: stopped, it gives up the
         # checkouts lock at once rather than finish first (DEC-29).
         self._fetch_stop.set()
         self._fetch_stop = threading.Event()
         self._load_upstream(self.cfg, self._fetch_stop)
+        self._offer_actions()  # a corrected manifest's, before anything is read (#172)
 
     @work(thread=True, exclusive=True, group="local")
     def _load_local(self, cfg: Config) -> None:
@@ -547,7 +543,7 @@ class TackApp(App[None]):
         self.status = self.audit = self.upstream = None
         for tab in TABS:
             self._table(tab).clear()
-            self._detail(tab, Text(why, style="red"))
+            self._detail(tab, render.marked("error", why))
         self._know("global", "failed")
         self._offer_actions()
 
@@ -609,15 +605,28 @@ class TackApp(App[None]):
             self._offer_actions()
 
     def _offer_actions(self) -> None:
-        """Have the footer show the actions that apply. It is built anew each
+        """Have the keys bar show the actions that apply. It is built anew each
         time, so only when they have changed."""
-        fold = self._table("skills").check_action("toggle_fold", ())
-        here = self._here()
-        actions = [action for action in offers.ACTIONS if offers.offered(action, here)]
-        offered = (here.place, *actions, *(["toggle_fold"] if fold else []))
-        if offered != self._offered:
-            self._offered = offered
-            self.default_screen.refresh_bindings()  # its footer, also behind a dialog
+        if self._bar() != self._drawn:
+            self.default_screen.refresh_bindings()  # its bar, also behind a dialog
+
+    def _bar(self) -> BarKeys:
+        table = self._table("skills")
+        # The key is the table's: with the focus on the tabs, it does nothing.
+        focused = self.default_screen.focused is table
+        folds = focused and bool(table.check_action("toggle_fold", ()))
+        return keys.bar(self._here(), folds=folds, release=self.release is not None)
+
+    def _draw_bar(self) -> BarKeys:
+        """For the bar, which also draws itself: when the focus moves, for one."""
+        try:
+            self._drawn = self._bar()
+        except NoMatches:  # the app is closing
+            return BarKeys()
+        return self._drawn
+
+    def action_keys(self) -> None:
+        self.push_screen(KeysPanel(self.MAIN_KEYS, keys.GROUPS, {"Mouse": keys.MOUSE}))
 
     # --- the tables -----------------------------------------------------------
 
@@ -711,7 +720,7 @@ class TackApp(App[None]):
             cells = [k.name, kind, k.source]
         for h in self._harnesses():
             state = k.harnesses.get(h)
-            cells.append(Text(state, style=render.STATE_STYLE[state]) if state else "-")
+            cells.append(render.marked(render.STATE_STATUS[state], state) if state else "-")
         return cells
 
     def _group_cells(self, name: str, group: list[_Item]) -> list[Any]:
@@ -728,7 +737,7 @@ class TackApp(App[None]):
             )
             order = sorted(states, key=lambda st: (_STATE_ORDER[st], st))
             summary = ", ".join(f"{states[st]} {st}" for st in order)
-            cells.append(Text(summary, style=render.STATE_STYLE[order[0]]) if order else "")
+            cells.append(render.marked(render.STATE_STATUS[order[0]], summary) if order else "")
         return cells
 
     def _sorted(self, items: list[_Item]) -> list[_Item]:
@@ -814,7 +823,7 @@ class TackApp(App[None]):
         rows = [(str(i), render.finding_row(f)) for i, f in enumerate(self.audit.findings)]
         self._refill("checks", ["severity", "problem"], rows)
         if not rows:
-            self._detail("checks", Text("no problems found", style="green"))
+            self._detail("checks", render.marked("ok", "no problems found"))
 
     def _invite(self, invite: bool) -> None:
         self.query_one("#invitation", Static).display = invite
@@ -1019,7 +1028,7 @@ class TackApp(App[None]):
                 self._fix(p, [does[what]], what)
 
         question = f"Which fix should tack make in {tilde(p.path)}?"
-        self.push_screen(ChooseScreen(question, list(does), stacked=True), chosen)
+        self.push_screen(ChooseScreen(question, list(does)), chosen)
 
     def action_folders(self) -> None:
         """The invitation to choose the folders that hold projects (DEC-38)."""

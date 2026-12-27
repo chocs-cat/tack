@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
 
+from catkit_py.tui import STYLES
+from catkit_py.tui import status as marked
 from rich.cells import cell_len
 from rich.text import Text
 
@@ -15,13 +17,14 @@ from tack import doctor
 from tack.doctor.findings import SEVERITIES, WORDS, Area, Finding, counted, worst
 from tack.scaffold import FIXES
 from tack.text import plural, tilde
-from tack.tui.render import SEVERITY_STYLE
+from tack.tui.render import SEVERITY_STATUS
 
 AREAS: tuple[Area, ...] = ("instructions", "skills", "hooks", "plugins")
 SCOPE = "Project instructions conformity audit (project extensions are not managed by tack)."
 # The columns' padding, a cell each side, and the table's scrollbar.
 FRAME = 2 * (1 + len(AREAS)) + 2
 ROOM = 20  # what a path gets before the states are shortened for it
+LEAST = 8  # and before they lose their words
 CHECKING = "checking your projects..."
 INVITATION = (
     "No project folders are chosen yet: press c to name the folders that hold your projects, "
@@ -47,15 +50,15 @@ def ordered(projects: Iterable[doctor.Project]) -> list[doctor.Project]:
 def table(listed: Sequence[doctor.Project], width: int) -> list[list[Text]]:
     """Each project's cells: its path, then its state in each of `AREAS`. They
     fit in `width`, so that no state is off screen: a path loses its start, as
-    its end says which it is, and a state all but its worst severity. The
-    detail has all of both."""
+    its end says which it is, and a state all but its worst severity, then that
+    severity's word, which its glyph tells too. The detail has all of both."""
     states: list[list[Text]] = []
     room = 0
-    for brief in (False, True):
-        states = [[_state(p, area, brief=brief) for area in AREAS] for p in listed]
+    for form, least in (("full", ROOM), ("worst", LEAST), ("glyph", 0)):
+        states = [[_state(p, area, form) for area in AREAS] for p in listed]
         columns = zip(AREAS, *states, strict=True)
         room = width - FRAME - sum(max(cell_len(str(c)) for c in column) for column in columns)
-        if room >= ROOM:
+        if room >= least:
             break
     return [
         [Text(_end(tilde(p.path), max(room, 1))), *cells]
@@ -63,17 +66,18 @@ def table(listed: Sequence[doctor.Project], width: int) -> list[list[Text]]:
     ]
 
 
-def _state(p: doctor.Project, area: Area, *, brief: bool) -> Text:
+def _state(p: doctor.Project, area: Area, form: str) -> Text:
     found = [f for f in p.findings if f.area == area]
     severity = worst(found)
     if severity is None:
-        return Text("in step", style="green")
+        return marked("ok", "in step")
     shown = counted(found)
-    if brief:
+    if form != "full":
         first = [f for f in found if f.severity == severity]
         rest = len(found) - len(first)
-        shown = counted(first) + (f" +{rest}" if rest else "")
-    return Text(shown, style=SEVERITY_STYLE[severity])
+        shown = counted(first) if form == "worst" else str(len(first))
+        shown += f" +{rest}" if rest else ""
+    return marked(SEVERITY_STATUS[severity], shown)
 
 
 def _end(path: str, room: int) -> str:
@@ -132,11 +136,12 @@ def detail(p: doctor.Project) -> Text:
     out = Text()
     out.append(f"{tilde(p.path)}\n", style="bold")
     if not p.findings:
-        out.append("\nin step: every agent sees the same here\n", style="green")
+        out.append("\n").append_text(marked("ok", "in step: every agent sees the same here\n"))
         return out
     fixes = offered(p.findings)
     for f in sorted(p.findings, key=lambda f: SEVERITIES.index(f.severity)):
-        out.append(f"\n{WORDS[f.severity][0]}", style=SEVERITY_STYLE[f.severity])
+        severity = marked(SEVERITY_STATUS[f.severity], WORDS[f.severity][0])
+        out.append("\n").append_text(severity)
         out.append(f"  {f.message}\n")
         if f.path is not None:
             inside = f.path.is_relative_to(p.path)
@@ -147,7 +152,7 @@ def detail(p: doctor.Project) -> Text:
     out.append("\nf", style="bold")
     out.append(" fixes this project, after showing you the changes. It would:\n")
     for name in fixes:
-        out.append(f"- {DOES[name]}\n", style="green")
+        out.append(f"- {DOES[name]}\n", style=STYLES["ok"])
     if asks_whose(p.findings, fixes):
         out.append("It first asks whose version of the hooks to keep.\n")
     if len(fixes) > 1:

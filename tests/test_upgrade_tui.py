@@ -28,8 +28,9 @@ from tests.conftest import start_looks_with
 from tests.helpers import load, skill, write
 from tests.install_layouts import NEW, Machine
 from tests.test_settings_tui import open_settings
-from tests.test_tui import body, rows, settle
+from tests.test_tui import body, footer, rows, settle
 from tests.test_tui_autopath import run_app
+from tests.test_tui_dialogs import answer, hints
 
 pytestmark = pytest.mark.usefixtures("no_offer")
 
@@ -83,11 +84,13 @@ def test_a_kept_version_and_the_setting(home: Path, uv: layouts.Layout, looks: l
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
         assert NEW in app.title
+        assert "Upgrade tack" in footer(app)
         assert any("is out" in n.message for n in app._notifications)
         await pilot.press("r")
         await settle(pilot)
         await switch(app, pilot, False)
         assert app.title == f"tack {__version__}"
+        assert "Upgrade tack" not in footer(app)
         assert not any("is out" in n.message for n in app._notifications)
         await switch(app, pilot, True)
         assert NEW in app.title
@@ -179,16 +182,21 @@ def test_cancelled_and_failed_upgrades(
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         await settle(pilot)
-        await upgrade_screen(app, pilot)
-        await pilot.press("n")
-        await settle(pilot)
+        for cancel in ("n", "escape", "click n cancel"):
+            await upgrade_screen(app, pilot)
+            assert hints(app) == "y confirm   n cancel"
+            await answer(pilot, cancel)
+            assert app.screen is app.default_screen
         assert machine.runs == []
 
-        screen = await upgrade_screen(app, pilot)
-        await pilot.press("y")
-        await until(pilot, lambda: screen.state == "done")
-        assert "exited with status 3" in body(app)
-        await pilot.press("n")
+        for confirm, close in (("enter", "enter"), ("click y confirm", "click n close")):
+            screen = await upgrade_screen(app, pilot)
+            await answer(pilot, confirm)
+            await until(pilot, lambda screen=screen: screen.state == "done")
+            assert "exited with status 3" in body(app)
+            assert hints(app) == "n close"
+            await answer(pilot, close)
+            assert app.screen is app.default_screen
         await pilot.press("s")  # the app works on
         await settle(pilot)
         assert isinstance(app.screen, ActionScreen)
@@ -200,7 +208,7 @@ def test_cancelled_and_failed_upgrades(
         assert app.restart is None
 
     run_app(scenario)
-    assert machine.runs == ["uv tool upgrade tack-agents"]
+    assert machine.runs == ["uv tool upgrade tack-agents"] * 2
 
 
 @pytest.mark.parametrize("why", ["current", "no answer", "unsupported"])
@@ -224,8 +232,8 @@ def test_nothing_to_run(
         await settle(pilot)
         screen = await upgrade_screen(app, pilot)
         assert body(app) == said
-        await pilot.press("y")
-        assert screen.state == "done"
+        await pilot.press("y", "enter")
+        assert (app.screen, screen.state) == (screen, "done")
 
     run_app(scenario)
     assert machine.runs == []

@@ -16,13 +16,15 @@ from typing import Any, ClassVar
 
 from catkit_py import selfupgrade
 from catkit_py.selfupgrade import Install, UpgradeResult
+from catkit_py.tui import KeyHints
+from catkit_py.tui import status as marked
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Label, Static
+from textual.widgets import Label, Static
 
 from tack import upgrade
 
@@ -37,6 +39,7 @@ class UpgradeScreen(ModalScreen[list[str]]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("y", "confirm", "Confirm"),
         Binding("n,escape", "close", "Close"),
+        Binding("enter", "enter", "Go on"),
     ]
 
     def __init__(
@@ -56,21 +59,32 @@ class UpgradeScreen(ModalScreen[list[str]]):
         # looking -> ready (to confirm) or done; ready -> waiting -> done, or exits
         self.state = "looking"
         self.planned: UpgradeResult | None = None
+        self.confirmed = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Label("Upgrade tack", id="dialog-title")
-            with VerticalScroll():
-                yield Static("looking for the newest version...", id="dialog-body")
-            with Horizontal(id="dialog-buttons"):
-                yield Button("Confirm (y)", id="confirm", variant="primary", disabled=True)
-                yield Button("Cancel (n)", id="close")
+        with Vertical(classes="dialog wide"):
+            yield Label("Upgrade tack", classes="title strong")
+            with VerticalScroll(classes="body"):
+                yield Static("looking for the newest version...")
+            yield KeyHints(*self._hints())
+
+    def _hints(self) -> list[tuple[str, str]]:
+        """The keys that answer the dialog in its state."""
+        if self.state == "done":
+            return [("[b]n[/b] close", "close")]
+        cancel = ("[b]n[/b] cancel", "close")
+        return [("[b]y[/b] confirm", "confirm"), cancel] if self.state == "ready" else [cancel]
+
+    def _enter_state(self, state: str) -> None:
+        self.state = state
+        self.query_one(KeyHints).show(*self._hints())
 
     def on_mount(self) -> None:
         self._look()
 
-    def _show(self, body: str, style: str = "") -> None:
-        self.query_one("#dialog-body", Static).update(Text(body, style=style))
+    def _show(self, body: str, *, failed: bool = False) -> None:
+        shown = marked("error", body) if failed else Text(body)
+        self.query_one(".body Static", Static).update(shown)
 
     @work
     async def _look(self) -> None:
@@ -81,10 +95,7 @@ class UpgradeScreen(ModalScreen[list[str]]):
             return
         text = upgrade.told(self.install, planned)
         self._show(f"{text}\n\nIt runs in this terminal; then tack restarts.")
-        self.state = "ready"
-        confirm = self.query_one("#confirm", Button)
-        confirm.disabled = False
-        confirm.focus()
+        self._enter_state("ready")
 
     def _plan(self) -> UpgradeResult:
         with self.at_work():
@@ -93,9 +104,8 @@ class UpgradeScreen(ModalScreen[list[str]]):
             return planned
 
     def _done(self, result: UpgradeResult) -> None:
-        self.state = "done"
-        self._show(upgrade.told(self.install, result), "" if upgrade.ok(result) else "red")
-        self.query_one("#close", Button).label = "Close (n)"
+        self._enter_state("done")
+        self._show(upgrade.told(self.install, result), failed=not upgrade.ok(result))
 
     @work
     async def _upgrade(self, planned: UpgradeResult) -> None:
@@ -123,18 +133,19 @@ class UpgradeScreen(ModalScreen[list[str]]):
         else:
             self._done(result)
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "confirm":
-            self.action_confirm()
-        else:
-            self.action_close()
-
     def action_confirm(self) -> None:
         if self.state != "ready" or self.planned is None:
             return
-        self.state = "waiting"
-        self.query_one("#confirm", Button).disabled = True
+        self.confirmed = True
+        self._enter_state("waiting")
         self._upgrade(self.planned)
+
+    def action_enter(self) -> None:
+        """Confirm, then close what came of it, as in an action's dialog."""
+        if self.state == "ready":
+            self.action_confirm()
+        elif self.state == "done" and self.confirmed:
+            self.action_close()
 
     def action_close(self) -> None:
         self.state = "closed"

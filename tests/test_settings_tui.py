@@ -135,12 +135,12 @@ def test_cancelling_asks_before_discarding(home: Path, tmp_path: Path) -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, ChooseScreen)
-        await pilot.click("#cancel")  # keep editing
+        await pilot.press("escape")  # keep editing
         await pilot.pause()
         assert app.screen is screen
         await pilot.press("escape")
         await pilot.pause()
-        await pilot.click("#choice-0")  # discard
+        await pilot.press("enter")  # discard
         await pilot.pause()
         assert not isinstance(app.screen, SettingsScreen)
         assert (home / ".config" / "tack" / "tack.toml").read_text() == before
