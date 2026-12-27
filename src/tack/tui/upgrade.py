@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 
 from catkit_py import selfupgrade
 from catkit_py.selfupgrade import Install, UpgradeResult
+from catkit_py.tui import status as marked
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult, SuspendNotSupported
@@ -69,8 +70,9 @@ class UpgradeScreen(ModalScreen[list[str]]):
     def on_mount(self) -> None:
         self._look()
 
-    def _show(self, body: str, style: str = "") -> None:
-        self.query_one("#dialog-body", Static).update(Text(body, style=style))
+    def _show(self, body: str, *, failed: bool = False) -> None:
+        shown = marked("error", body) if failed else Text(body)
+        self.query_one("#dialog-body", Static).update(shown)
 
     @work
     async def _look(self) -> None:
@@ -94,7 +96,7 @@ class UpgradeScreen(ModalScreen[list[str]]):
 
     def _done(self, result: UpgradeResult) -> None:
         self.state = "done"
-        self._show(upgrade.told(self.install, result), "" if upgrade.ok(result) else "red")
+        self._show(upgrade.told(self.install, result), failed=not upgrade.ok(result))
         self.query_one("#close", Button).label = "Close (n)"
 
     @work

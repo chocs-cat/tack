@@ -7,8 +7,11 @@ import shutil
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import get_args
 
 import pytest
+from catkit_py.tui import GLYPHS, STYLES
+from rich.text import Text
 
 from tack import doctor, outdated, plugins, sources, status, sync
 from tack.catalog import InRepository
@@ -20,14 +23,15 @@ from tack.tui import offers, render
 from tack.tui.offers import Here
 from tests.helpers import configure, elsewhere, link, load, skill, write
 from tests.test_status import NPM, WHEN, plugin_source, run_sync
+from tests.test_tui import said
 
-# A finding's severity and command, its row's word and what its detail ends with.
+# A finding's severity and command, its row's status and word, and what its detail ends with.
 REMEDIES: dict[str, tuple[Severity, Command | None, str, str]] = {
-    "sync": ("error", ("tack", "sync"), "error", "press s to fix it\n"),
+    "sync": ("error", ("tack", "sync"), "✗ error", "press s to fix it\n"),
     "update": (
-        "warn", ("tack", "update", "up"), "warning", "in Sources (2), press u on up to fix it\n",
+        "warn", ("tack", "update", "up"), "! warning", "in Sources (2), press u on up to fix it\n",
     ),
-    "by hand": ("info", None, "info", "do this\n"),
+    "by hand": ("info", None, "○ info", "do this\n"),
 }  # fmt: skip
 
 
@@ -135,7 +139,7 @@ def test_counts_what_needs_attention() -> None:
     assert render.needing(_found("error", "warn", "info")) == 2
 
     def line(known: render.Known, needing: int, **kw: bool) -> str:
-        return render.attention("Global", known, needing, "3", **kw).plain
+        return said(render.attention("Global", known, needing, "3", **kw))
 
     assert line("known", 0) == "Global: nothing needs attention"
     assert line("known", 1) == "Global: 1 needs attention; press 3 to see it"
@@ -145,6 +149,57 @@ def test_counts_what_needs_attention() -> None:
     for needing in (0, 2):
         assert line("checking", needing) == "Global: checking..."
         assert line("failed", needing) == "Global: tack can't check this now; press 3 to see why"
+
+
+def test_each_states_status() -> None:
+    """Every state in a row or a line, and the status that gives its glyph and colour."""
+
+    def shows(shown: Text, word: str, text: str) -> None:
+        assert shown.plain == f"{GLYPHS[word]} {text}"
+        assert shown.style == STYLES[word]
+
+    # A skill's and a plugin's, in a harness.
+    states = {*get_args(status.LinkStatus), *get_args(status.PluginState)}
+    assert {s: render.STATE_STATUS[s] for s in states} == {
+        **dict.fromkeys(("linked", "installed"), "ok"),
+        **dict.fromkeys(("missing", "stale", "disabled"), "warn"),
+        **dict.fromkeys(("conflict", "collision", "unavailable"), "error"),
+    }
+
+    # A source's, by its kind; with what the fetch found, and while it runs.
+    path = SourceStatus("s", "path", "/x", None, Path("/x"), "ok")
+    git, shipped = replace(path, kind="git"), replace(path, kind="shipped", version="1.0")
+    found = outdated.SourceReport("s", "u", None, "current")
+    for s, up, fetching, word, text in (
+        (path, None, False, "ok", "clean"),
+        (replace(path, uncommitted=["a"], unpushed=["b"]), None, False, "warn",
+         "1 uncommitted, 1 unpushed"),
+        (shipped, None, False, "ok", "version 1.0"),
+        (git, None, True, "busy", "fetching..."),
+        (git, None, False, "muted", "pinned"),
+        (git, found, False, "ok", "current"),
+        (git, replace(found, state="behind", behind=3), False, "warn", "3 behind"),
+        (git, replace(found, state="error"), False, "error", "error"),
+        *((replace(s, state="missing"), None, False, "error", "missing")
+          for s in (path, git, shipped)),
+    ):  # fmt: skip
+        shows(render.source_state(s, up, fetching=fetching), word, text)
+
+    # What needs attention in a view, after its name.
+    for known, needing, covered, word in (
+        ("checking", 1, True, "muted"), ("failed", 1, True, "error"), ("known", 0, False, "muted"),
+        ("known", 1, True, "warn"), ("known", 0, True, "ok"),
+    ):  # fmt: skip
+        line = render.attention("Global", known, needing, "3", covered=covered)
+        assert line.plain.startswith(f"Global: {GLYPHS[word]} ")
+        assert line.spans[0].style == STYLES[word]
+
+    # A result's notes and problems.
+    result = sync.Result(dry_run=True)
+    result.notes.append(sync.Note("told"))
+    result.problems.append(sync.Problem("refused", "no"))
+    lines = render.result(result, "nothing to do").plain.splitlines()
+    assert lines[:2] == ["○ note: told", "✗ refused: no"]
 
 
 def test_a_sources_state_names_the_key_that_fixes_it() -> None:

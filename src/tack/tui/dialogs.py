@@ -96,7 +96,7 @@ class ActionScreen(ModalScreen[bool]):
     def _finish(self, result: Result | str, dry_run: bool) -> None:
         confirm = self.query_one("#confirm", Button)
         if isinstance(result, str):
-            self._show(Text(result, style="red"))
+            self._show(render.marked("error", result))
         else:
             self.last = result
             self._show(render.result(result, "nothing to do" if dry_run else self.idle))

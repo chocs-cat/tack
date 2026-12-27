@@ -11,6 +11,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from catkit_py.tui import STYLES
+from catkit_py.tui import status as marked
+from rich.style import Style
 from rich.text import Text
 
 from tack import catalog, outdated, plugins, text
@@ -21,17 +24,18 @@ from tack.status import PluginStatus, SkillStatus, SourceStatus
 from tack.sync import Result
 from tack.text import plural, tilde
 
-SEVERITY_STYLE = {"error": "bold red", "warn": "yellow", "info": "cyan"}
-# A skill's or a plugin's state in a harness (design.md *The TUI*).
-STATE_STYLE = {
-    "linked": "green",
-    "installed": "green",
-    "stale": "yellow",
-    "disabled": "yellow",
-    "missing": "yellow",
-    "unavailable": "red",
-    "conflict": "red",
-    "collision": "red",
+# Which of the shared look's statuses each state is (design.md *The TUI*, *The look*).
+SEVERITY_STATUS = {"error": "error", "warn": "warn", "info": "muted"}
+# A skill's or a plugin's state in a harness.
+STATE_STATUS = {
+    "linked": "ok",
+    "installed": "ok",
+    "stale": "warn",
+    "disabled": "warn",
+    "missing": "warn",
+    "unavailable": "error",
+    "conflict": "error",
+    "collision": "error",
 }
 _PROBLEM_KINDS = (
     "source", "conflict", "collision", "after-save", "commit", "push", "refused", "error",
@@ -41,15 +45,16 @@ _PROBLEM_KINDS = (
 def diff(patch: str) -> Text:
     """A unified diff, colored."""
     out = Text()
+    style: str | Style
     for line in patch.splitlines():
         if line.startswith(("+++", "---")):
             style = "bold"
         elif line.startswith("+"):
-            style = "green"
+            style = STYLES["ok"]
         elif line.startswith("-"):
-            style = "red"
+            style = STYLES["error"]
         elif line.startswith("@@"):
-            style = "cyan"
+            style = STYLES["muted"]
         elif line.startswith("diff "):
             style = "bold"
         else:
@@ -71,7 +76,7 @@ def skill_detail(k: SkillStatus, findings: Iterable[Finding] = ()) -> Text:
     out.append("\n")
     for harness, state in k.harnesses.items():
         out.append(f"{harness}: ")
-        out.append(f"{state}\n", style=STATE_STYLE[state])
+        out.append_text(marked(STATE_STATUS[state], f"{state}\n"))
     _problems(out, findings)
     if k.path is None:
         return out
@@ -136,7 +141,7 @@ def plugin_detail(
     out.append(f"version: {p.version or 'none'}\n\n")
     for harness, state in p.harnesses.items():
         out.append(f"{harness}: ")
-        out.append(f"{state}\n", style=STATE_STYLE[state])
+        out.append_text(marked(STATE_STATUS[state], f"{state}\n"))
     _problems(out, findings)
     if about.description:
         out.append(f"\n{about.description}\n")
@@ -153,26 +158,26 @@ def source_state(s: SourceStatus, up: outdated.SourceReport | None, *, fetching:
     if s.kind == "shipped":
         # Its version stands where a git source shows its pin.
         if s.state != "ok":
-            return Text(s.state, style="red")
-        return Text(f"version {s.version}", style="green")
+            return marked("error", s.state)
+        return marked("ok", f"version {s.version}")
     if s.kind == "path":
         if s.state != "ok":
-            return Text(s.state, style="red")
+            return marked("error", s.state)
         edits = []
         if s.uncommitted:
             edits.append(f"{len(s.uncommitted)} uncommitted")
         if s.unpushed:
             edits.append(f"{len(s.unpushed)} unpushed")
-        return Text(", ".join(edits), style="yellow") if edits else Text("clean", style="green")
+        return marked("warn", ", ".join(edits)) if edits else marked("ok", "clean")
     if up is not None:
         if up.state == "current":
-            return Text("current", style="green")
+            return marked("ok", "current")
         if up.state == "behind":
-            return Text(f"{up.behind} behind", style="yellow")
-        return Text(up.state, style="red")
+            return marked("warn", f"{up.behind} behind")
+        return marked("error", up.state)
     if s.state != "ok":
-        return Text(s.state, style="red")
-    return Text("fetching..." if fetching else "pinned", style="dim")
+        return marked("error", s.state)
+    return marked("busy", "fetching...") if fetching else marked("muted", "pinned")
 
 
 def _location(s: SourceStatus) -> str:
@@ -214,30 +219,31 @@ def source_detail(
     if s.commit and s.locked:
         out.append(f"{_pin(s)}\n")
     if s.state != "ok":
-        out.append(keyed(text.source_note(s.state, s.name, s.root)) + "\n", style="red")
+        note = keyed(text.source_note(s.state, s.name, s.root))
+        out.append_text(marked("error", f"{note}\n"))
     if selects_skills:
         out.append(f"{plural(len(s.skills), 'skill')}: {', '.join(s.skills)}\n")
     if s.plugins:
         out.append(f"{plural(len(s.plugins), 'plugin')}: {', '.join(s.plugins)}\n")
     if s.uncommitted:
-        out.append(f"uncommitted edits to {', '.join(s.uncommitted)}\n", style="yellow")
+        out.append_text(marked("warn", f"uncommitted edits to {', '.join(s.uncommitted)}\n"))
     if s.unpushed:
-        out.append(f"unpushed commits touching {', '.join(s.unpushed)}\n", style="yellow")
+        out.append_text(marked("warn", f"unpushed commits touching {', '.join(s.unpushed)}\n"))
     if up is None or up.state == s.state:  # it has nothing to add
         return out
     out.append("\n")
     if up.state == "current":
-        out.append("up to date with upstream\n", style="green")
+        out.append_text(marked("ok", "up to date with upstream\n"))
         return out
     if up.state != "behind":
-        out.append(f"{keyed(up.message or up.state)}\n", style="red")
+        out.append_text(marked("error", f"{keyed(up.message or up.state)}\n"))
         return out
     span = f"{(up.pin or '')[:12]} -> {(up.tip or '')[:12]}"
-    out.append(
-        f"{plural(up.behind, 'commit')} behind ({span}); {update} updates it\n", style="yellow"
-    )
+    behind = f"{plural(up.behind, 'commit')} behind ({span}); {update} updates it\n"
+    out.append_text(marked("warn", behind))
     if up.rewritten:
-        out.append("upstream rewrote its history: the tip no longer contains the pin\n", "red")
+        rewrote = "upstream rewrote its history: the tip no longer contains the pin\n"
+        out.append_text(marked("error", rewrote))
     for line in text.upstream_changes(up, selects_plugins):
         out.append(f"{line}\n")
     for c in up.commits:
@@ -254,7 +260,7 @@ def source_detail(
 
 def finding_row(f: Finding) -> list[Text]:
     """A global finding's cells: how bad it is, and what is wrong."""
-    severity = Text(WORDS[f.severity][0], style=SEVERITY_STYLE[f.severity])
+    severity = marked(SEVERITY_STATUS[f.severity], WORDS[f.severity][0])
     return [severity, Text(" ".join(f.message.split()))]
 
 
@@ -270,15 +276,15 @@ def _finding(f: Finding) -> Text:
     """What is wrong, and the key that fixes it; with none, the message says
     what to do by hand."""
     out = Text()
-    out.append(WORDS[f.severity][0], style=SEVERITY_STYLE[f.severity])
+    out.append_text(marked(SEVERITY_STATUS[f.severity], WORDS[f.severity][0]))
     out.append(f"  {f.message}\n")
     match f.command:
         case ("tack", "sync", *_):
-            out.append("press s to fix it\n", style="green")
+            out.append("press s to fix it\n", style=STYLES["ok"])
         case ("tack", "update", name, *_):
-            out.append(f"in Sources (2), press u on {name} to fix it\n", style="green")
+            out.append(f"in Sources (2), press u on {name} to fix it\n", style=STYLES["ok"])
         case (*command,) if command:
-            out.append(f"{shlex.join(command)} fixes it\n", style="green")
+            out.append(f"{shlex.join(command)} fixes it\n", style=STYLES["ok"])
     return out
 
 
@@ -312,17 +318,17 @@ def attention(scope: str, known: Known, needing: int, key: str, *, covered: bool
     there was anything to check."""
     see = "it" if needing == 1 else "them"
     if known == "checking":
-        said, style = "checking...", "dim"
+        word, said = "muted", "checking..."
     elif known == "failed":
-        said, style = f"tack can't check this now; press {key} to see why", "red"
+        word, said = "error", f"tack can't check this now; press {key} to see why"
     elif not covered:
-        said, style = f"none to check; press {key} to see why", "dim"
+        word, said = "muted", f"none to check; press {key} to see why"
     elif needing:
         verb = "needs" if needing == 1 else "need"
-        said, style = f"{needing} {verb} attention; press {key} to see {see}", "yellow"
+        word, said = "warn", f"{needing} {verb} attention; press {key} to see {see}"
     else:
-        said, style = "nothing needs attention", "green"
-    return Text.assemble(f"{scope}: ", (said, style))
+        word, said = "ok", "nothing needs attention"
+    return Text.assemble(f"{scope}: ", marked(word, said))
 
 
 def needing(findings: Iterable[Finding]) -> int:
@@ -345,9 +351,9 @@ def result(r: Result, idle: str) -> Text:
             continue
         in_diff = False
         if line.startswith("note: "):
-            out.append(line + "\n", style="cyan")
+            out.append_text(marked("muted", line + "\n"))
         elif line.split(":", 1)[0] in _PROBLEM_KINDS:
-            out.append(line + "\n", style="red")
+            out.append_text(marked("error", line + "\n"))
         else:
             out.append(line + "\n")
     return out

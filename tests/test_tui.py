@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from catkit_py.tui import GLYPHS, STYLES, FixedHeader
 from rich.text import Text
 from textual.coordinate import Coordinate
 from textual.message import Message
@@ -27,7 +29,7 @@ from tack.doctor.findings import Finding
 from tack.status import SourceStatus
 from tack.text import tilde
 from tack.tui import render
-from tack.tui.app import FixedHeader, TackApp
+from tack.tui.app import TackApp
 from tack.tui.dialogs import ActionScreen, AddScreen
 from tests import standin
 from tests.helpers import (
@@ -102,9 +104,14 @@ def tab(app: TackApp) -> str:
     return app.place
 
 
+def said(shown: object) -> str:
+    """What a text says, without its states' glyphs."""
+    return re.sub(rf"(?<!\S)[{''.join(GLYPHS.values())}] ", "", str(shown))
+
+
 def rows(app: TackApp, name: str) -> list[list[str]]:
     table = app.query_one(f"#{name}-table", DataTable)
-    return [[str(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
+    return [[said(c) for c in table.get_row_at(i)] for i in range(table.row_count)]
 
 
 def labels(app: TackApp, name: str) -> list[str]:
@@ -113,11 +120,11 @@ def labels(app: TackApp, name: str) -> list[str]:
 
 
 def detail(app: TackApp, name: str) -> str:
-    return str(app.query_one(f"#{name}-detail", Static).render())
+    return said(app.query_one(f"#{name}-detail", Static).render())
 
 
 def summary(app: TackApp) -> str:
-    return str(app.query_one("#projects-summary", Static).render())
+    return said(app.query_one("#projects-summary", Static).render())
 
 
 def footer(app: TackApp) -> set[str]:
@@ -126,7 +133,7 @@ def footer(app: TackApp) -> set[str]:
 
 def attention(app: TackApp, view: str) -> str:
     """What the other view says of this one."""
-    return str(app.query_one(f"#{view}-attention", Static).render())
+    return said(app.query_one(f"#{view}-attention", Static).render())
 
 
 def heading(app: TackApp) -> str:
@@ -136,7 +143,7 @@ def heading(app: TackApp) -> str:
 
 
 def body(app: TackApp) -> str:
-    return str(app.screen.query_one("#dialog-body", Static).render())
+    return said(app.screen.query_one("#dialog-body", Static).render())
 
 
 def machine(home: Path, tmp_path: Path, *, project: dict[str, str] | None = None) -> Path:
@@ -617,11 +624,17 @@ RANK = {
     "conflict": 0, "collision": 0, "stale": 1, "disabled": 2, "unavailable": 3, "missing": 4,
     "installed": 5,
 }  # fmt: skip
-COLOR = {
-    "installed": "green",
-    **dict.fromkeys(("stale", "disabled", "missing"), "yellow"),
-    **dict.fromkeys(("unavailable", "conflict", "collision"), "red"),
+STATUS = {
+    "installed": "ok",
+    **dict.fromkeys(("stale", "disabled", "missing"), "warn"),
+    **dict.fromkeys(("unavailable", "conflict", "collision"), "error"),
 }
+
+
+def told(state: str, text: str = "") -> tuple[str, str]:
+    """A cell for a plugin's state: what it shows, and its style."""
+    word = STATUS[state]
+    return f"{GLYPHS[word]} {text or state}", str(STYLES[word])
 
 
 def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
@@ -659,8 +672,8 @@ def test_the_tabs_and_their_keys(home: Path, tmp_path: Path) -> None:
 
 
 def plugin_cells(app: TackApp) -> dict[tuple[str, str], dict[str, tuple[str, str]]]:
-    """The ungrouped table's plugins: each plugin's state and color in each
-    harness it goes to."""
+    """The ungrouped table's plugins: each plugin's state, as shown, and its style
+    in each harness it goes to."""
     table = app.query_one("#skills-table", DataTable)
     out = {}
     for i in range(table.row_count):
@@ -700,13 +713,12 @@ def test_shows_every_plugin_state(home: Path, standins: Standins, fixture: str) 
                 )
                 order = sorted(states, key=lambda st: (RANK[st], st))
                 summary = ", ".join(f"{states[st]} {st}" for st in order)
-                cells.append((summary, COLOR[order[0]] if order else ""))
+                cells.append(told(order[0], summary) if order else ("", ""))
             expected[source] = cells
         assert groups == expected
         await pilot.press("g")
         assert plugin_cells(app) == {
-            (p.name, p.source): {h: (st, COLOR[st]) for h, st in p.harnesses.items()}
-            for p in plugins
+            (p.name, p.source): {h: told(st) for h, st in p.harnesses.items()} for p in plugins
         }
 
     drive(scenario)
@@ -894,16 +906,16 @@ def test_a_plugins_detail(home: Path, tmp_path: Path, standins: Standins) -> Non
         assert shown.plain.splitlines()[3:] == [
             "version: none",
             "",
-            "claude-code: disabled",
-            "codex: installed",
+            "claude-code: ! disabled",
+            "codex: ✓ installed",
             "",
-            "warning  plugin 'b' from 'one' is turned off in claude-code; turn it on there, or "
+            "! warning  plugin 'b' from 'one' is turned off in claude-code; turn it on there, or "
             "limit its `harnesses` in the manifest",
             "",
             "B, from the entry.",
         ]
         colors = {shown.plain[x.start : x.end].strip(): str(x.style) for x in shown.spans}
-        assert (colors["disabled"], colors["installed"]) == ("yellow", "green")
+        assert (colors["! disabled"], colors["✓ installed"]) == ("yellow", "green")
         await pilot.press("down", "down")
         assert detail(app, "skills") == (
             "g  from up\n"
@@ -1045,7 +1057,17 @@ def test_header_shows_the_version_and_manifest_and_stays_one_line(
         assert title == f"tack {__version__} • ~/.config/tack/tack.toml"
         await pilot.click(HeaderTitle)
         await pilot.pause()
-        assert not app.query_one(FixedHeader).has_class("-tall")
+        assert app.query_one(FixedHeader).size.height == 1
+
+        # The palette offers tack's two themes and no others, and switches between them.
+        assert set(app.available_themes) == {"tack-dark", "tack-light"}
+        for theme in ("tack-light", "tack-dark"):
+            await pilot.press("ctrl+p", *"theme", "enter")
+            await pilot.pause()
+            await pilot.press(*theme.removeprefix("tack-"), "enter")
+            await pilot.pause()
+            assert app.theme == theme
+            assert app.screen is app.default_screen
 
     drive(scenario)
 
@@ -1073,9 +1095,7 @@ PATH_SOURCE = SourceStatus("s", "path", "/x", None, Path("/x"), "ok")
 
 
 def test_source_state() -> None:
-    def plain(t: Text) -> str:
-        return t.plain
-
+    plain = said
     assert plain(render.source_state(PATH_SOURCE, None, fetching=False)) == "clean"
     edited = replace(PATH_SOURCE, uncommitted=["a", "b"], unpushed=["c"])
     assert plain(render.source_state(edited, None, fetching=False)) == "2 uncommitted, 1 unpushed"
@@ -1109,7 +1129,11 @@ def test_diff_colors() -> None:
     t = render.diff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n")
     assert t.plain == "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
     styles = {t.plain[s.start : s.end].strip(): str(s.style) for s in t.spans}
-    assert (styles["-old"], styles["+new"], styles["@@ -1 +1 @@"]) == ("red", "green", "cyan")
+    assert (styles["-old"], styles["+new"], styles["@@ -1 +1 @@"]) == (
+        "red",
+        "green",
+        "bright_black",
+    )
 
 
 def test_bare_tack_outside_a_terminal_prints_usage(home: Path) -> None:

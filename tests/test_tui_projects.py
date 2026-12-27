@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from catkit_py.tui import STYLES
 from rich.cells import cell_len
 from textual.pilot import Pilot
 from textual.widgets import DataTable, TextArea
@@ -33,6 +34,7 @@ from tests.test_tui import (
     footer,
     heading,
     rows,
+    said,
     settle,
     summary,
     tab,
@@ -73,7 +75,7 @@ def audited(
 
 
 def cells(p: doctor.Project, width: int = 160) -> list[str]:
-    return [str(cell) for cell in projects.table([p], width)[0]]
+    return [said(cell) for cell in projects.table([p], width)[0]]
 
 
 def test_a_finding_changes_its_areas_state_alone(home: Path) -> None:
@@ -85,6 +87,21 @@ def test_a_finding_changes_its_areas_state_alone(home: Path) -> None:
     elsewhere = '[harness.codex]\nproject_hooks = [".codex/hooks.json"]\n'
     p = audited(home, {CODEX: "="}, "toml", elsewhere)
     assert cells(p) == ["~/toml", OK, OK, OK, "1 error"]
+
+
+def test_an_areas_status() -> None:
+    p = Path("/p")
+    cases: list[tuple[list[Severity], str, str]] = [
+        ([], "✓ in step", "ok"),
+        (["info"], "○ 1 info", "muted"),
+        (["info", "warn"], "! 1 warning, 1 info", "warn"),
+        (["warn", "error"], "✗ 1 error, 1 warning", "error"),
+    ]
+    for severities, shown, style in cases:
+        project = doctor.Project(p, [_finding("x", s) for s in severities])
+        hooks = projects.table([project], 160)[0][3]
+        assert (hooks.plain, hooks.style) == (shown, STYLES[style])
+        assert shown.split()[0] in projects.detail(project).plain
 
 
 def _finding(fid: str, severity: Severity = "warn", fix: str | None = None, **kw: bool) -> Finding:
@@ -104,9 +121,9 @@ def test_projects_that_need_attention_come_first() -> None:
     assert projects.summary(doctor.Projects(listed, clones)) == (
         "5 projects, 2 need attention; 2 clones of others' projects skipped"
     )
-    for paths, said in (("/a /e", "all in step"), ("/a /b", "none needs attention")):
+    for paths, state in (("/a /e", "all in step"), ("/a /b", "none needs attention")):
         some = [p for p in listed if str(p.path) in paths.split()]
-        assert projects.summary(doctor.Projects(some)) == f"2 projects, {said}"
+        assert projects.summary(doctor.Projects(some)) == f"2 projects, {state}"
     assert projects.summary(doctor.Projects([], clones[:1])) == (
         "1 clone of others' projects skipped"
     )
@@ -117,12 +134,18 @@ def test_a_row_fits_with_every_state(home: Path) -> None:
     long, short = home / "Code" / ("a" * 200) / "app", home / "漢字" / "p"
     every = [replace(f, area=area) for area in projects.AREAS for f in mixed]
     listed = [doctor.Project(long, every), doctor.Project(short, [])]
-    for width, state in ((200, "2 errors, 1 warning, 1 info"), (80, "2 errors +2")):
-        first, second = projects.table(listed, width)
+    many = [_finding("x", "error")] * 100 + [_finding("x", "warn")] * 100
+    crowd = [doctor.Project(long, [replace(f, area=a) for a in projects.AREAS for f in many])]
+    for width, state, rows_ in (
+        (200, "✗ 2 errors, 1 warning, 1 info", listed),
+        (80, "✗ 2 errors +2", listed),
+        (80, "✗ 100 +100", [*crowd, listed[1]]),
+    ):
+        first, second = projects.table(rows_, width)
         assert [str(c) for c in first[1:]] == [state] * 4, width
         assert str(first[0]).startswith("…"), width
         assert str(first[0]).endswith("/app"), width
-        assert [str(c) for c in second] == ["~/漢字/p", OK, OK, OK, OK], width
+        assert [said(c) for c in second] == ["~/漢字/p", OK, OK, OK, OK], width
         widths = [
             max(cell_len(str(c)) for c in column)
             for column in zip(["project", *projects.AREAS], first, second, strict=True)
