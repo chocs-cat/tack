@@ -103,7 +103,12 @@ def test_each_way_to_answer_a_preview(home: Path) -> None:
             return run(dry_run)
 
         return ActionScreen(
-            "[b]Do it", recorded, threading.Lock(), threading.Event(), contextlib.nullcontext
+            "[b]Do it",
+            recorded,
+            threading.Lock(),
+            threading.Lock(),
+            threading.Event(),
+            contextlib.nullcontext,
         )
 
     def changes(dry_run: bool) -> Result:

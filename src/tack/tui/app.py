@@ -216,6 +216,9 @@ class TackApp(LookApp[None]):
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
+        # Held by what writes the manifest, so that a picked theme waits for that
+        # and not for a preview or a fetch. What needs both takes `checkouts` first.
+        self.manifest = threading.Lock()
         self.closing = threading.Event()  # set as the app closes: the fetch stops (DEC-29)
         # The latest fetch's stop: quitting or the next refresh sets it (DEC-29).
         self._fetch_stop = threading.Event()
@@ -319,7 +322,7 @@ class TackApp(LookApp[None]):
     def _automatic(self, act: Callable[[Config], autopath.Report], cfg: Config) -> None:
         # Not cut short by quitting: the app waits for the thread. One still
         # waiting for the fetch then doesn't start (DEC-29).
-        with self.at_work(), self.checkouts:
+        with self.at_work(), self.checkouts, self.manifest:
             if self.closing.is_set():
                 return
             report = act(cfg)
@@ -967,7 +970,15 @@ class TackApp(LookApp[None]):
                 then(bool(ran))
 
         self.push_screen(
-            ActionScreen(title, with_commit, self.checkouts, self.closing, self.at_work, idle=idle),
+            ActionScreen(
+                title,
+                with_commit,
+                self.checkouts,
+                self.manifest,
+                self.closing,
+                self.at_work,
+                idle=idle,
+            ),
             done,
         )
 

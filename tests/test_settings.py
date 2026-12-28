@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tack import settings
 from tack.cli import main
 from tests.helpers import link, load, skill, tree, write
 
@@ -131,6 +132,14 @@ def test_the_theme(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         assert run(capsys, *back)[0] == 0
         assert data(file)["tui"] == {}
         assert run(capsys, "get", "tui.theme") == (0, "dark\n", "")
+
+
+def test_a_list_is_edited_as_the_manifest_has_it_now(home: Path) -> None:
+    """As when the TUI's Config was loaded before there was a manifest."""
+    cfg = load(home)
+    file = write(home / ".config" / "tack" / "tack.toml", MANIFEST)
+    settings.set_value(cfg, "projects.roots", add=["~/more"])
+    assert data(file)["projects"]["roots"] == ["~/Code", "../work", "~/more"]
 
 
 def test_a_list_is_replaced_or_edited(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
