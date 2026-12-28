@@ -2,4 +2,4 @@
 or Codex, you get the same skills, plugins, instructions and hooks, globally
 and in your projects."""
 
-__version__ = "0.11.0"  # x-release-please-version
+__version__ = "0.12.0"  # x-release-please-version

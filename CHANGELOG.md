@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/chocs-cat/tack/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* **tui:** remember the picked theme ([#183](https://github.com/chocs-cat/tack/issues/183)) ([f2ca289](https://github.com/chocs-cat/tack/commit/f2ca28967c5be6fef48f6126ed52311d62074a2e)), refs [#178](https://github.com/chocs-cat/tack/issues/178)
+
 ## [0.11.0](https://github.com/chocs-cat/tack/compare/v0.10.2...v0.11.0) (2026-12-27)
 
 
