@@ -196,7 +196,11 @@ class TackApp(LookApp[None]):
     ]
 
     def __init__(self, config_dir: Path | None = None) -> None:
-        super().__init__()
+        try:
+            theme = config.load(config_dir).tui.theme
+        except ConfigError:
+            theme = "dark"  # the refresh reports it
+        super().__init__(look_theme=theme)
         self.config_dir = config_dir
         self.cfg: Config | None = None
         self.readable = True  # whether the manifest loads, as far as tack knows

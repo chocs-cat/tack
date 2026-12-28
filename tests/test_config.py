@@ -240,6 +240,9 @@ def test_builtin_harness_override(home: Path) -> None:
             r"\[harness.claude-code\] ignore_marketplaces must be a list of strings",
         ),
         ("[tui]\ngroup_by_source = 'yes'", "group_by_source must be true or false"),
+        ("[tui]\ntheme = 'blue'", r'\[tui\] theme must be "dark" or "light"'),
+        ("[tui]\ntheme = ['dark']", r'\[tui\] theme must be "dark" or "light"'),
+        ("[tui]\ntheme = false", r'\[tui\] theme must be "dark" or "light"'),
         ("[tui]\ngroup = true", "unknown key 'group' in \\[tui\\]"),
         ("[[source]\n", "tack.toml"),  # invalid TOML
     ],
@@ -252,6 +255,9 @@ def test_manifest_errors(home: Path, manifest: str, message: str) -> None:
 def test_tui_defaults(home: Path) -> None:
     assert load(home, "[tui]\n").tui.group_by_source
     assert not load(home, "[tui]\ngroup_by_source = false\n").tui.group_by_source
+    assert load(home, "[tui]\n").tui.theme == "dark"
+    for theme in ("dark", "light"):
+        assert load(home, f'[tui]\ntheme = "{theme}"\n').tui.theme == theme
 
 
 def test_config_dir_argument(home: Path, tmp_path: Path) -> None:

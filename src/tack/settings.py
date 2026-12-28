@@ -1,5 +1,5 @@
 """`tack config`: the manifest's settings under dotted keys, the ones the
-TUI's Settings screen edits (design.md *Settings*, DEC-33). `tack.edit` writes
+TUI's Settings screen edits and its theme (design.md *Settings*, DEC-33). `tack.edit` writes
 them."""
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ def _fields(cfg: Config) -> list[_Field]:
     out = [
         _Field("after_save", ("after_save",), "string", None),
         _Field("tui.group_by_source", ("tui", "group_by_source"), "bool", True),
+        _Field("tui.theme", ("tui", "theme"), "string", "dark"),
         _Field("plugin.offer", ("plugin", "offer"), "bool", True),
         _Field("upgrade.check", ("upgrade", "check"), "bool", True),
         _Field("projects.roots", ("projects", "roots"), "paths", []),

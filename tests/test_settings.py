@@ -52,6 +52,7 @@ def test_get_prints_the_bare_value(file: Path, capsys: pytest.CaptureFixture[str
     for key, text in {
         "after_save": "true\n",
         "tui.group_by_source": "true\n",
+        "tui.theme": "dark\n",
         "plugin.offer": "true\n",
         "upgrade.check": "true\n",
         "projects.roots": "~/Code\n../work\n",
@@ -74,6 +75,7 @@ def test_get_json(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert every == {
         "after_save": ("true", True),
         "tui.group_by_source": (True, False),
+        "tui.theme": ("dark", False),
         "plugin.offer": (True, False),
         "upgrade.check": (True, False),
         "projects.roots": (["~/Code", "../work"], True),
@@ -117,6 +119,18 @@ def test_set_changes_only_its_line(file: Path, capsys: pytest.CaptureFixture[str
     assert "tack update v.endor" in dry["notes"][0]["message"]
     assert run(capsys, "set", "source.v.endor.ref", "v2")[0] == 0
     assert file.read_text() == MANIFEST.replace('"main"', '"v2"')
+
+
+def test_the_theme(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Setting the default removes the key, as `unset` does."""
+    for back in (("set", "tui.theme", "dark"), ("unset", "tui.theme")):
+        assert run(capsys, "set", "tui.theme", "light")[0] == 0
+        assert data(file)["tui"] == {"theme": "light"}
+        _, out, _ = run(capsys, "get", "tui.theme", "--json")
+        assert json.loads(out) == {"key": "tui.theme", "value": "light", "set": True}
+        assert run(capsys, *back)[0] == 0
+        assert data(file)["tui"] == {}
+        assert run(capsys, "get", "tui.theme") == (0, "dark\n", "")
 
 
 def test_a_list_is_replaced_or_edited(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -175,6 +189,7 @@ def test_unset(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         (["set", "source.v.endor.autocommit", "true"], "is a git source"),
         (["set", "source.mine.autopush", "true"], "needs autocommit"),
         (["set", "source.mine.autocommit", "yes"], "true or false"),
+        (["set", "tui.theme", "blue"], '"dark" or "light"'),
         (["set", "source.mine.harnesses", "gone"], "no harness named 'gone'"),
         (["set", "source.mine.harnesses", "--remove", "codex", "claude-code"], "at least one"),
         (["set", "source.mine.subdir", "../x"], "inside the source"),

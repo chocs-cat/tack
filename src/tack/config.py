@@ -66,6 +66,7 @@ PLUGIN_HARNESSES = tuple(BUILTIN_HARNESSES)
 PLUGIN_CLIS = {"claude-code": "claude", "codex": "codex"}
 # The plugin tack's package carries (design.md *tack's own plugin*, DEC-34).
 SHIPPED_PLUGIN = "tack"
+THEMES = ("dark", "light")  # the TUI's (DEC-45)
 
 _HARNESS_REQUIRED = (
     "skills_dir",
@@ -210,6 +211,7 @@ class Tui:
     """The TUI's defaults, from `[tui]`; the CLI ignores them."""
 
     group_by_source: bool = True
+    theme: str = "dark"  # one of THEMES
 
 
 @dataclass(frozen=True)
@@ -256,10 +258,13 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
     if after_save is not None and not isinstance(after_save, str):
         raise ConfigError(f"{file}: after_save must be a string")
     tui = _table(data, "tui", file, "the top level")
-    _no_unknown(tui, {"group_by_source"}, file, "[tui]")
+    _no_unknown(tui, {"group_by_source", "theme"}, file, "[tui]")
     group = tui.get("group_by_source", True)
     if not isinstance(group, bool):
         raise ConfigError(f"{file}: [tui] group_by_source must be true or false")
+    theme = tui.get("theme", "dark")
+    if theme not in THEMES:
+        raise ConfigError(f'{file}: [tui] theme must be "dark" or "light"')
 
     plugin = _table(data, "plugin", file, "the top level")
     _no_unknown(plugin, {"offer"}, file, "[plugin]")
@@ -293,7 +298,7 @@ def parse(data: dict[str, Any], file: Path, paths: Paths) -> Config:
         exclude=tuple(base / _expand(e, file, "[projects] exclude") for e in exclude),
         owners=tuple(owners),
         after_save=after_save,
-        tui=Tui(group_by_source=group),
+        tui=Tui(group_by_source=group, theme=theme),
         plugin_offer=offer,
         upgrade_check=check,
     )
