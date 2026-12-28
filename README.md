@@ -149,12 +149,13 @@ them all:
 | `c` | Projects | Choose the folders that hold your projects, while none are chosen. |
 | `,`, `r`, `U`, `?`, `q` | Everywhere | Settings, refresh, upgrade tack, every key, quit. |
 
-Every change is shown first, titled with what it acts on (Global, the project or
-`tack.toml`), and made once you confirm. The keys in the footer and in a dialog can
-be clicked too.
+Every change but the theme is shown first, titled with what it acts on (Global, the
+project or `tack.toml`), and made once you confirm. The keys in the footer and in a
+dialog can be clicked too.
 
 There is a dark and a light theme: press `ctrl+p` and choose *Theme*. tack starts in
-the dark one, and the one you pick lasts until it closes.
+the dark one until you pick: a pick is saved in `tack.toml` at once, without a preview, so
+it follows your manifest to your other machines.
 
 ## Global
 
@@ -399,13 +400,14 @@ its `findings`, and `clones`, beside its `sources`, `skills` and `plugins`.
 ## Settings
 
 `tack config` reads and changes the settings the TUI's Settings screen
-edits; skill and plugin selections, `ignore_marketplaces`, harness paths and
-new harnesses are edited by hand.
+edits, and its theme; skill and plugin selections, `ignore_marketplaces`,
+harness paths and new harnesses are edited by hand.
 
 | Key | Value |
 |---|---|
 | `after_save` | A command run after tack writes the manifest or the lockfile; `{path}` is the file. |
 | `tui.group_by_source` | `true` or `false` |
+| `tui.theme` | `dark` or `light`: the theme the TUI starts in. |
 | `plugin.offer` | `true` or `false`: whether tack offers [its own plugin](#agent-skills). |
 | `upgrade.check` | `true` or `false`: whether tack [looks for its own new releases](#upgrading). |
 | `projects.roots`, `projects.exclude` | A list of paths. |

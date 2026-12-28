@@ -8,6 +8,10 @@ directly above the next header are the next table's). Settings replaces a
 key's lines, inserts a missing key after the last key of its table, and adds
 a missing table before the first `[[source]]`. An edit is kept only if the new
 text parses to the old manifest with exactly those changes.
+
+An edit starts from the file as it is when it is written, not from the `Config`
+it is given, which may be older: the TUI's was loaded at its last refresh, and
+a theme picked since is in the file (design.md *Writing the manifest*).
 """
 
 from __future__ import annotations
@@ -20,13 +24,13 @@ import os
 import re
 import shutil
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from tack import catalog, config, deploy, plugins, sources, sync
-from tack.config import Config, LockEntry, Paths, Source, UsageError
+from tack.config import Config, ConfigError, LockEntry, Paths, Source, UsageError
 from tack.git import is_url
 from tack.sources import SourceError
 from tack.sync import Change, Problem, Result
@@ -61,7 +65,8 @@ def add(
     name = name or (default_name(spec) if directory is None else directory.name)
     if not config.valid_name(name):
         raise UsageError(f"{name!r} can't name a source; pass --name")
-    for s in cfg.sources:
+
+    def refuse(s: Source) -> None:
         if s.name == name:
             raise UsageError(f"there is already a source named {name!r}; pass --name")
         if s.path is not None and directory is not None:
@@ -82,13 +87,8 @@ def add(
     if plugins:
         fields["plugins"] = list(dict.fromkeys(plugins))
 
-    file = cfg.manifest or cfg.paths.manifest
-    text = file.read_text(encoding="utf-8") if cfg.manifest else ""
-    expected = copy.deepcopy(tomllib.loads(text))
-    expected.setdefault("source", []).append(fields)
-    new_text = checked(append_source(text, table(fields)), expected, file)
-    new_cfg = config.parse(expected, file, cfg.paths)
-    src = next(s for s in new_cfg.sources if s.name == name)
+    file = cfg.paths.manifest
+    _, new_cfg, src = _with_source(cfg, fields, refuse)
 
     result = Result(dry_run)
     pins = config.load_lock(cfg.paths)
@@ -115,32 +115,52 @@ def add(
         pins[name] = entry
         result.changes += [Change(a, d, name, path=checkout) for a, d in steps]
 
-    if refusals := _refusals(new_cfg, src, dry_run=dry_run):
+    try:
+        # Cloning takes a while, and so can reading what was cloned: each starts
+        # from the manifest as it is by then.
+        _, new_cfg, src = _with_source(cfg, fields, refuse)
+        if refusals := _refusals(new_cfg, src, dry_run=dry_run):
+            raise UsageError(f"can't add {name}: " + "; ".join(refusals))
+        new_text, new_cfg, _ = _with_source(cfg, fields, refuse)
+    except (UsageError, ConfigError):
         if fresh:
             shutil.rmtree(checkout, ignore_errors=True)
-        raise UsageError(f"can't add {name}: " + "; ".join(refusals))
-    write(cfg, file, new_text, result)
+        raise
+    write(new_cfg, file, new_text, result)
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
+
+
+def _with_source(
+    cfg: Config, fields: dict[str, Any], refuse: Callable[[Source], None]
+) -> tuple[str, Config, Source]:
+    """The manifest as it is now with a source of `fields` added: its text, its
+    Config and that source. `refuse` raises for a source already there that rules
+    the new one out."""
+    file = cfg.paths.manifest
+    text, data = config.read(file)
+    for s in config.parse(data, file, cfg.paths).sources:
+        refuse(s)
+    expected = copy.deepcopy(data)
+    expected.setdefault("source", []).append(fields)
+    new_text = checked(append_source(text, table(fields)), expected, file)
+    new_cfg = config.parse(expected, file, cfg.paths)
+    return new_text, new_cfg, new_cfg.sources[-1]
 
 
 def add_shipped(cfg: Config, *, dry_run: bool = False, now: datetime | None = None) -> Result:
     """Add tack's own plugin as the source `tack`, then sync (design.md *The
     shipped source*)."""
     name = config.SHIPPED_PLUGIN
-    for s in cfg.sources:
+
+    def refuse(s: Source) -> None:
         if s.shipped:
             raise UsageError(f"tack's own plugin is already source {s.name!r}")
         if s.name == name:
             raise UsageError(f"there is already a source named {name!r}; remove it first")
 
     fields: dict[str, Any] = {"name": name, "shipped": True}
-    file = cfg.manifest or cfg.paths.manifest
-    text = file.read_text(encoding="utf-8") if cfg.manifest else ""
-    expected = copy.deepcopy(tomllib.loads(text))
-    expected.setdefault("source", []).append(fields)
-    new_text = checked(append_source(text, table(fields)), expected, file)
-    new_cfg = config.parse(expected, file, cfg.paths)
-    src = next(s for s in new_cfg.sources if s.name == name)
+    file = cfg.paths.manifest
+    _, new_cfg, src = _with_source(cfg, fields, refuse)
 
     if refusals := _refusals(new_cfg, src, dry_run=dry_run):
         raise UsageError(f"can't add {name}: " + "; ".join(refusals))
@@ -148,7 +168,8 @@ def add_shipped(cfg: Config, *, dry_run: bool = False, now: datetime | None = No
         config.check_writable(file)
         sync.check_lockfile(new_cfg, config.load_lock(cfg.paths))
     result = Result(dry_run)
-    write(cfg, file, new_text, result)
+    new_text, new_cfg, _ = _with_source(cfg, fields, refuse)  # as the file is by now
+    write(new_cfg, file, new_text, result)
     return result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now))
 
 
@@ -253,23 +274,24 @@ def _names(word: str, names: Sequence[str]) -> str:
 def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | None = None) -> Result:
     """Remove a source: its table, its lock entry, its links and plugins (by
     syncing), and tack's checkout of it and its plugins' clones."""
-    file = cfg.manifest or cfg.paths.manifest
+    file = cfg.paths.manifest
     lock = config.load_lock(cfg.paths)
-    index = next((i for i, s in enumerate(cfg.sources) if s.name == name), None)
+    text, data = config.read(file)
+    now_cfg = config.parse(data, file, cfg.paths)
+    index = next((i for i, s in enumerate(now_cfg.sources) if s.name == name), None)
     if index is None and name not in lock:
         raise UsageError(f"no source named {name!r} in {tilde(file)} or its lockfile")
 
     pins: dict[str, LockEntry] = {k: v for k, v in lock.items() if k != name}
     result = Result(dry_run)
-    new_cfg = cfg
+    new_cfg = now_cfg
     if index is not None:
-        text = file.read_text(encoding="utf-8")
-        expected = copy.deepcopy(tomllib.loads(text))
+        expected = copy.deepcopy(data)
         del expected["source"][index]
         if not expected["source"]:
             del expected["source"]
         new_text = cut_source(text, index)
-        if cfg.sources[index].shipped:
+        if now_cfg.sources[index].shipped:
             # Removing tack's own plugin also says not to offer it again, in
             # the same write (design.md *Offering, switching and refreshing*).
             _put(expected, OFFER, False)
@@ -280,7 +302,7 @@ def remove(cfg: Config, name: str, *, dry_run: bool = False, now: datetime | Non
         if not dry_run:
             config.check_writable(file)
             sync.check_lockfile(new_cfg, pins)
-        write(cfg, file, new_text, result)
+        write(new_cfg, file, new_text, result)
     result.extend(sync.sync(new_cfg, dry_run=dry_run, now=now, lock=pins))
 
     delete_source_data(cfg.paths, name, result)
@@ -345,10 +367,11 @@ OFFER: Key = ("plugin", "offer")
 def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> Result:
     """Set values in the manifest, or remove them (a value of None): what
     `tack config` and the TUI's Settings save. The change is shown as a diff;
-    nothing is synced."""
-    file = cfg.manifest or cfg.paths.manifest
-    text = file.read_text(encoding="utf-8") if cfg.manifest else ""
-    old = tomllib.loads(text)
+    nothing is synced. A source's key has its place in `cfg`."""
+    file = cfg.paths.manifest
+    text, old = config.read(file)
+    current = config.parse(old, file, cfg.paths)
+    changes = {_moved(cfg, current, key): value for key, value in changes.items()}
     expected = copy.deepcopy(old)
     for key, value in changes.items():
         _put(expected, key, value)
@@ -369,10 +392,26 @@ def settings(cfg: Config, changes: dict[Key, Any], *, dry_run: bool = False) -> 
     return result
 
 
+def _moved(cfg: Config, current: Config, key: Key) -> Key:
+    """`key`, one of `cfg`'s, in the manifest as it is now: a source is found by
+    its name, as others may have come or gone above it."""
+    if key[0] != "source":
+        return key
+    _, at, *rest = key
+    assert isinstance(at, int)
+    name = cfg.sources[at].name
+    for i, s in enumerate(current.sources):
+        if s.name == name:
+            return ("source", i, *rest)
+    raise UsageError(f"there is no source named {name!r} any more")
+
+
 def _put(data: dict[str, Any], key: Key, value: Any) -> None:
     *parents, last = key
     node: Any = data
     for part in parents:
+        if value is None and isinstance(part, str) and part not in node:
+            return  # nothing to remove
         node = node[part] if isinstance(part, int) else node.setdefault(part, {})
     if value is None:
         node.pop(last, None)

@@ -7,7 +7,7 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, ClassVar
 
 from catkit_py.tui import KeyHints
@@ -44,7 +44,8 @@ class ActionScreen(ModalScreen[bool]):
         self,
         title: str,
         run: Action,
-        lock: threading.Lock,
+        checkouts: threading.Lock,
+        manifest: threading.Lock,
         closing: threading.Event,
         at_work: Callable[[], AbstractContextManager[None]],
         *,
@@ -53,7 +54,8 @@ class ActionScreen(ModalScreen[bool]):
         super().__init__()
         self.heading = title
         self.action = run
-        self.checkouts = lock
+        self.checkouts = checkouts
+        self.manifest = manifest  # taken after `checkouts`, and only by what isn't a dry run
         self.closing = closing  # set as the app closes
         self.at_work = at_work  # held by each thread: closing the dialog doesn't end one
         self.idle = idle
@@ -97,11 +99,11 @@ class ActionScreen(ModalScreen[bool]):
         if not self.checkouts.acquire(blocking=False):
             self.app.call_from_thread(self._show, Text("waiting for the fetch to finish..."))
             self.checkouts.acquire()
-        if self.closing.is_set():  # the app closed while it waited: it never starts (DEC-29)
-            self.checkouts.release()
-            return
         try:
-            result: Result | str = self.action(dry_run)
+            with nullcontext() if dry_run else self.manifest:
+                if self.closing.is_set():  # it closed while this waited: never start (DEC-29)
+                    return
+                result: Result | str = self.action(dry_run)
         except (UsageError, ConfigError) as e:
             result = str(e)
         finally:

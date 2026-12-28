@@ -5,6 +5,7 @@ import re
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -172,8 +173,12 @@ def url(repo: Path) -> str:
     return f"file://{repo}"
 
 
+def manifest_file(home: Path) -> Path:
+    return home / ".config" / "tack" / "tack.toml"
+
+
 def manifest_text(home: Path) -> str:
-    return (home / ".config" / "tack" / "tack.toml").read_text()
+    return manifest_file(home).read_text()
 
 
 def test_add_a_path_source(home: Path) -> None:
@@ -826,3 +831,149 @@ def test_settings_refuses_an_invalid_manifest(home: Path) -> None:
     cfg = load(home, SETTINGS)
     with pytest.raises(ConfigError, match="autopush"):
         edit.settings(cfg, {("source", 0, "autopush"): True})
+
+
+# --- edits that start from the file as it is (design.md *Writing the manifest*) -------
+
+THEME = '[tui]\ntheme = "light"  # picked meanwhile\n'
+
+
+@pytest.fixture(params=["created", "changed"])
+def stale(request: pytest.FixtureRequest, home: Path) -> Config:
+    """A Config loaded before the manifest was created, or changed."""
+    if request.param == "created":
+        cfg = load(home)
+        load(home, THEME)
+    else:
+        cfg = load(home, "# mine\n")
+        load(home, "# mine\n" + THEME)
+    return cfg
+
+
+def kept(home: Path) -> Config:
+    assert THEME in manifest_text(home)
+    return config.load()
+
+
+def test_settings_keep_a_change_since_the_config_was_loaded(home: Path, stale: Config) -> None:
+    edit.settings(stale, {("tui", "group_by_source"): False})
+    assert not kept(home).tui.group_by_source
+
+
+def test_add_keeps_a_change_since_the_config_was_loaded(home: Path, stale: Config) -> None:
+    skill(home / "mine" / "skills", "a")
+    run_add(stale, home / "mine")
+    assert [s.name for s in kept(home).sources] == ["mine"]
+
+
+def test_add_shipped_keeps_a_change_since_the_config_was_loaded(home: Path, stale: Config) -> None:
+    edit.add_shipped(stale, now=WHEN)
+    assert [s.name for s in kept(home).sources] == ["tack"]
+
+
+def slow_clone(home: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """Have the manifest become `text` while `add` clones."""
+    clone = sources.sync_git
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(sources, "sync_git", clone)  # the sync that follows calls it too
+        out = clone(*args, **kwargs)
+        write(manifest_file(home), text)
+        return out
+
+    monkeypatch.setattr(sources, "sync_git", slow)
+
+
+@pytest.mark.parametrize("before", [None, "# mine\n"])
+def test_add_keeps_a_change_made_while_it_clones(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str | None
+) -> None:
+    cfg = load(home, before)
+    slow_clone(home, monkeypatch, (before or "") + THEME)
+    run_add(cfg, url(upstream(tmp_path / "up", "x")))
+    assert [s.name for s in kept(home).sources] == ["up"]
+    assert (home / ".claude" / "skills" / "x").is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ('[[source]]\nname = "up"\npath = "~/other"\n', "already a source named 'up'"),
+        ("[tui\n", "tack.toml"),
+    ],
+)
+def test_add_refused_after_cloning_leaves_no_clone(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, why: str
+) -> None:
+    """The manifest got a source of that name, or was broken, while `add` cloned."""
+    cfg = load(home)
+    slow_clone(home, monkeypatch, text)
+    with pytest.raises((UsageError, ConfigError), match=why):
+        run_add(cfg, url(upstream(tmp_path / "up", "x")))
+    assert manifest_text(home) == text
+    assert not (cfg.paths.sources_dir / "up").exists()
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+def test_adding_keeps_a_change_made_while_it_checks_the_source(
+    home: Path, monkeypatch: pytest.MonkeyPatch, shipped: bool
+) -> None:
+    skill(home / "mine" / "skills", "a")
+    cfg = load(home)
+    check = edit._refusals
+
+    def slow(*args: Any, **kwargs: Any) -> list[str]:
+        write(manifest_file(home), THEME)
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(edit, "_refusals", slow)
+    edit.add_shipped(cfg, now=WHEN) if shipped else run_add(cfg, home / "mine")
+    assert len(kept(home).sources) == 1
+
+
+ONE, TWO = (f'[[source]]\nname = "{n}"\npath = "~/{n}"\n' for n in ("one", "two"))
+
+
+@pytest.mark.parametrize("before", [None, TWO, TWO + "\n" + ONE])
+def test_remove_keeps_a_change_since_the_config_was_loaded(home: Path, before: str | None) -> None:
+    """The source is found by its name, wherever it is by now."""
+    for name in ("one", "two"):
+        skill(home / name / "skills", name)
+    cfg = load(home, before)
+    load(home, THEME + "\n" + ONE + "\n" + TWO)
+    result = edit.remove(cfg, "two", now=WHEN)
+    assert result.problems == []
+    assert [s.name for s in kept(home).sources] == ["one"]
+    assert (home / ".claude" / "skills" / "one").is_symlink()
+
+
+def test_settings_follow_a_source_that_moved(home: Path) -> None:
+    cfg = load(home, ONE + "\n" + TWO)
+    load(home, THEME + "\n" + TWO)
+    edit.settings(cfg, {("source", 1, "subdir"): "s"})
+    (two,) = kept(home).sources
+    assert (two.name, two.subdir) == ("two", "s")
+    with pytest.raises(UsageError, match="no source named 'one' any more"):
+        edit.settings(cfg, {("source", 0, "subdir"): "s"})
+
+
+@pytest.mark.parametrize("text", ["[tui\n", "tui = 1\n"])
+def test_an_edit_reports_a_manifest_broken_since(home: Path, text: str) -> None:
+    skill(home / "mine" / "skills", "a")
+    cfg = load(home, ONE)
+    write(manifest_file(home), text)
+    for run in (
+        lambda: edit.settings(cfg, {("tui", "theme"): "light"}),
+        lambda: run_add(cfg, home / "mine"),
+        lambda: edit.add_shipped(cfg),
+        lambda: edit.remove(cfg, "one"),
+    ):
+        with pytest.raises(ConfigError, match=r"tack\.toml"):
+            run()
+    assert manifest_text(home) == text
+
+
+def test_removing_a_key_whose_table_is_not_there_changes_nothing(home: Path) -> None:
+    cfg = load(home, 'after_save = "touch {path}.saved"\n')
+    assert edit.settings(cfg, {("tui", "theme"): None}).changes == []
+    assert not manifest_file(home).with_name("tack.toml.saved").exists()

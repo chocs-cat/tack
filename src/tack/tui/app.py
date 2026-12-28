@@ -8,7 +8,8 @@ The local state (status and the audits, global first) and the upstream fetch loa
 background threads. Actions run through ActionScreen, which previews them as
 a dry run first; an action and a fetch share a lock, so they never work in
 one checkout at once. Quitting stops the fetch rather than waiting for it,
-and so does a refresh that replaces it.
+and so does a refresh that replaces it. What writes the manifest holds a lock
+of its own, which is all a picked theme waits for before it is saved.
 
 It also shows tack's own new releases (tack.upgrade) and upgrades it
 (tack.tui.upgrade), after which it exits with the command to restart as.
@@ -16,6 +17,7 @@ It also shows tack's own new releases (tack.upgrade) and upgrades it
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import subprocess
 import threading
@@ -196,7 +198,11 @@ class TackApp(LookApp[None]):
     ]
 
     def __init__(self, config_dir: Path | None = None) -> None:
-        super().__init__()
+        try:
+            theme = config.load(config_dir).tui.theme
+        except ConfigError:
+            theme = "dark"  # the refresh reports it
+        super().__init__(look_theme=theme)
         self.config_dir = config_dir
         self.cfg: Config | None = None
         self.readable = True  # whether the manifest loads, as far as tack knows
@@ -212,6 +218,10 @@ class TackApp(LookApp[None]):
         self.upstream: outdated.Report | None = None
         self.fetching = False
         self.checkouts = threading.Lock()  # held by an action or a fetch, never both
+        # Held by what writes the manifest, so that a picked theme waits for that
+        # and not for a preview or a fetch. What needs both takes `checkouts` first.
+        self.manifest = threading.Lock()
+        self._picked = theme  # the theme picked last
         self.closing = threading.Event()  # set as the app closes: the fetch stops (DEC-29)
         # The latest fetch's stop: quitting or the next refresh sets it (DEC-29).
         self._fetch_stop = threading.Event()
@@ -315,7 +325,7 @@ class TackApp(LookApp[None]):
     def _automatic(self, act: Callable[[Config], autopath.Report], cfg: Config) -> None:
         # Not cut short by quitting: the app waits for the thread. One still
         # waiting for the fetch then doesn't start (DEC-29).
-        with self.at_work(), self.checkouts:
+        with self.at_work(), self.checkouts, self.manifest:
             if self.closing.is_set():
                 return
             report = act(cfg)
@@ -330,6 +340,40 @@ class TackApp(LookApp[None]):
             self.notify(report.failure, title=OWN_PLUGIN, severity="error", timeout=30)
         with contextlib.suppress(NoMatches):  # the app is closing
             self.action_refresh()  # the tabs show the result
+
+    def look_theme_picked(self, theme: str) -> None:
+        """Save the theme picked, at once and with no dry run (DEC-46)."""
+        self._picked = theme
+        # The thread is asked for here and not by a worker, which quitting could
+        # cancel before it had started one: the app waits for it on the way out.
+        saving = asyncio.get_running_loop().run_in_executor(None, self._save_theme)
+        self._theme_saved(saving)
+
+    def _save_theme(self) -> str | None:
+        """Runs in a thread; what went wrong, if anything."""
+        with self.at_work(), self.manifest:
+            # Threads needn't get the lock in the order of the picks, so each
+            # saves the last one.
+            theme = None if self._picked == "dark" else self._picked
+            try:
+                cfg = config.load(self.config_dir)
+                result = edit.settings(cfg, {("tui", "theme"): theme})
+            except Exception as e:  # whatever it is, the app goes on
+                return f"couldn't save the theme: {' '.join(str(e).split()) or type(e).__name__}"
+        if result.problems:
+            return f"saved the theme, but {result.problems[0].message}"
+        return None
+
+    @work(group="theme")
+    async def _theme_saved(self, saving: asyncio.Future[str | None]) -> None:
+        """Until the theme is saved, this worker is work in progress, which an
+        upgrade's restart waits for."""
+        # Cancelling the worker, as quitting does, mustn't cancel the save.
+        if failure := await asyncio.shield(saving):
+            self.notify(failure, title="tack.toml", severity="error", timeout=30, markup=False)
+        if self.cfg is not None and self.cfg.manifest is None and self.cfg.paths.manifest.is_file():
+            with contextlib.suppress(NoMatches):  # the app is closing
+                self.action_refresh()  # there is a manifest now
 
     def _busy(self) -> bool:
         """Whether an action must wait: the automatic path is changing the
@@ -963,7 +1007,15 @@ class TackApp(LookApp[None]):
                 then(bool(ran))
 
         self.push_screen(
-            ActionScreen(title, with_commit, self.checkouts, self.closing, self.at_work, idle=idle),
+            ActionScreen(
+                title,
+                with_commit,
+                self.checkouts,
+                self.manifest,
+                self.closing,
+                self.at_work,
+                idle=idle,
+            ),
             done,
         )
 
