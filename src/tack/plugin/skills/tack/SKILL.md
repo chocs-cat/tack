@@ -156,7 +156,8 @@ and the footer shows the most useful keys that apply, as many as fit (`s` syncs 
 Global, `u` updates a source in Sources, `f` fixes a project); `?` lists every key.
 A state has a glyph as well as a colour: `✓` fine, `!` needs attention, `✗` an
 error, `◐` under way, `○` for information. `ctrl+p`, then Theme, switches between a
-dark and a light theme until the app closes.
+dark and a light theme and saves the pick at once as `tui.theme` in the manifest, the
+one action there without a preview to confirm.
 
 ## Global: changing what the agents have
 
@@ -242,8 +243,8 @@ tack config unset projects.owners              # back to the default
 ```
 
 The keys: `after_save` (a string); `tui.group_by_source`, `plugin.offer` and
-`upgrade.check` (`true` or `false`); `projects.roots`, `projects.exclude` and
-`projects.owners` (lists); `harness.<name>.ignore` (a list, without the
+`upgrade.check` (`true` or `false`); `tui.theme` (`dark` or
+`light`); `projects.roots`, `projects.exclude` and `projects.owners` (lists); `harness.<name>.ignore` (a list, without the
 built-in entries);
 `source.<name>.subdir` (a string) and `source.<name>.harnesses` (a list) for
 any source; `source.<name>.ref` (a string) for a git source; and
