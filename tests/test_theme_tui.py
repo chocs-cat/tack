@@ -38,10 +38,10 @@ def saves(file: Path) -> int:
 
 
 async def pick(app: TackApp, pilot: Pilot[None], theme: str) -> None:
-    """Pick a theme in the command palette."""
-    await pilot.press("ctrl+p", *"theme", "enter")
+    """Pick a theme in the palette's list of them, which `test_tui` opens by its keys."""
+    app.search_themes()
     await pilot.pause()
-    await pilot.press(*theme, "enter")
+    await pilot.press(theme[0], "enter")  # enough to find it
     await pilot.pause()
     assert app.theme == f"tack-{theme}"
 
