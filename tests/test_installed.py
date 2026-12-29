@@ -1,5 +1,5 @@
 """Everything goes to the agents that are installed (design.md *Installed
-agents*, DEC-47): skills, through `sync`, `status` and `doctor`."""
+agents*, DEC-47): skills and plugins, through `sync`, `status` and `doctor`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from tack.cli import main
 from tack.config import Config
 from tack.doctor.findings import Finding
 from tack.installed import installed_harnesses
-from tests.helpers import link, load, skill, tree, write
+from tests.helpers import folder_only, link, load, market, skill, tree, write
 from tests.standin import Standins
 
 MINE = '[[source]]\nname = "mine"\npath = "~/mine"\n'
@@ -262,3 +262,103 @@ def test_two_sources_collide_only_where_both_go(home: Path, mine: Path, standins
     result = sync.sync(cfg)
     assert [(p.kind, "codex" in p.message) for p in result.problems] == [("collision", False)]
     assert links(home, "codex") == {"a", "b"}
+
+
+# --- plugins ----------------------------------------------------------------------------
+
+PLUGINS = MINE + 'skills = []\nplugins = "*"\n'
+
+
+@pytest.fixture
+def plugin(home: Path) -> None:
+    """`~/mine` offers the plugin `p`."""
+    write(market(home / "mine", "p") / "plugins" / "p" / "README.md", "p\n")
+
+
+def plugin_states(cfg: Config) -> dict[str, dict[str, Any]]:
+    return {p.name: dict(p.harnesses) for p in status.status(cfg).plugins}
+
+
+@absent_in_turn
+def test_a_plugin_passes_over_an_absent_agent(
+    home: Path, plugin: None, standins: Standins, absent: str
+) -> None:
+    standins.remove(CLI[absent])
+    cfg = load(home, PLUGINS)
+    ok(cfg)
+    assert plugin_states(cfg) == {"p": {OTHER[absent]: "installed"}}
+    assert audit(cfg) == []
+
+
+@absent_in_turn
+@pytest.mark.parametrize("by", ["folder", "source", "plugin"])
+def test_a_plugin_whose_agent_has_no_cli_is_a_problem(
+    home: Path, plugin: None, standins: Standins, absent: str, by: str
+) -> None:
+    """Where the agent has its folder, or the manifest names it."""
+    both = 'harnesses = ["claude-code", "codex"]'
+    manifest = PLUGINS
+    if by == "source":
+        manifest += both + "\n"
+    elif by == "plugin":
+        manifest = manifest.replace('plugins = "*"', f'plugins = [{{ name = "p", {both} }}]')
+    if by == "folder":
+        folder_only(home, standins, CLI[absent])
+    else:
+        standins.remove(CLI[absent])
+    cfg = load(home, manifest)
+    assert [(p.kind, p.harness) for p in sync.sync(cfg).problems] == [("agent", absent)]
+    assert plugin_states(cfg) == {"p": {OTHER[absent]: "installed", absent: "unavailable"}}
+    assert [(f.id, f.harness) for f in audit(cfg)] == [("not-synced", absent)]
+
+
+@absent_in_turn
+def test_tacks_own_plugin_needs_the_cli(home: Path, standins: Standins, absent: str) -> None:
+    folder_only(home, standins, CLI[absent])
+    cfg = load(home, '[[source]]\nname = "tack"\nshipped = true\n')
+    ok(cfg)
+    assert plugin_states(cfg) == {"tack": {OTHER[absent]: "installed"}}
+    assert audit(cfg) == []
+
+
+@pytest.mark.parametrize("gone", [("claude",), ("codex",), ("claude", "codex")])
+def test_a_plugin_stays_in_an_agent_that_went(
+    home: Path, plugin: None, standins: Standins, gone: tuple[str, ...]
+) -> None:
+    """Even when no other agent gets it: Claude Code loads tack's copy, by
+    tack's catalog. Deselected, it can't be uninstalled there, so its copy
+    stays, and the next `sync` that finds the agent uninstalls it."""
+    cfg = load(home, PLUGINS)
+    ok(cfg)
+    market_dir, record = cfg.paths.marketplace_dir, deploy.load_record(cfg.paths)
+    before = tree(market_dir)
+    executables = {cli: (standins.bin_dir / cli).read_text() for cli in gone}
+    for cli in gone:
+        standins.remove(cli)
+
+    assert ok(cfg) == []
+    assert audit(cfg) == []
+    assert tree(market_dir) == before
+    assert deploy.load_record(cfg.paths) == record
+
+    cfg = load(home, MINE + "skills = []\n")
+    ok(cfg)
+    assert (market_dir / "plugins" / "p").is_dir()
+    for cli, text in executables.items():
+        write(standins.bin_dir / cli, text).chmod(0o755)
+    left = {c.harness for c in ok(cfg) if c.action == "uninstall"}
+    assert left == {h for h, cli in CLI.items() if cli in gone}
+    assert not market_dir.exists()
+
+
+def test_two_sources_selecting_a_plugin_collide_even_with_no_agent(
+    home: Path, plugin: None, standins: Standins
+) -> None:
+    market(home / "two", "p")
+    for cli in CLI.values():
+        standins.remove(cli)
+    cfg = load(home, PLUGINS + PLUGINS.replace("mine", "two"))
+    (problem,) = sync.sync(cfg).problems
+    (finding,) = [f for f in audit(cfg) if f.id == "name-collision"]
+    for message in (problem.message, finding.message):
+        assert message.startswith("plugin 'p' is selected from sources mine, two; ")

@@ -12,6 +12,7 @@ import pytest
 from tack import settings
 from tack.cli import main
 from tests.helpers import link, load, skill, tree, write
+from tests.standin import Standins
 
 MANIFEST = """\
 # How it gets back to my dotfiles.
@@ -32,6 +33,8 @@ name = "v.endor"
 git = "https://example.com/vendor.git"
 ref = "main"
 """
+
+SHIPPED = '\n[[source]]\nname = "tack"\nshipped = true\n'
 
 
 @pytest.fixture
@@ -155,12 +158,59 @@ def test_a_list_is_replaced_or_edited(file: Path, capsys: pytest.CaptureFixture[
     assert owners("--remove", "a", "c") is None  # back at the default
 
 
-def test_harnesses_start_from_every_harness(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    key = "source.mine.harnesses"
-    assert run(capsys, "set", key, "--remove", "codex")[0] == 0
-    assert data(file)["source"][0]["harnesses"] == ["claude-code"]
-    assert run(capsys, "set", key, "codex", "claude-code")[0] == 0  # all, in any order
-    assert file.read_text() == MANIFEST
+EACH_KIND = pytest.mark.parametrize(("name", "at"), [("mine", 0), ("v.endor", 1), ("tack", 2)])
+
+
+@EACH_KIND
+def test_a_list_of_every_harness_is_not_no_list(
+    file: Path, capsys: pytest.CaptureFixture[str], name: str, at: int
+) -> None:
+    """It requires each of them (DEC-47), so it is written, kept and shown as
+    set, and only `unset` removes it (#132)."""
+    file.write_text(MANIFEST + SHIPPED)
+    key, both = f"source.{name}.harnesses", ["claude-code", "codex"]
+
+    def harnesses(*argv: str) -> Any:
+        assert run(capsys, "set", key, *argv)[0] == 0
+        return data(file)["source"][at].get("harnesses")
+
+    assert harnesses("--add", "codex") is None  # already there
+    assert harnesses(*both) == both
+    before = file.read_text()
+    assert harnesses(*both) == both
+    assert harnesses("--add", "codex") == both
+    assert run(capsys, "set", "tui.theme", "light")[0] == 0
+    assert run(capsys, "unset", "tui.theme")[0] == 0
+    assert data(file)["source"][at]["harnesses"] == both
+    _, out, _ = run(capsys, "get", key, "--json")
+    assert json.loads(out) == {"key": key, "value": both, "set": True}
+    file.write_text(before)
+
+    assert harnesses("--remove", "codex") == ["claude-code"]
+    assert harnesses("--add", "codex") == both
+    assert run(capsys, "unset", key)[0] == 0
+    assert file.read_text() == MANIFEST + SHIPPED
+
+
+@EACH_KIND
+def test_no_list_starts_from_the_installed_harnesses(
+    file: Path, capsys: pytest.CaptureFixture[str], standins: Standins, name: str, at: int
+) -> None:
+    file.write_text(MANIFEST + SHIPPED)
+    standins.remove("codex")
+    key = f"source.{name}.harnesses"
+    assert run(capsys, "get", key) == (0, "claude-code\n", "")
+    _, out, _ = run(capsys, "get", key, "--json")
+    assert json.loads(out) == {"key": key, "value": ["claude-code"], "set": False}
+
+    assert run(capsys, "set", key, "--remove", "codex")[0] == 0  # not there
+    assert file.read_text() == MANIFEST + SHIPPED
+    code, _, err = run(capsys, "set", key, "--remove", "claude-code")
+    assert (code, file.read_text()) == (2, MANIFEST + SHIPPED)
+    assert "at least one" in err
+
+    assert run(capsys, "set", key, "--add", "codex")[0] == 0
+    assert data(file)["source"][at]["harnesses"] == ["claude-code", "codex"]
 
 
 def test_paths(

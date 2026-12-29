@@ -13,6 +13,7 @@ from tack.tui.app import TackApp
 from tack.tui.dialogs import ActionScreen, ChooseScreen
 from tack.tui.settings import SettingsScreen
 from tests.helpers import write
+from tests.standin import Standins
 from tests.test_tui import body, drive, machine, rows, settle
 
 pytestmark = pytest.mark.usefixtures("no_offer")
@@ -38,6 +39,7 @@ def test_saves_through_a_preview(home: Path, tmp_path: Path) -> None:
         screen.query_one("#after-save", Input).value = "true"
         screen.query_one("#group", Switch).value = False
         screen.query_one("#roots", TextArea).load_text("~/Code\n\n~/Work\n")
+        screen.query_one("#installed-0", Switch).value = False
         screen.query_one("#harness-0-1", Checkbox).value = False  # mine: not to codex
         screen.query_one("#autocommit-0", Switch).value = True
         screen.query_one("#ref-1", Input).value = "main"
@@ -81,7 +83,7 @@ def test_values_back_at_their_defaults_are_removed(home: Path, tmp_path: Path) -
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         screen = await open_settings(app, pilot)
         screen.query_one("#group", Switch).value = True
-        screen.query_one("#harness-0-1", Checkbox).value = True
+        screen.query_one("#installed-0", Switch).value = True
         await pilot.press("ctrl+s")
         await settle(pilot)
         await pilot.press("y")
@@ -153,6 +155,7 @@ def test_refuses_a_source_without_harnesses(home: Path, tmp_path: Path) -> None:
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
         screen = await open_settings(app, pilot)
+        screen.query_one("#installed-0", Switch).value = False
         for j in range(2):
             screen.query_one(f"#harness-0-{j}", Checkbox).value = False
         await pilot.press("ctrl+s")
@@ -214,6 +217,7 @@ def test_the_shipped_source_has_only_harnesses(home: Path) -> None:
         for wid in ("#subdir-0", "#ref-0", "#autocommit-0"):
             assert not screen.query(wid)
         assert screen.changes() == {}
+        screen.query_one("#installed-0", Switch).value = False
         screen.query_one("#harness-0-0", Checkbox).value = False
         assert screen.changes() == {("source", 0, "harnesses"): ["codex"]}
 
@@ -232,3 +236,45 @@ def test_the_offer_is_a_setting(home: Path, tmp_path: Path) -> None:
         assert screen.changes() == {("plugin", "offer"): None}
 
     drive(scenario)
+
+
+def test_every_installed_harness_or_a_list_of_every_one(home: Path, standins: Standins) -> None:
+    """Two settings, told apart and saved as either, for each kind of source
+    (DEC-47, #132)."""
+    kinds = ('path = "~/mine"', 'git = "https://example.com/x.git"', "shipped = true")
+    tables = [f'[[source]]\nname = "s{i}"\n{kind}\n' for i, kind in enumerate(kinds)]
+    listed = 'harnesses = ["codex", "claude-code"]\n'
+    file = home / ".config" / "tack" / "tack.toml"
+    write(file, "".join(t + listed for t in tables))
+    both = ["claude-code", "codex"]
+    keys = [("source", i, "harnesses") for i in range(len(kinds))]
+
+    async def from_a_list(app: TackApp, pilot: Pilot[None]) -> None:
+        screen = await open_settings(app, pilot)
+        assert screen.changes() == {}
+        for i in range(len(kinds)):
+            switch = screen.query_one(f"#installed-{i}", Switch)
+            assert not switch.value
+            assert not screen.query_one(f"#harness-{i}-0", Checkbox).disabled
+            switch.value = True
+        await pilot.pause()
+        assert screen.query_one("#harness-0-0", Checkbox).disabled
+        assert screen.changes() == dict.fromkeys(keys)
+
+    async def from_no_list(app: TackApp, pilot: Pilot[None]) -> None:
+        screen = await open_settings(app, pilot)
+        assert screen.changes() == {}
+        for i in range(len(kinds)):
+            assert screen.query_one(f"#installed-{i}", Switch).value
+            # The list it would start from names no agent this machine lacks.
+            assert screen.query_one(f"#harness-{i}-0", Checkbox).value
+            assert not screen.query_one(f"#harness-{i}-1", Checkbox).value
+            screen.query_one(f"#installed-{i}", Switch).value = False
+            screen.query_one(f"#harness-{i}-1", Checkbox).value = True
+        await pilot.pause()
+        assert screen.changes() == dict.fromkeys(keys, both)
+
+    drive(from_a_list)
+    write(file, "".join(tables))
+    standins.remove("codex")
+    drive(from_no_list)

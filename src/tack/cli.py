@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
         GLOBAL,
         "sync",
         parents=[common, changes],
-        help="make every agent match the manifest and the lockfile",
+        help="make each agent match the manifest and the lockfile",
         description="Fetch and check out git sources at their pins (pinning new ones), "
         "link the selected skills into each harness, and remove tack's links to skills "
         "no longer selected. Exits 1 on a conflict or a source it couldn't update.",

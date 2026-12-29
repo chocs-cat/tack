@@ -103,7 +103,7 @@ tack add --shipped        # tack's own skills, as a plugin (see Agent skills)
 tack add https://github.com/cloudflare/skills.git --skill wrangler
 tack add https://github.com/anthropics/claude-plugins-official.git --plugin skill-creator
 tack sync --dry-run       # what would change
-tack sync                 # fetch pinned sources, link skills into every harness
+tack sync                 # fetch pinned sources, link skills into each installed agent
 tack outdated --diff      # what upstream changed in the skills and plugins you deploy
 tack update cloudflare    # take it: move the pin, then sync
 tack remove cloudflare    # its table, pin, links, checkout and plugin clones
@@ -172,11 +172,25 @@ Each `[[source]]` selects skills and, optionally, plugins:
 | `subdir` | `skills` | The skills directory, relative to the source root. |
 | `skills` | `"*"` | All skills, or a list of names and `{ name = "a", harnesses = ["codex"] }` tables. `[]` selects none and needs no skills directory, only the source root. |
 | `plugins` | `[]` | Plugins from the source's catalog: `"*"`, or a list shaped like `skills`. Only `claude-code` and `codex` take plugins. |
-| `harnesses` | every harness | Limit the whole source; a skill or plugin entry may limit itself further. An empty list is an error. |
+| `harnesses` | every installed agent | The agents the whole source goes to; a skill or plugin entry may limit itself further. Naming one [requires it](#which-agents). An empty list is an error. |
 | `autocommit` / `autopush` | `false` | Commit a path source's skill edits when tack changes things, and optionally push them. |
 
 A `path` source with `autocommit = true` (and `autopush`) has its skill edits
 committed, and pushed, whenever a command that changes things runs.
+
+### Which agents
+
+What has no `harnesses` goes to every agent this machine has: one whose CLI
+(`claude` or `codex`) is on `PATH`, or whose own folder (`~/.claude` or
+`~/.codex`) exists and holds more than its skills directory. So one manifest
+suits machines with different agents. An agent that isn't installed is passed
+over: tack creates nothing for it and reports nothing. One you install later
+gets everything at the next `tack sync`, and what tack deployed to one that has
+since gone stays until you deselect it.
+
+Naming an agent in `harnesses` requires it: tack deploys there and checks it
+whether or not it is installed. So a list of every agent isn't the same as no
+list.
 
 ### Plugins
 
@@ -415,7 +429,7 @@ harness paths and new harnesses are edited by hand.
 | `harness.<name>.ignore` | A list, without the built-in entries. |
 | `source.<name>.ref` | A string (git sources). |
 | `source.<name>.subdir` | A string. |
-| `source.<name>.harnesses` | A list of harnesses. |
+| `source.<name>.harnesses` | A list of harnesses, [each required](#which-agents); without one, the installed agents. |
 | `source.<name>.autocommit`, `source.<name>.autopush` | `true` or `false` (path sources). |
 
 `tack config get KEY` prints the bare value in effect, a list one entry per
@@ -425,8 +439,9 @@ set KEY VALUE…` replaces the value, for a list with all the values given;
 `--add` and `--remove` change a list's entries instead. A path is relative to
 the current directory and written with `~` when it is under your home
 directory. `tack config unset KEY` removes the key, as does setting a value
-to its default. Both take `--dry-run`, which shows the manifest's diff, and
-refuse a value that would make the manifest invalid (exit `2`, nothing
+to its default, except for `harnesses`: a list of every agent is written, and
+only `unset` goes back to the installed ones. Both take `--dry-run`, which
+shows the manifest's diff, and refuse a value that would make the manifest invalid (exit `2`, nothing
 written). Neither syncs or auto-commits: when the change affects what is
 deployed, a note names the command that applies it, `tack sync`, or `tack
 update <source>` for a `ref`.

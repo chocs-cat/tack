@@ -165,7 +165,7 @@ Run every changing command with `--dry-run --json` first, show the user what
 it would do, and run it for real once they agree.
 
 ```sh
-tack sync                           # make every harness match the manifest and lock
+tack sync                           # make each agent match the manifest and lock
 tack sync --adopt                   # also take over conflicting entries
 tack add https://github.com/org/skills.git --skill a b   # a git source, only skills a and b
 tack add ~/Code/my-skills           # a local directory of the user's own skills
@@ -175,6 +175,15 @@ tack update SOURCE                  # move a git source's pin to the tip of its 
 tack remove SOURCE                  # its manifest table, lock entry, links, checkout and plugin clones
 ```
 
+- **Which agents.** What has no `harnesses` goes to the agents this machine has:
+  the CLI is on `PATH`, or the agent's own folder (`~/.claude`, `~/.codex`) holds
+  more than its skills directory. Another is passed over: nothing is created or
+  reported there, `status` gives it no state, and what tack deployed there
+  earlier stays until it is deselected. An agent installed later is filled at
+  the next `sync`. Naming an agent in `harnesses` requires it, installed or not,
+  so a list of every agent isn't the same as no list: write one only when the user
+  wants a missing agent reported. With no agent to deploy to, `sync` says
+  so in `notes` and exits `0`.
 - **`sync`** fetches git sources at their pins (pinning a new one to its
   tip), links selected skills, and removes tack's links to skills no longer
   selected. It never replaces what it doesn't own: that is a `conflict`,
@@ -186,8 +195,8 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   tack's copy in place. One turned off in Codex is reinstalled only once the
   user turns it on, since reinstalling would turn it on. Deselected plugins are uninstalled. The `claude` or
   `codex` executable is needed on `PATH` only when a selected plugin targets
-  that agent: a missing CLI or failed command is an `agent` problem (exit
-  `1`), and the other plugins and skills carry on. A dry run runs only the
+  that agent, by name or because its folder exists: a missing CLI or failed
+  command is an `agent` problem (exit `1`), and the other plugins and skills carry on. A dry run runs only the
   agents' `list` commands and lists other commands as `would run`; JSON
   changes include their command lines and harnesses. tack never enables or
   disables a plugin, and holds an unreachable source's plugins as they are.
@@ -206,8 +215,8 @@ tack remove SOURCE                  # its manifest table, lock entry, links, che
   another source already selects. A git source's dry run checks neither its
   skills nor its plugins: it isn't cloned.
 - The **shipped source** (`tack add --shipped`) installs `tack@tack` into both
-  agents and links no skills. `add` refuses a second one, or a source already
-  named `tack`. `outdated` and `update` skip it and refuse it by name. After a
+  agents, each where its CLI is on `PATH`, and links no skills. `add` refuses a
+  second one, or a source already named `tack`. `outdated` and `update` skip it and refuse it by name. After a
   tack upgrade, `tack sync` refreshes it. An agent whose CLI is missing is
   passed over unless the entry's `harnesses` names it. Removing it also sets
   `plugin.offer` to `false`.
@@ -250,7 +259,9 @@ built-in entries);
 any source; `source.<name>.ref` (a string) for a git source; and
 `source.<name>.autocommit` and `source.<name>.autopush` (`true` or `false`;
 `autopush` needs `autocommit`) for a `path` source. The shipped source has
-only `harnesses`.
+only `harnesses`. Without a `harnesses` list, `get` gives the installed agents
+with `set` false, and `--add` and `--remove` start from them. A list that names
+every agent is written like any other; only `unset` goes back to no list.
 
 `get --json` gives `{"key", "value", "set"}`, or `{"settings": [...]}` without
 a key. `set` and `unset` give a result shaped like `add`'s, with the
@@ -277,7 +288,7 @@ ref = "main"                  # the branch or tag to follow (default: the remote
 subdir = "skills"             # where the skill directories are
 skills = ["a", { name = "b", harnesses = ["codex"] }]         # default "*": all of them
 plugins = ["p", { name = "q", harnesses = ["codex"] }]       # default []: none
-harnesses = ["codex"]         # limit the whole source (default: every harness; [] is an error)
+harnesses = ["codex"]         # limit the whole source (default: the installed agents; [] is an error)
 
 [[source]]
 name = "mine"

@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from tack import config, deploy, edit
 from tack.config import Config, ConfigError, UsageError
+from tack.installed import installed_harnesses
 from tack.sync import Note, Result
 from tack.text import tilde
 
@@ -55,6 +56,7 @@ def _fields(cfg: Config) -> list[_Field]:
     for h in cfg.harnesses:
         place = ("harness", h, "ignore")
         out.append(_Field(f"harness.{h}.ignore", place, "list", [], applies="tack sync"))
+    here = list(installed_harnesses(cfg))
     for i, src in enumerate(cfg.sources):
 
         def field(
@@ -72,7 +74,7 @@ def _fields(cfg: Config) -> list[_Field]:
             out.append(field("ref", "string", None, f"tack update {src.name}"))
         if not src.shipped:
             out.append(field("subdir", "string", "skills", "tack sync"))
-        out.append(field("harnesses", "list", list(cfg.harnesses), "tack sync"))
+        out.append(field("harnesses", "list", here, "tack sync"))
         if src.path is not None:
             out.append(field("autocommit", "bool", False))
             out.append(field("autopush", "bool", False))
@@ -137,7 +139,8 @@ def set_value(
     remove: Sequence[str] = (),
     dry_run: bool = False,
 ) -> Result:
-    """Set a setting to `values`, or `add` and `remove` a list's entries."""
+    """Set a setting to `values`, or `add` and `remove` a list's entries. A
+    value that is the default removes the key, but for a source's `harnesses`."""
     f = _find(cfg, key)
     current = _setting(f, _raw(cfg))
     if values and (add or remove):
@@ -155,8 +158,9 @@ def set_value(
             new = [e for e in _with(cfg, f, was, add) if not any(_same(cfg, f, e, g) for g in gone)]
             if new == was:
                 return Result(dry_run)
-        # The order of a source's harnesses means nothing.
-        default = sorted(new) == sorted(f.default)
+        # A source's `harnesses` requires each one it names, every one of them
+        # included, so only `unset` removes it (DEC-47).
+        default = not new and f.place[-1] != "harnesses"
     else:
         if add or remove:
             raise UsageError(f"{key} isn't a list; --add and --remove change a list's entries")

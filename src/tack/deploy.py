@@ -1,7 +1,7 @@
 """Which links the manifest asks for, and which links are tack's.
 
 A deployment is a symlink `<harness skills_dir>/<skill> -> <skill directory>`.
-The plan is what every harness should hold; `sync` makes it so and `doctor`
+The plan is what each harness should hold; `sync` makes it so and `doctor`
 compares against it. What names no harness goes to the installed ones; in one
 that is passed over, the plan only says which links to leave (DEC-47).
 """

@@ -1,4 +1,4 @@
-"""`tack sync`: make every harness match the manifest and the lockfile.
+"""`tack sync`: make each harness match the manifest and the lockfile.
 
 Git sources are brought to their pins first (pinning any the lockfile doesn't
 know yet), then each harness's links are created, repointed or removed. Only
@@ -382,8 +382,9 @@ class _Plugins:
     (DEC-11): in the source, or in a clone `ok` once it has been brought to
     its commit. *Kept* ones are left exactly as they are, copy, catalog
     entry, installs and record (DEC-12): a held source's plugins, a collided
-    name, a plugin from another repository whose clone isn't `ok`, and a
-    plugin whose copy failed. A dry run runs only the `list` commands, brings
+    name, a plugin from another repository whose clone isn't `ok`, one that
+    an agent that isn't installed has and no other gets, and a plugin whose
+    copy failed. A dry run runs only the `list` commands, brings
     no clone, and lists every other step as if it had succeeded."""
 
     def __init__(
