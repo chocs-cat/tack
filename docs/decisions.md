@@ -668,11 +668,14 @@ Added 2026-12-27 (#178).
 ## DEC-47: Everything goes to the agents that are installed (2026-12)
 
 A source, skill or plugin with no `harnesses` goes to every built-in agent that
-is installed: its CLI is on `PATH`, or its own folder exists. An agent that
-isn't is passed over, with nothing created and nothing reported. Naming an agent
-in `harnesses` requires it, so a list of every agent and no list are two
-settings. Until now no list meant every agent tack knows, which a third one
-would have turned into a problem at every `sync` for each user without it.
+is installed: its CLI is on `PATH`, or its own folder exists. A folder with
+nothing in it but the skills directory doesn't count, because tack makes that
+one itself for an agent the manifest names: counting it would send everything
+there from the next `sync` on. An agent that isn't installed is passed over,
+with nothing created and nothing reported. Naming an agent in `harnesses`
+requires it, so a list of every agent and no list are two settings. Until now no
+list meant every agent tack knows, which a third one would have turned into a
+problem at every `sync` for each user without it.
 
 The alternatives: a manifest line that turns Antigravity on, so an upgrade
 changes nothing by itself, but interchangeable agents would then have to be
@@ -682,7 +685,7 @@ without it; and deploying to it always, as to the other two.
 The costs: after an upgrade the next `sync` fills Antigravity where it is
 installed, and an agent's folder left behind after removing it still counts.
 
-Added 2026-12-29.
+Added 2026-12-29. Changed the same day: the folder that holds only skills.
 
 *Where:* design.md, *Installed agents*, *Source fields*, *Settings*.
 
