@@ -267,17 +267,20 @@ say which marketplace a plugin came from.
 
 A built-in harness is **installed** when its CLI (`claude`, `codex`, `agy`) is
 on `PATH` or the agent's own folder exists: `~/.claude`, `~/.codex`,
-`~/.gemini/config`. A harness defined in the manifest always counts as
-installed. A source, skill or plugin with no `harnesses` goes to every
-installed harness, so one manifest suits machines with different agents, and an
-agent installed later gets everything at the next `sync` (DEC-47).
+`~/.gemini/config`. A folder holding nothing but the harness's skills directory
+doesn't count: tack makes that one itself where a harness is named. A harness
+defined in the manifest always counts as installed. A source, skill or plugin
+with no `harnesses` goes to every installed harness, so one manifest suits
+machines with different agents, and an agent installed later gets everything at
+the next `sync` (DEC-47).
 
 A harness that isn't installed is **passed over** by everything that doesn't
-name it: tack creates nothing there, `status` and the TUI give it no state,
-and the global checks report nothing as missing there. What tack deployed
-there earlier stays until it is deselected, so a shorter `PATH` never
-uninstalls anything. Naming a harness in `harnesses` requires it: what names
-it is deployed there and checked whether or not the agent is installed.
+name it: tack creates nothing there, `status` and the TUI give it no state, and
+the global checks report nothing as missing there. What tack deployed there
+earlier stays until it is deselected, and isn't reported as left over, so a
+shorter `PATH` never uninstalls anything. Naming a harness in `harnesses`
+requires it: what names it is deployed there and checked whether or not the
+agent is installed.
 
 ### Skills Antigravity reads from Codex's directory
 
@@ -702,13 +705,12 @@ manifest without plugins never needs an agent installed (DEC-3). Problems
 - `conflict`: a foreign marketplace named `tack` (below).
 
 Some plugins are **kept** exactly as they are, not copied, installed,
-reinstalled or uninstalled (DEC-12): those that a source `sync` holds, a
-source whose root isn't there or one whose catalog is broken selects or is
-recorded as supplying; a collided name; a plugin whose copy fails; one
-from another repository whose clone isn't `ok`; and tack's own, where an agent
-that has it is [passed over](#the-shipped-source) and no other gets it. So an
-unreachable remote, an upstream typo or a shorter `PATH` never uninstalls
-anything.
+reinstalled or uninstalled (DEC-12): those that a source `sync` holds, a source
+whose root isn't there or one whose catalog is broken selects or is recorded as
+supplying; a collided name; a plugin whose copy fails; one from another
+repository whose clone isn't `ok`; and one that an agent [passed
+over](#installed-agents) has and no other agent gets. So an unreachable remote,
+an upstream typo or a shorter `PATH` never uninstalls anything.
 
 tack never enables or disables a plugin (DEC-5). Turning one off in an agent
 is the user's choice, which `status` shows as `disabled` and `doctor` reports;
@@ -1079,7 +1081,6 @@ They count only user-scope installs, and read each source as it is now
 | `hook-mismatch` | warn | Counterpart hooks exist but differ (event, matcher, or command). | `hooks` |
 | `hook-hardcoded-home` | info | A hook command contains an absolute home path; it breaks on another machine or clone. | — |
 | `plugin-one-harness` | warn | The project turns a plugin on or off for one harness, and the other's project settings set it differently or not at all (DEC-26). | — |
-
 | `gemini-md-only` | error | `GEMINI.md` has content but there is no `AGENTS.md` or `CLAUDE.md`: Claude Code and Codex get no instructions (DEC-50). | `agents-md` |
 | `gemini-md-split` | warn | `GEMINI.md` says something the `AGENTS.md` or `CLAUDE.md` beside it doesn't, so only Antigravity gets it. A `GEMINI.md` that is a link to `AGENTS.md`, or only includes it, is fine (DEC-50). | — |
 
