@@ -181,6 +181,7 @@ def test_a_pick_does_not_wait_for_a_preview_or_a_fetch(
         await until(pilot, lambda: saved("dark"))
         assert app.fetching
         go.set()
+        await settle(pilot)  # closing under the sync's result fails the app
 
     drive(scenario)
 

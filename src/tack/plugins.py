@@ -18,7 +18,6 @@ plugin's copy only after uninstalling it.
 
 from __future__ import annotations
 
-import dataclasses
 import errno
 import hashlib
 import json
@@ -34,6 +33,7 @@ from typing import Any, Literal
 
 from tack import catalog, config, deploy, sources
 from tack.config import Config, Paths, Source
+from tack.installed import installed_harnesses
 from tack.text import tilde
 
 NAME = "tack"
@@ -367,7 +367,8 @@ CatalogState = Literal["found", "no-catalog", "no-root", "broken"]
 
 @dataclass(frozen=True)
 class Selected:
-    """One plugin a source selects, and the harnesses it targets."""
+    """One plugin a source selects, and the harnesses it targets: none, where
+    it names none and no agent is installed."""
 
     source: Source
     plugin: catalog.Plugin
@@ -380,6 +381,8 @@ class Selected:
     clone: sources.Clone | None = None  # an `InRepository` plugin's
     # The clone's state as the plan read it, so `status` doesn't read it again.
     clone_state: sources.CloneState | None = None
+    # The harnesses it would go to if they were installed (DEC-47).
+    passed_over: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -403,8 +406,6 @@ class SourceState:
     selected: list[Selected]
     missing: list[str]  # listed in the manifest but not in the catalog
     ignored: tuple[catalog.Ignored, ...]  # catalog entries that name no plugin
-    # The harnesses the shipped source passes over, their CLI not on PATH.
-    passed_over: tuple[str, ...] = ()
 
 
 @dataclass
@@ -458,22 +459,28 @@ def undeployable(plugin: catalog.Plugin) -> str | None:
     return None
 
 
+def collided(name: str, harnesses: Sequence[str], srcs: Sequence[str]) -> str:
+    """What `sync` and `doctor` say of a plugin name two sources select. It is
+    an error even where neither goes to an agent (DEC-11)."""
+    where = f" for {', '.join(harnesses)}" if harnesses else ""
+    return f"plugin {name!r} is selected from sources {', '.join(srcs)}{where}"
+
+
 def collision(name: str, harnesses: Sequence[str], srcs: Sequence[str]) -> str:
     """A plugin name two sources select, as `sync` reports it (DEC-11)."""
-    return (
-        f"plugin {name!r} is selected from sources {', '.join(srcs)} for "
-        f"{', '.join(harnesses)}; none of them is deployed -- deselect all but one"
-    )
+    said = collided(name, harnesses, srcs)
+    return f"{said}; none of them is deployed -- deselect all but one"
 
 
 def kept(plan: Plan, record: deploy.Record, held: Collection[str] = ()) -> set[str]:
     """The plugins `sync` keeps as they are wherever they are installed
     (DEC-12), short of those whose copy fails: a collided name, a plugin from
     another repository whose clone isn't `ok` as the plan reads it (it has
-    no directory), and each plugin a source selects, or the record
-    lists from it, when `sync` holds that source (`held`) or can't read its
-    catalog (its root isn't there, or the catalog is broken). `doctor` and the
-    TUI read each source as it is now (DEC-17), so they name none `held`."""
+    no directory), each plugin a source selects, or the record lists from it,
+    when `sync` holds that source (`held`) or can't read its catalog (its root
+    isn't there, or the catalog is broken), and one that a passed-over agent
+    has and no other gets. `doctor` and the TUI read each source as it is now
+    (DEC-17), so they name none `held`."""
     unread = set(held) | {
         s.source.name for s in plan.sources if s.catalog_state in ("no-root", "broken")
     }
@@ -492,11 +499,11 @@ def kept(plan: Plan, record: deploy.Record, held: Collection[str] = ()) -> set[s
     # one run had a shorter PATH would break it.
     wanted = {name for by_name in plan.plugins.values() for name in by_name}
     out.update(
-        name
+        sel.name
         for state in plan.sources
-        for h in state.passed_over
-        for name, install in record.plugins.get(h, {}).items()
-        if install.source == state.source.name and name not in wanted
+        for sel in state.selected
+        if sel.name not in wanted
+        and any(sel.name in record.plugins.get(h, {}) for h in sel.passed_over)
     )
     return out
 
@@ -557,34 +564,39 @@ def _source_state(src: Source, cfg: Config) -> SourceState:
     first: dict[str, catalog.Plugin] = {}
     for p in found.plugins:
         first.setdefault(p.name, p)
-    default = src.harnesses or tuple(cfg.harnesses)
-    if src.plugins is None:
-        chosen = [(p, default) for p in first.values()]
+    if src.harnesses:
+        default = src.harnesses
+    elif src.shipped:  # the folder alone isn't enough (design.md *The shipped source*)
+        default = tuple(
+            h for h in config.PLUGIN_HARNESSES if shutil.which(config.PLUGIN_CLIS[h]) is not None
+        )
     else:
-        chosen = [(first[s.name], s.harnesses or default) for s in listed if s.name in first]
+        default = installed_harnesses(cfg)
+    absent = () if src.harnesses else tuple(h for h in cfg.harnesses if h not in default)
+    if src.plugins is None:
+        chosen = [(p, default, absent) for p in first.values()]
+    else:
+        chosen = [
+            (first[s.name], *((s.harnesses, ()) if s.harnesses else (default, absent)))
+            for s in listed
+            if s.name in first
+        ]
     selected = [
         Selected(
             src,
             p,
-            tuple(h for h in hs if h in config.PLUGIN_HARNESSES),  # DEC-8
+            _take_plugins(goes),
             *_files(cfg.paths, src, root, p),
+            passed_over=_take_plugins(passed),
         )
-        for p, hs in chosen
+        for p, goes, passed in chosen
     ]
     missing = [s.name for s in listed if s.name not in first]
-    passed: tuple[str, ...] = ()
-    if src.shipped and src.harnesses is None:
-        # An agent that isn't installed counts as not selected (design.md
-        # *The shipped source*).
-        passed = tuple(
-            h for h in config.PLUGIN_HARNESSES if shutil.which(config.PLUGIN_CLIS[h]) is None
-        )
-        selected = [
-            dataclasses.replace(sel, harnesses=left)
-            for sel in selected
-            if (left := tuple(h for h in sel.harnesses if h not in passed))
-        ]
-    return SourceState(src, root, "found", None, selected, missing, found.ignored, passed)
+    return SourceState(src, root, "found", None, selected, missing, found.ignored)
+
+
+def _take_plugins(harnesses: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(h for h in harnesses if h in config.PLUGIN_HARNESSES)  # DEC-8
 
 
 def _files(

@@ -12,6 +12,7 @@ from tack import git
 from tack.config import Config
 from tack.doctor.commands import command
 from tack.doctor.findings import Finding, Severity
+from tack.installed import installed_harnesses
 from tack.text import tilde
 
 LOCAL_MD = "CLAUDE.local.md"  # Claude Code's personal, uncommitted instructions
@@ -100,7 +101,7 @@ def _text(file: Path) -> str | None:
 
 
 def check_global(cfg: Config) -> Iterator[Finding]:
-    for a, b in itertools.combinations(cfg.harnesses.values(), 2):
+    for a, b in itertools.combinations([cfg.harnesses[h] for h in installed_harnesses(cfg)], 2):
         fa, fb = a.instructions, b.instructions
         ta, tb = _text(fa), _text(fb)
         if not (ta or "").strip() and not (tb or "").strip():

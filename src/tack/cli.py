@@ -60,6 +60,7 @@ from tack import (
 from tack.config import Config, ConfigError, UsageError
 from tack.doctor.findings import WORDS, Finding, counted
 from tack.doctor.projects import uncovered
+from tack.installed import seen_harnesses
 from tack.text import tilde
 
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
@@ -117,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
         GLOBAL,
         "sync",
         parents=[common, changes],
-        help="make every agent match the manifest and the lockfile",
+        help="make each agent match the manifest and the lockfile",
         description="Fetch and check out git sources at their pins (pinning new ones), "
         "link the selected skills into each harness, and remove tack's links to skills "
         "no longer selected. Exits 1 on a conflict or a source it couldn't update.",
@@ -811,12 +812,14 @@ def _status_text(st: status.Status, cfg: Config) -> str:
             notes.append(f"unpushed commits touching {', '.join(s.unpushed)}")
         lines.append(f"  {'':<{width}}  {'; '.join(notes)}")
 
+    harnesses = seen_harnesses(cfg)
     if st.skills:
         rows = [(k.name, k.source, k.harnesses) for k in st.skills]
-        lines += ["", *_state_table("skill", rows, list(cfg.harnesses), "collision")]
+        lines += ["", *_state_table("skill", rows, harnesses, "collision")]
     if st.plugins:
         rows = [(p.name, p.source, p.harnesses) for p in st.plugins]
-        lines += ["", *_state_table("plugin", rows, config.PLUGIN_HARNESSES, "unavailable")]
+        take_them = [h for h in config.PLUGIN_HARNESSES if h in harnesses]
+        lines += ["", *_state_table("plugin", rows, take_them, "unavailable")]
     return "\n".join(lines)
 
 
@@ -942,7 +945,7 @@ def _doctor_text(
     if not args.projects_only:
         found = _findings_text([f for f in report.findings if f.project is None])
         lines += ["", "Global", *(found or ["  nothing to report"])]
-        checked.append(f"{len(cfg.harnesses)} harnesses")
+        checked.append(_harness_count(len(seen_harnesses(cfg))))
     if not args.global_only:
         lines += ["", "Projects", *_doctor_projects(report, cfg, paths)]
         checked.append(text.plural(len(report.projects), "project"))
@@ -950,6 +953,10 @@ def _doctor_text(
             checked[-1] += f" ({_skipped(report.clones)})"
     summary = counted(report.findings) or "no findings"
     return "\n".join([*lines, "", f"{summary} -- checked {', '.join(checked)}"])
+
+
+def _harness_count(n: int) -> str:
+    return "1 harness" if n == 1 else f"{n} harnesses"
 
 
 def _doctor_projects(report: doctor.Report, cfg: Config, paths: Sequence[Path]) -> list[str]:

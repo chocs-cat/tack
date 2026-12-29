@@ -168,8 +168,8 @@ def _collisions(cfg: Config, plan: Plan) -> Iterator[Finding]:
         yield Finding(
             "name-collision",
             "error",
-            f"plugin {name!r} is selected from sources {', '.join(srcs)} for "
-            f"{', '.join(harnesses)}; tack deploys none of them -- deselect all but one",
+            f"{plugins.collided(name, harnesses, srcs)}; tack deploys none of them -- "
+            "deselect all but one",
             path=cfg.manifest,
             area="plugins",
             about=tuple((src, name) for src in srcs),

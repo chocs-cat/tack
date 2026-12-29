@@ -29,6 +29,7 @@ from textual.widgets import (
 
 from tack.config import BUILTIN_HARNESSES, Config, UsageError
 from tack.edit import Key
+from tack.installed import installed_harnesses
 from tack.text import tilde
 from tack.tui.dialogs import ChooseScreen
 
@@ -65,6 +66,7 @@ class SettingsScreen(ModalScreen[bool]):
         text = cfg.manifest.read_text(encoding="utf-8") if cfg.manifest else ""
         self.raw: dict[str, Any] = tomllib.loads(text)
         self.harnesses = list(cfg.harnesses)
+        self.installed = installed_harnesses(cfg)
 
     # --- the manifest as it is ---------------------------------------------------
 
@@ -177,11 +179,22 @@ class SettingsScreen(ModalScreen[bool]):
                             yield Input(
                                 raw.get("subdir", ""), placeholder="skills", id=f"subdir-{i}"
                             )
+                    listed = "harnesses" in raw
+                    with Horizontal(classes="row"):
+                        yield Label("Every installed", classes="field")
+                        yield Switch(not listed, id=f"installed-{i}")
+                    yield Static(
+                        "whether it goes to every installed harness; off, it goes to the ones "
+                        "ticked, and one that isn't installed is reported",
+                        classes="hint",
+                    )
                     with Horizontal(classes="row"):
                         yield Label("Harnesses", classes="field")
-                        chosen = raw.get("harnesses", self.harnesses)
+                        chosen = raw["harnesses"] if listed else self.installed
                         for j, h in enumerate(self.harnesses):
-                            yield Checkbox(Content(h), h in chosen, id=f"harness-{i}-{j}")
+                            yield Checkbox(
+                                Content(h), h in chosen, id=f"harness-{i}-{j}", disabled=not listed
+                            )
                     if src.path is not None:
                         with Horizontal(classes="row"):
                             yield Label("Autocommit", classes="field")
@@ -211,12 +224,21 @@ class SettingsScreen(ModalScreen[bool]):
             if not event.value:
                 push.value = False
 
+    @on(Switch.Changed)
+    def _installed_changed(self, event: Switch.Changed) -> None:
+        """Which harnesses are ticked matters only for a list."""
+        sid = event.switch.id or ""
+        if sid.startswith("installed-"):
+            i = sid.removeprefix("installed-")
+            for j in range(len(self.harnesses)):
+                self.query_one(f"#harness-{i}-{j}", Checkbox).disabled = event.value
+
     # --- what changed ------------------------------------------------------------
 
     def changes(self) -> dict[Key, Any]:
         """The edits as manifest changes: a value to set, or None to remove the
-        key, which is what a value back at its default does. UsageError names
-        what's wrong."""
+        key, which is what a value back at its default does, and for
+        `harnesses` only "every installed". UsageError names what's wrong."""
         out: dict[Key, Any] = {}
 
         def put(key: Key, new: Any, default: Any, same: Callable[[Any, Any], bool] | None = None):
@@ -235,6 +257,22 @@ class SettingsScreen(ModalScreen[bool]):
             area = self.query_one(f"#{wid}", TextArea)
             return [line.strip() for line in area.text.splitlines() if line.strip()]
 
+        def chosen(i: int, name: str) -> list[str] | None:
+            """A source's list, or None for none."""
+            if self.query_one(f"#installed-{i}", Switch).value:
+                return None
+            ticked = [
+                h
+                for j, h in enumerate(self.harnesses)
+                if self.query_one(f"#harness-{i}-{j}", Checkbox).value
+            ]
+            if not ticked:
+                raise UsageError(f"{name} needs at least one harness")
+            return ticked
+
+        def same_harnesses(a: list[str] | None, b: list[str] | None) -> bool:
+            return a == b or (a is not None and b is not None and set(a) == set(b))
+
         put(("after_save",), text("after-save"), "")
         put(("tui", "group_by_source"), self.query_one("#group", Switch).value, True)
         put(("plugin", "offer"), self.query_one("#offer", Switch).value, True)
@@ -248,14 +286,7 @@ class SettingsScreen(ModalScreen[bool]):
                 put(("source", i, "ref"), text(f"ref-{i}"), "")
             if not src.shipped:
                 put(("source", i, "subdir"), text(f"subdir-{i}") or "skills", "skills")
-            chosen = [
-                h
-                for j, h in enumerate(self.harnesses)
-                if self.query_one(f"#harness-{i}-{j}", Checkbox).value
-            ]
-            if not chosen:
-                raise UsageError(f"{src.name} needs at least one harness")
-            put(("source", i, "harnesses"), chosen, self.harnesses, lambda a, b: set(a) == set(b))
+            put(("source", i, "harnesses"), chosen(i, src.name), None, same_harnesses)
             if src.path is not None:
                 for key in ("autocommit", "autopush"):
                     put(("source", i, key), self.query_one(f"#{key}-{i}", Switch).value, False)

@@ -23,6 +23,7 @@ from tests.helpers import (
     commit,
     configure,
     elsewhere,
+    folder_only,
     link,
     load,
     market,
@@ -547,7 +548,7 @@ def test_a_foreign_tack_makes_the_cli_exit_1(home: Path, standins: Standins) -> 
 def test_a_missing_cli_where_a_plugin_goes(home: Path, standins: Standins) -> None:
     one = source(home, "one", "a")
     skill(one / "skills", "s")
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
     cfg = configure(home, "one", one="*")
 
     result = run(cfg)

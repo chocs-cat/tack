@@ -1,4 +1,4 @@
-"""`tack sync`: make every harness match the manifest and the lockfile.
+"""`tack sync`: make each harness match the manifest and the lockfile.
 
 Git sources are brought to their pins first (pinning any the lockfile doesn't
 know yet), then each harness's links are created, repointed or removed. Only
@@ -9,6 +9,10 @@ is *held*: its links are left exactly as they are.
 Plugins come after the skills: tack's marketplace is brought up to date, then
 each harness that takes plugins is made to match it through its agent's CLI
 (design.md *Deploying*). A manifest without plugins runs no agent at all.
+
+What names no harness goes to the agents this machine has. In one it doesn't
+have, `sync` makes nothing, and leaves the links it made there earlier until
+their skills are deselected (design.md *Installed agents*).
 
 `update`, `add` and `remove` finish with a sync, handing it the pins they
 want in place of the lockfile's; the lockfile is written once, if they differ.
@@ -27,6 +31,7 @@ from typing import Literal
 from tack import agents, catalog, config, deploy, plugins, sources
 from tack.config import Config, Harness, LockEntry
 from tack.deploy import Install, Plan, Record, Selected
+from tack.installed import seen_harnesses
 from tack.sources import SourceError
 from tack.text import tilde
 
@@ -94,6 +99,14 @@ def sync(
     now = now or datetime.now(UTC)
     result = Result(dry_run)
     held = _sources(cfg, result, dry_run=dry_run, now=now, lock=lock)
+    if cfg.sources and not seen_harnesses(cfg):
+        clis = " nor ".join(f"`{cli}`" for cli in config.PLUGIN_CLIS.values())
+        result.notes.append(
+            Note(
+                f"there is no agent to deploy to: neither {clis} is installed; once one is, "
+                "the next `tack sync` fills it"
+            )
+        )
     plan = deploy.plan(cfg)
     for name, (harnesses, srcs) in plan.collisions.items():
         result.problems.append(
@@ -246,6 +259,8 @@ class _Linker:
             if deploy.state(entry, None, self.cfg, self.record) != "owned":
                 continue
             target = deploy.link_target(entry)
+            if self.plan.passes_over(h.name, e.name):
+                continue
             if any(deploy.within(target, r) for r in held_roots):
                 continue
             self._do(
@@ -367,8 +382,9 @@ class _Plugins:
     (DEC-11): in the source, or in a clone `ok` once it has been brought to
     its commit. *Kept* ones are left exactly as they are, copy, catalog
     entry, installs and record (DEC-12): a held source's plugins, a collided
-    name, a plugin from another repository whose clone isn't `ok`, and a
-    plugin whose copy failed. A dry run runs only the `list` commands, brings
+    name, a plugin from another repository whose clone isn't `ok`, one that
+    an agent that isn't installed has and no other gets, and a plugin whose
+    copy failed. A dry run runs only the `list` commands, brings
     no clone, and lists every other step as if it had succeeded."""
 
     def __init__(

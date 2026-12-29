@@ -86,7 +86,7 @@ def test_sync_deploys_to_the_installed_agents(
     assert cfg.paths.marketplace_dir.exists() == bool(present)
     (src,) = status.status(cfg).sources
     assert (src.kind, src.version, src.state) == ("shipped", __version__, "ok")
-    assert [p.version for p in status.status(cfg).plugins] == [__version__] * bool(present)
+    assert [p.version for p in status.status(cfg).plugins] == [__version__]
     assert plugin_findings(cfg) == []
     assert sync.sync(cfg).changes == []
 
