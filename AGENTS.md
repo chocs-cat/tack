@@ -181,7 +181,7 @@ the code site and in the doc that carries the rule.
     path, or agent beyond the built-in harness defaults.
   - A change to a command, flag, `--json` shape, or manifest field updates
     `README.md` and `src/tack/plugin/skills/tack/SKILL.md` in the same chunk.
-  - A new or changed assumption about how Claude Code or Codex behaves is
+  - A new or changed assumption about how a built-in agent behaves is
     recorded in design.md's *Harness facts tack relies on*, with the versions
     it was verified against.
 - **Environment:** none; `uv run` syncs the environment from `uv.lock`.

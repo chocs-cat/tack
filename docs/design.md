@@ -30,9 +30,9 @@ structure. Choices that had real alternatives are in
 
 ## What tack is
 
-tack makes your coding agents interchangeable: whether you start Claude Code
-or Codex, you get the same skills, plugins, instructions and hooks, globally
-and in your projects.
+tack makes your coding agents interchangeable: whether you start Claude Code,
+Codex or Antigravity, you get the same skills, plugins, instructions and
+hooks, globally and in your projects.
 
 It works at two scopes, and each has its own rule (DEC-37):
 
@@ -49,9 +49,9 @@ It works at two scopes, and each has its own rule (DEC-37):
   into every agent that takes them. Pinned sources show what changed upstream,
   with a diff, and move only when you say so. `doctor` checks what tack doesn't
   manage here: skills and plugins installed by hand, instructions and hooks.
-- **Projects.** `doctor` reports what one agent sees and the other doesn't, or
-  what will drift, and `fix` changes the repository's files so both see the
-  same.
+- **Projects.** `doctor` reports what one agent sees and another doesn't, or
+  what will drift, and `fix` changes the repository's files so they all see
+  the same.
 
 The two are equal halves of tack. The CLI's help, `status`, `doctor`, the TUI
 and the README present them under these names, "Global" and "Projects", and
@@ -82,7 +82,7 @@ keep them apart.
 
 1. **Built for one setup, assumes none.** Developed against the maintainer's
    machine (macOS, Claude Code + Codex, dotfiles in chezmoi), but nothing in
-   tack names chezmoi, hardcodes a path, or assumes a dotfiles tool. The two
+   tack names chezmoi, hardcodes a path, or assumes a dotfiles tool. The
    supported agents are built-in defaults, not special cases.
 2. **Every source is the same kind of thing.** Your own public skills repo, a
    private one, a vendor's collection: each is one manifest entry, deployed the
@@ -108,12 +108,12 @@ keep them apart.
 
 | Term | Meaning |
 |---|---|
-| **Harness** | A coding agent tack deploys to. Built in: `claude-code`, `codex`. Each has a user skills directory, a project skills directory, a user instructions file, and hook files. |
+| **Harness** | A coding agent tack deploys to. Built in: `claude-code`, `codex`, `antigravity`. Each has a user skills directory, a project skills directory, a user instructions file, and hook files. |
 | **Source** | Where skills (and plugins) come from: a `path` (a local checkout, linked in place) or a `git` repository (cloned by tack, pinned to a commit). One more kind, the *shipped* source, is [tack's own plugin](#tacks-own-plugin). |
 | **Skill** | A directory containing `SKILL.md`, found inside a source's skills directory (`skills/` by default). Its directory name is its name. |
 | **Deployment** | A symlink `<harness skills dir>/<name> → <skill directory>`. |
 | **Plugin** | A bundle an agent installs as one unit (skills, commands, agents, hooks, MCP servers…), listed in a source's *catalog*: its marketplace file. Its name is its catalog entry's name. |
-| **tack's marketplace** | The local marketplace, named `tack`, that holds a copy of every selected plugin and is registered with each agent that takes plugins; a deployed plugin is installed from it as `<name>@tack`. |
+| **tack's marketplace** | The local marketplace, named `tack`, that holds a copy of every selected plugin and is registered with Claude Code and Codex; a deployed plugin is installed from it as `<name>@tack`. Antigravity registers no marketplaces, and [installs from the copies](#plugins-in-antigravity). |
 | **Manifest** | `tack.toml`: the sources and which of their skills (and plugins) go to which harnesses. Hand-edited or changed by `tack add`/`remove`/`config`. |
 | **Lockfile** | `tack.lock`: the commit each git source is pinned to. Written only by tack. |
 | **Global** | The user level: what each agent has whichever directory it starts in. |
@@ -216,7 +216,7 @@ Paths expand `~`, and a relative path is relative to the manifest's directory.
 | `subdir` | all | `skills` | Where the skill directories are, relative to the source root. |
 | `skills` | all | `"*"` | Which skills to deploy: `"*"`, or a list. A list entry is a name, or `{ name = "…", harnesses = ["claude-code"] }` to limit that skill. A source with `skills = []` needs no skills directory: it is missing (a `status` state, a `doctor` finding, a source `sync` holds) only when its root isn't there. |
 | `plugins` | all | `[]` (none) | Which plugins in the source's catalog to deploy: `"*"`, or a list shaped like `skills`. See [Plugins](#plugins) (DEC-3). |
-| `harnesses` | all | every harness | Limit the whole source. An empty list, here or on a skill or plugin entry, is a configuration error (DEC-31). |
+| `harnesses` | all | every [installed](#installed-agents) harness | Limit the whole source. A harness named here, or on a skill or plugin entry, is required even where it isn't installed (DEC-47). An empty list, here or on a skill or plugin entry, is a configuration error (DEC-31). |
 | `autocommit` | path | `false` | Commit pending edits to this source's skills when tack runs. |
 | `autopush` | path | `false` | Push auto-commits. Needs `autocommit`. |
 
@@ -225,22 +225,29 @@ Paths expand `~`, and a relative path is relative to the manifest's directory.
 Built-in values shown; any can be overridden, and a new `[harness.<name>]`
 table with all of them defines another agent.
 
-| Field | `claude-code` | `codex` |
-|---|---|---|
-| `skills_dir` | `~/.claude/skills` | `~/.agents/skills` |
-| `project_skills_dir` | `.claude/skills` | `.agents/skills` |
-| `instructions` | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` |
-| `project_instructions` | `CLAUDE.md` | `AGENTS.md` |
-| `hooks` | `["~/.claude/settings.json"]` | `["~/.codex/hooks.json", "~/.codex/config.toml"]` |
-| `project_hooks` | `[".claude/settings.json"]` | `[".codex/hooks.json", ".codex/config.toml"]` |
-| `imports` | `true` | `false` |
-| `ignore` | `["synced"]` + any dot-entry | any dot-entry |
-| `ignore_marketplaces` | `["builtin", "inline", "skills-dir", "synced"]` | `["openai-bundled", "openai-curated-remote", "openai-primary-runtime"]` |
+| Field | `claude-code` | `codex` | `antigravity` |
+|---|---|---|---|
+| `skills_dir` | `~/.claude/skills` | `~/.agents/skills` | `~/.gemini/config/skills` |
+| `project_skills_dir` | `.claude/skills` | `.agents/skills` | `.agents/skills` |
+| `instructions` | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `["~/.gemini/AGENTS.md", "~/.gemini/GEMINI.md", "~/.gemini/config/AGENTS.md", "~/.gemini/config/GEMINI.md"]` |
+| `project_instructions` | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` |
+| `hooks` | `["~/.claude/settings.json"]` | `["~/.codex/hooks.json", "~/.codex/config.toml"]` | `["~/.gemini/config/hooks.json"]` |
+| `project_hooks` | `[".claude/settings.json"]` | `[".codex/hooks.json", ".codex/config.toml"]` | `[".agents/hooks.json"]` |
+| `imports` | `true` | `false` | `false` |
+| `ignore` | `["synced"]` + any dot-entry | any dot-entry | any dot-entry |
+| `ignore_marketplaces` | `["builtin", "inline", "skills-dir", "synced"]` | `["openai-bundled", "openai-curated-remote", "openai-primary-runtime"]` | none |
+
+`instructions` lists every user instructions file the harness reads (a single
+string is accepted): what the agent gets is all of them that exist.
 
 `hooks` and `project_hooks` list every file the harness reads hooks from (a
 single string is accepted); a `.json` file keeps them under a top-level
-`hooks` key, a `.toml` file in `[[hooks.<Event>]]` tables. `imports` says
-whether the harness follows `@path` imports in its instruction files.
+`hooks` key, a `.toml` file in `[[hooks.<Event>]]` tables. Antigravity's
+`hooks.json` has a shape of its own (see
+[Harness facts](#harness-facts-tack-relies-on)), which tack reads for the
+built-in harness only. `imports` says whether the harness follows `@path`
+imports in its instruction files. Antigravity doesn't, but its own include,
+`@[label](path)`, counts as one there.
 
 `ignore` names entries in `skills_dir` that belong to someone else: tack never
 touches them and `doctor` does not report them as unmanaged. For a built-in
@@ -253,7 +260,35 @@ their plugins as unmanaged. It is a list of marketplace names, and adds to
 the built-in list the same way. Only the built-in harnesses take plugins:
 tack drives their own CLIs, and a harness defined in the manifest has none
 it could drive (DEC-8), so `ignore_marketplaces` in its table is a
-configuration error.
+configuration error. So it is in `antigravity`'s, whose plugin list doesn't
+say which marketplace a plugin came from.
+
+### Installed agents
+
+A built-in harness is **installed** when its CLI (`claude`, `codex`, `agy`) is
+on `PATH` or the agent's own folder exists: `~/.claude`, `~/.codex`,
+`~/.gemini/config`. A harness defined in the manifest always counts as
+installed. A source, skill or plugin with no `harnesses` goes to every
+installed harness, so one manifest suits machines with different agents, and an
+agent installed later gets everything at the next `sync` (DEC-47).
+
+A harness that isn't installed is **passed over** by everything that doesn't
+name it: tack creates nothing there, `status` and the TUI give it no state,
+and the global checks report nothing as missing there. What tack deployed
+there earlier stays until it is deselected, so a shorter `PATH` never
+uninstalls anything. Naming a harness in `harnesses` requires it: what names
+it is deployed there and checked whether or not the agent is installed.
+
+### Skills Antigravity reads from Codex's directory
+
+Antigravity reads `~/.agents/skills`, Codex's `skills_dir`, as well as its own.
+tack links skills into its own all the same (DEC-48): they don't depend on
+Codex being there, and a skill can go to Antigravity alone. A skill linked in
+both loads once. The other way round, tack can't keep a skill that goes to
+Codex and not to Antigravity out of Antigravity. `status` gives such a skill the
+state `shared` in `antigravity`, where that agent is installed: visible there
+though not selected for it. It isn't a problem to `sync` or in the TUI's
+counts, and `doctor` reports it as `shared-skill`.
 
 ### TUI fields
 
@@ -477,16 +512,18 @@ it gives `{settings: […]}`, one such object for each setting that applies.
 
 **`set`** replaces the value; for a list, with all the values given. `--add`
 and `--remove` change a list's entries instead, starting from the value in
-effect, so removing one harness from a source that doesn't list any leaves the
-others. Adding an entry already there, or removing one that isn't, changes
-nothing and is no error. A path is read as `add` reads one, relative to the
-current directory, and written with `~` when it is under the home directory;
-entries are compared by the directory they name, however they are written.
+effect. For `harnesses` that is the [installed](#installed-agents) ones when
+the source doesn't list any, so removing one leaves the others installed here,
+and never requires an agent this machine doesn't have. Adding an entry already
+there, or removing one that isn't, changes nothing and is no error. A path is
+read as `add` reads one, relative to the current directory, and written with
+`~` when it is under the home directory; entries are compared by the directory
+they name, however they are written.
 
-**`unset`** removes the key. So does setting a value to its default. On the
-shipped source, a list of every harness counts as the default too, though
-naming an agent there also means it [isn't passed over](#the-shipped-source):
-requiring both is written by hand (#132).
+**`unset`** removes the key. So does setting a value to its default, except
+for `harnesses`: a list of every harness requires each of them, where no list
+means the installed ones, so `set` writes it and only `unset` removes it.
+Settings tells the two apart as well.
 
 Both write as [Writing the manifest](#writing-the-manifest) says, creating the
 file if there is none, and refuse a value that would make the manifest invalid
@@ -529,7 +566,9 @@ A **plugin** is a bundle an agent installs as one unit: skills,
 commands, agents, hooks, MCP servers and more. Claude Code and Codex both
 install plugins from *marketplaces*, directories whose catalog lists them, and
 each keeps what it installed in files it rewrites itself
-(`~/.claude/settings.json`, `~/.codex/config.toml`). tack gives plugins the
+(`~/.claude/settings.json`, `~/.codex/config.toml`). Antigravity installs them
+from a directory; what differs there is in
+[Plugins in Antigravity](#plugins-in-antigravity). tack gives plugins the
 treatment skills get: the manifest selects them from pinned sources, `sync`
 installs them into every harness that takes plugins, `status` and the TUI
 show them, `outdated` and `update` track upstream, and `doctor` audits them.
@@ -571,8 +610,8 @@ entry. Its **description** is read the same way.
 `"*"`, or a list of names and `{ name = "…", harnesses = [...] }` tables. It
 defaults to `[]`, none (DEC-3), and a catalog is read only when its source
 selects plugins. A plugin goes to every harness its source targets that takes
-plugins, the built-in `claude-code` and `codex` (DEC-8). Naming any other in a
-plugin's `harnesses`, or selecting plugins in a source that targets neither
+plugins, the built-in ones (DEC-8). Naming any other in a plugin's
+`harnesses`, or selecting plugins in a source that targets none of them
 (DEC-10), is a configuration error.
 
 A listed plugin the catalog doesn't have is reported like a listed skill the
@@ -600,8 +639,8 @@ tack keeps one marketplace of its own, named `tack`, in
   swapped in whole, so an agent never reads half a copy. A plugin directory
   that isn't there, or a symlink that points nowhere or loops, fails the
   plugin.
-- `.claude-plugin/marketplace.json` is tack's catalog, which both agents read:
-  each copied plugin's upstream entry, with `source` replaced by
+- `.claude-plugin/marketplace.json` is tack's catalog, which Claude Code and
+  Codex read: each copied plugin's upstream entry, with `source` replaced by
   `"./plugins/<name>"` and `headers` and `headersHelper` dropped (they apply
   only to sources tack doesn't deploy). So the agents show the upstream
   details, and a plugin whose entry declares its components (it has no
@@ -609,26 +648,28 @@ tack keeps one marketplace of its own, named `tack`, in
 
 `sync` deploys skills, then brings this directory up to date, then makes each
 harness that takes plugins match it by running the agent's own CLI, never by
-editing the agent's files (principle 5). Each command runs with `--json` and
-stdin closed, in tack's data directory (or an empty temporary one) so that no
-project's plugin settings apply, and in a session of its own so that a tool
-watching the terminal's foreground processes doesn't take tack for a running
-agent. A `list` that hasn't answered after 15 seconds is ended and counts as
-failed. A command that changes the agent has no limit, since one cut short
-could leave the agent half-changed. Codex's `plugin list` runs without its
-remote catalog (`--disable remote_plugin`), which it may first have to
-download (see [Harness facts](#harness-facts-tack-relies-on)). In each harness:
+editing the agent's files (principle 5). Each command runs with `--json` (where
+it has it) and stdin closed, in tack's data directory (or an empty temporary
+one) so that no project's plugin settings apply, and in a session of its own so
+that a tool watching the terminal's foreground processes doesn't take tack for
+a running agent. A `list` that hasn't answered after 15 seconds is ended and
+counts as failed. A command that changes the agent has no limit, since one cut
+short could leave the agent half-changed. Codex's `plugin list` runs without
+its remote catalog (`--disable remote_plugin`), which it may first have to
+download (see [Harness facts](#harness-facts-tack-relies-on)). In each harness
+(Antigravity has no steps 1 and 5):
 
 1. **Register** the marketplace, if a selected plugin targets the harness.
 2. **Install** each selected plugin the agent doesn't list from tack's
    marketplace. Codex's list hides an unregistered marketplace's plugins, so
    after registering there `sync` reads it again if the record lists any; a
    dry run takes the recorded ones as installed.
-3. **Reinstall** in Codex each plugin whose files changed since tack installed
-   it there: Codex keeps a copy of its own and doesn't refresh it. One turned
+3. **Reinstall** in Codex and Antigravity each plugin whose files changed since
+   tack installed it there: each keeps a copy of its own and doesn't refresh it.
+   One turned
    off in Codex waits until the user turns it on, because reinstalling would
    (DEC-5). Claude Code
-   loads tack's copy in place, so there is nothing to run. Either agent picks
+   loads tack's copy in place, so there is nothing to run. An agent picks
    up a change at its next session.
 4. **Uninstall** each of tack's plugins (listed by the agent or the record)
    that is no longer selected for the harness. A copy no selected plugin needs
@@ -648,7 +689,7 @@ and writes nothing. `--adopt` doesn't apply to plugins.
 
 `sync` runs a harness's CLI only when a selected plugin targets the harness,
 the record lists a plugin there, or tack's marketplace directory exists, so a
-manifest without plugins never needs either agent installed (DEC-3). Problems
+manifest without plugins never needs an agent installed (DEC-3). Problems
 (exit `1`) leave everything else to carry on:
 
 - `agent`: a CLI that isn't on `PATH` in a harness a selected plugin targets,
@@ -675,13 +716,37 @@ limiting the plugin's `harnesses` says it in the manifest instead. Nor does
 tack set a plugin's options or resolve its dependencies: a plugin that needs
 another needs that one selected too.
 
+### Plugins in Antigravity
+
+Antigravity has no marketplaces of the user's: `agy plugin install <directory>`
+copies one plugin into `~/.gemini/config/plugins/<name>/`, converting a Claude
+Code plugin's commands and hooks as it goes. So there:
+
+- **tack installs each plugin from its copy** in tack's marketplace, and
+  reinstalls it the same way. Nothing is registered. Reinstalling keeps a plugin
+  the user turned off turned off, so one that is off is brought up to date too.
+- **A plugin has no marketplace in its name**, so there is one plugin per name,
+  and only the ownership record says that tack installed it. A plugin with a
+  selected plugin's name that the record doesn't list is a `conflict`: `sync`
+  leaves it alone, since installing would replace it, and the message says to
+  uninstall it first. That includes tack's own installs after `state.json` is
+  lost.
+- **Not every plugin can go there.** Antigravity needs a manifest it reads
+  (`plugin.json` or `.claude-plugin/plugin.json`, not Codex's alone or only a
+  catalog entry), and names the plugin by it, so that name, when there is one,
+  must be the catalog's. A selected plugin that doesn't fit is reported for
+  Antigravity as one tack can't deploy, and still goes to the other agents;
+  limiting its `harnesses` settles it.
+- **A plugin can start turned off**, when it has settings to fill in. It then
+  reads `disabled` until the user turns it on in Antigravity (DEC-5).
+
 ### Plugin ownership
 
-In a harness, a plugin is **tack's** when it was installed from a marketplace
-named `tack` whose directory is tack's marketplace. tack never touches any
-other plugin, or another marketplace's registration. A marketplace named
-`tack` registered from anywhere else is a **conflict**: `sync` runs none of
-the steps above in that harness (registering would make Claude Code repoint
+In Claude Code and Codex, a plugin is **tack's** when it was installed from a
+marketplace named `tack` whose directory is tack's marketplace. tack never
+touches any other plugin, or another marketplace's registration. A marketplace
+named `tack` registered from anywhere else is a **conflict**: `sync` runs none
+of the steps above in that harness (registering would make Claude Code repoint
 the name), and reports it where a selected plugin targets the harness or the
 record lists one there. Removing or renaming that marketplace clears it.
 
@@ -689,9 +754,11 @@ The ownership record, `state.json`, also lists the plugins tack installed,
 under a `plugins` key beside `links`: harness → plugin name → `{"source": …,
 "hash": …}`, left out when there are none (DEC-6). `source` is the one that
 last supplied it, which says what a held source keeps. `hash` is of the files
-it was installed from, which says when Codex's copy is stale; Claude Code's
-isn't compared. The record is also how tack knows which Codex plugins it
-installed once Codex no longer lists them.
+it was installed from, which says when Codex's or Antigravity's copy is stale;
+Claude Code's isn't compared. The record is also how tack knows which Codex
+plugins it installed once Codex no longer lists them, and which of
+Antigravity's plugins are its own: those the record lists and
+`agy plugin list` still shows.
 
 Its `keeper` key names the tack that last deployed
 [tack's own plugin](#offering-switching-and-refreshing): the command that runs
@@ -715,10 +782,10 @@ harness it targets: the first of these that applies.
 |---|---|
 | `collision` | Two sources select the name, for this harness or another (DEC-11). |
 | `unavailable` | The agent's CLI isn't on `PATH`, or its `plugin list` or `plugin marketplace list` fails or takes too long. |
-| `conflict` | The harness has a foreign marketplace named `tack`. |
+| `conflict` | The harness has a foreign marketplace named `tack`; in Antigravity, a plugin of this name that tack didn't install. |
 | `missing` | Not installed from tack's marketplace (in Claude Code, at user scope). |
 | `disabled` | Installed but turned off in the agent. |
-| `stale` | tack's copy, or Codex's, predates the plugin's files: `sync` fixes it. A plugin with no files to compare is never `stale`. |
+| `stale` | tack's copy, or Codex's or Antigravity's, predates the plugin's files: `sync` fixes it. A plugin with no files to compare is never `stale`. |
 | `installed` | Installed, enabled, and from the current files. |
 
 Each reads the plugin's files as its source has them now (DEC-17), so `stale`
@@ -829,8 +896,9 @@ own version instead of a pin. It differs from other sources in three ways:
 - An agent whose CLI isn't on `PATH` is passed over, unless the entry's
   `harnesses` names it: the plugin then counts as not selected for that agent,
   so it has no state in `status` and the TUI, and is no problem to `sync` or
-  `doctor`. So one manifest suits a machine with one agent. As for any plugin,
-  `harnesses` must include one that takes plugins (DEC-10).
+  `doctor`. For [other sources](#installed-agents) the agent's folder is enough
+  to count it as installed. As for any plugin, `harnesses` must include one that
+  takes plugins (DEC-10).
 - `status --json` gives its `kind` as `shipped`. Every source's object has
   `version`: tack's own for this one, and null for the others. The plugin's
   version is tack's too.
@@ -847,15 +915,16 @@ syncs other sources and never auto-commits. A script or an agent driving tack
 never triggers it; there, `tack sync` deploys the plugin as it does any other.
 
 - **Offer.** With no shipped source in the manifest, tack asks: install, not
-  now, or don't ask again. Install adds the entry and deploys the plugin.
-  Don't ask again sets `[plugin] offer = false`, and so does `tack remove` of
-  the shipped source. The plugin is installed first and the entry written only
+  now, or don't ask again. Install adds the entry and deploys the plugin. Don't
+  ask again sets `[plugin] offer = false`, and so does `tack remove` of the
+  shipped source. The plugin is installed first and the entry written only
   then, as for a switch (below), so after a failure the manifest is as it was
   and tack asks again. The TUI asks at each start, a command only when neither
-  has asked for a day. tack doesn't ask when neither agent is installed, when
-  another source is named `tack` or already deploys a skill or plugin of that
-  name, such as a contributor's checkout, or before a command that settles the
-  question itself: `tack add --shipped`, or `tack config` on `plugin.offer`.
+  has asked for a day. tack doesn't ask when no agent that takes plugins is
+  installed, when another source is named `tack` or already deploys a skill or
+  plugin of that name, such as a contributor's checkout, or before a command
+  that settles the question itself: `tack add --shipped`, or `tack config` on
+  `plugin.offer`.
 - **Switch.** A git source that is tack's own GitHub repository is replaced by
   the shipped source without asking, and one line says so (DEC-35). The new
   entry takes the old one's place, name and source-level `harnesses`. The
@@ -869,13 +938,14 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   in a manifest that already has the shipped source: `doctor` reports the
   skills deployed twice, and `tack remove` drops the old source. `offer`
   doesn't matter here.
-- **Refresh.** When tack's copy of the plugin, or Codex's, isn't what this tack
-  carries, tack brings it up to date without asking. The files are compared,
-  not only the version. A plugin turned off in an agent stays off. An installed
-  agent the entry targets that has no install on record counts as out of date
-  too, so a manifest brought to another machine, or an agent installed later,
-  gets the plugin. One on record that the user uninstalled in the agent isn't
-  looked for: finding out would run the agent before every command.
+- **Refresh.** When tack's copy of the plugin, or Codex's or Antigravity's,
+  isn't what this tack carries, tack brings it up to date without asking. The
+  files are compared, not only the version. A plugin turned off in an agent
+  stays off. An installed agent the entry targets that has no install on record
+  counts as out of date too, so a manifest brought to another machine, or an
+  agent installed later, gets the plugin. One on record that the user
+  uninstalled in the agent isn't looked for: finding out would run the agent
+  before every command.
 
 One tack keeps the plugin up to date: the one that last deployed it, which the
 ownership record names. Another, such as a checkout tried once, leaves it alone
@@ -960,12 +1030,13 @@ output and the TUI word the problem instead.
 | `dangling-link` | error | A skill link whose target is gone. |
 | `not-synced` | warn | A selected skill missing from a harness it targets, or a link pointing somewhere other than the manifest says — including a tack link to a skill no longer selected, a listed skill its source doesn't have, and a source that isn't there (a missing `path`, a git source not yet checked out). Also a selected plugin that isn't `installed` in a harness it targets (any other [state](#plugin-states)), a tack plugin no longer selected, a listed or selected plugin its source's catalog doesn't have or tack can't deploy, and whatever else `sync` would report about plugins (DEC-7, DEC-19). |
 | `name-collision` | error | Two sources select the same skill name for the same harness, or the same plugin name for any harnesses (DEC-11). |
-| `unmanaged-plugin` | info | A plugin installed in a harness at user scope from a marketplace other than tack's and not in `ignore_marketplaces`: installed by hand or by another manager, so nothing keeps it the same across agents and machines. Selecting it from its source does. |
-| `duplicate-plugin` | warn | A plugin tack deploys to a harness is also installed there, under the same name, from another marketplace: the agent loads both. One from Codex's `openai-curated-remote` isn't seen, as tack lists Codex's plugins without its remote catalog. |
-| `duplicate-plugin-skill` | warn | A plugin tack deploys to a harness carries a skill tack also links there: the agent loads it twice, as `<skill>` and as `<plugin>:<skill>` (DEC-27). |
+| `unmanaged-plugin` | info | A plugin installed in a harness at user scope from a marketplace other than tack's and not in `ignore_marketplaces`: installed by hand or by another manager, so nothing keeps it the same across agents and machines. Selecting it from its source does. In Antigravity, any plugin the record doesn't list. |
+| `duplicate-plugin` | warn | A plugin tack deploys to a harness is also installed there, under the same name, from another marketplace: the agent loads both. One from Codex's `openai-curated-remote` isn't seen, as tack lists Codex's plugins without its remote catalog. In Antigravity a name holds one plugin, so there it is a `conflict`, reported as `not-synced`. |
+| `duplicate-plugin-skill` | warn | A plugin tack deploys to a harness carries a skill tack also links there: the agent loads it twice, as `<skill>` and as `<plugin>:<skill>` (DEC-27). For Antigravity, a skill it reads from Codex's directory counts too. |
+| `shared-skill` | info | A skill selected for Codex and not for Antigravity, which [reads it anyway](#skills-antigravity-reads-from-codexs-directory). |
 | `bad-skill` | warn | `SKILL.md` missing, without frontmatter, without a `description`, or with a `name` that differs from its directory. |
 | `dirty-source` | info | A `path` source has uncommitted or unpushed skill edits. |
-| `instructions-split` | warn | The harnesses' user instruction files don't resolve to the same content: neither is an import of or symlink to the other, and their text differs. |
+| `instructions-split` | warn | The harnesses' user instruction files don't resolve to the same content: neither is an import of or symlink to the other, and their text differs. Reported once per harness that is out of step; one that reads several files is in step when any of them matches. |
 | `hook-one-harness` | info | A user-level hook registered for one harness only. Installer-owned hooks are common here, so this is informational. |
 | `unreadable-file` | error | A hook file (user or project), or a project's plugin settings file, that isn't valid JSON or TOML: the harness can't read it either. Reported once per file. |
 
@@ -996,18 +1067,21 @@ They count only user-scope installs, and read each source as it is now
 
 | Id | Sev. | Finding | Fix |
 |---|---|---|---|
-| `agents-md-missing` | error | `CLAUDE.md` has content but there is no `AGENTS.md`: Codex gets no instructions. | `agents-md` |
+| `agents-md-missing` | error | `CLAUDE.md` has content but there is no `AGENTS.md`: Codex and Antigravity get no instructions. | `agents-md` |
 | `claude-md-no-import` | warn | Both files exist but `CLAUDE.md` doesn't import `AGENTS.md`: two copies that will drift. | `agents-md` |
 | `instructions-untracked` | warn | One instruction file is committed and the other isn't. | — |
 | `local-md-suppresses-agents` | error | A `CLAUDE.local.md` exists beside an `AGENTS.md`, and neither it nor `CLAUDE.md` imports `AGENTS.md`, so Claude Code reads the personal file but not the repo's `AGENTS.md`. | `agents-md` |
-| `codex-skills-dir` | error | Skills under `.codex/skills`, which Codex doesn't read. | `skills-dir` |
-| `claude-only-skills` | error | Skills in `.claude/skills` that aren't in `.agents/skills` (or there is no `.agents/skills`): Codex can't see them. | `skills-dir` |
+| `codex-skills-dir` | error | Skills under `.codex/skills`, which no agent reads. | `skills-dir` |
+| `claude-only-skills` | error | Skills in `.claude/skills` that aren't in `.agents/skills` (or there is no `.agents/skills`): Codex and Antigravity can't see them. | `skills-dir` |
 | `codex-only-skills` | error | Skills in `.agents/skills` that aren't in `.claude/skills` (or there is no `.claude/skills`): Claude Code can't see them. | `skills-dir` |
 | `duplicate-skill-copies` | warn | Both `.claude/skills` and `.agents/skills` are real directories. | `skills-dir` |
-| `hook-one-harness` | warn | A hook in one harness's project hook file with no counterpart in the other's. | `hooks` |
+| `hook-one-harness` | warn | A hook in one harness's project hook file with no counterpart in the other's. For Antigravity it is info, with no fix (DEC-49). | `hooks` |
 | `hook-mismatch` | warn | Counterpart hooks exist but differ (event, matcher, or command). | `hooks` |
 | `hook-hardcoded-home` | info | A hook command contains an absolute home path; it breaks on another machine or clone. | — |
 | `plugin-one-harness` | warn | The project turns a plugin on or off for one harness, and the other's project settings set it differently or not at all (DEC-26). | — |
+
+| `gemini-md-only` | error | `GEMINI.md` has content but there is no `AGENTS.md` or `CLAUDE.md`: Claude Code and Codex get no instructions (DEC-50). | `agents-md` |
+| `gemini-md-split` | warn | `GEMINI.md` says something the `AGENTS.md` or `CLAUDE.md` beside it doesn't, so only Antigravity gets it. A `GEMINI.md` that is a link to `AGENTS.md`, or only includes it, is fine (DEC-50). | — |
 
 tack covers two sets of projects, each repository once: the one the current
 directory is in, whether or not any roots are set (DEC-38), and every git
@@ -1040,11 +1114,21 @@ check, their event is the same. Matchers compare as sets of `|`-separated
 alternatives, merged across entries, and hooks compare as the `hooks`
 fix would write them.
 
+Antigravity's hooks are compared only by whether one runs the same script
+(DEC-49). Its events, tool names and payload differ from the other agents', so
+a counterpart there is never a `hook-mismatch`. A hook Antigravity lacks, or
+that only Antigravity has, is a `hook-one-harness` of its own at info severity,
+so it never makes a project need attention, and `message` says that the script
+has to be made to work there. Both are reported only where Antigravity is
+[installed](#installed-agents). Every other per-project check is the same on
+every machine, whichever agents it has.
+
 **Plugins.** A project's committed settings can turn a plugin on or off for
 everyone who works in it: Claude Code's `enabledPlugins` in
 `.claude/settings.json`, and `enabled` in each `[plugins."<name>@<marketplace>"]`
 table of Codex's `.codex/config.toml`. `plugin-one-harness` compares these two
-files, whatever `project_hooks` says, and no other:
+files, whatever `project_hooks` says, and no other (Antigravity has no such
+project setting):
 `.claude/settings.local.json` is one machine's. A plugin matches by its name
 alone, the key up to its first `@`, and its setting is on, off or unset; a
 difference is one finding, with no fix (DEC-26). While either file is
@@ -1095,6 +1179,10 @@ an import of it.
 - With both, it puts `@AGENTS.md` at the top of `CLAUDE.md` and removes each
   paragraph of `CLAUDE.md` that `AGENTS.md` has word for word. What is left is
   for Claude Code only. `AGENTS.md` isn't touched.
+- With only a `GEMINI.md`, it moves that to `AGENTS.md` and writes `CLAUDE.md`
+  as `@AGENTS.md`. A `GEMINI.md` beside either of the others is left alone:
+  what it says is for you to merge, or, when it is meant for Antigravity only,
+  to move into `.agents/rules/`, which only Antigravity reads (DEC-50).
 - With only a `CLAUDE.local.md` beside `AGENTS.md`, it writes `CLAUDE.md` as
   `@AGENTS.md`. An `@AGENTS.md` line in `CLAUDE.local.md`, now redundant, goes.
 
@@ -1106,9 +1194,11 @@ directories is a link to somewhere else, it changes nothing and lists what to
 reconcile by hand.
 
 **`hooks`** registers each project hook one harness has and another lacks in
-the other's hook file, with the same event and matcher. When both have a hook
-but the two differ (`hook-mismatch`), `--from HARNESS` says whose version
-replaces the other's; without it the fix lists them and changes nothing.
+the other's hook file, with the same event and matcher. It neither writes nor
+copies from Antigravity's, and `--from antigravity` is a usage error (DEC-49).
+When both have a hook but the two differ (`hook-mismatch`), `--from HARNESS`
+says whose version replaces the other's; without it the fix lists them and
+changes nothing.
 
 - tack writes only JSON hook files (`.claude/settings.json`,
   `.codex/hooks.json`). A registration it would have to change in
@@ -1122,9 +1212,11 @@ replaces the other's; without it the fix lists them and changes nothing.
   when a hook that sees edits reads the tool payload, because the harnesses'
   edit payloads differ.
 
-The durable pattern for a hook both agents run: keep the logic in a committed
+The durable pattern for a hook every agent runs: keep the logic in a committed
 script that does not depend on the tool payload, and register an identical
-one-line command for each harness.
+one-line command for each harness. For Antigravity the script also has to give
+its answer as Antigravity reads it: there, one that only exits with an error
+blocks nothing.
 
 ## The TUI
 
@@ -1534,6 +1626,58 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   the agents' own but `builtin`'s, the only ones `tools/agent_facts.py` can
   check.
 
+Antigravity, verified 2026-12-29 against its CLI, `agy` 1.6.4: the plugin
+facts in a scratch `HOME`, the rest from its documentation and changelog, as
+loading skills, rules or hooks needs a signed-in session. The Antigravity app
+and IDE share `~/.gemini/config`.
+
+- **Skills** load from `.agents/skills` in every directory from the working
+  directory up to the repository root, `~/.gemini/config/skills`, and, since
+  1.5.16, `~/.agents/skills`. On a name clash the first of these wins, and one
+  skill loads. The CLI also reads `~/.gemini/antigravity-cli/skills` and
+  `~/.gemini/skills`, which win over all of them. Symlinked skill directories
+  are followed. A plugin's skills are named `<plugin>:<skill>`.
+- **Instructions** load from `AGENTS.md` and `GEMINI.md` in the working
+  directory and each one above it up to the repository root, and in their
+  `.agents/`; from `.agents/rules/*.md`, which need frontmatter; and, for every
+  project, from `AGENTS.md` and `GEMINI.md` in `~/.gemini` and
+  `~/.gemini/config`. All of them load, a file reached twice only once.
+  `CLAUDE.md` is never read. `@[label](path)` includes a file, in a project only
+  one inside it; `@path` is only a reference. A file is cut at 24,000 bytes.
+- **Hooks** load from `~/.gemini/config/hooks.json`, `.agents/hooks.json` and
+  each plugin's `hooks.json`. The file is an object of named hooks, each with an
+  optional `enabled` and its events: `PreToolUse` and `PostToolUse` hold
+  `{matcher, hooks}` groups, and `SessionStart`, `PreInvocation`,
+  `PostInvocation` and `Stop` hold the handlers directly. Tools have names of
+  their own (`run_command` for `Bash`). A command runs in the directory of its
+  `hooks.json` and gets the tool call as `toolCall.name` and `toolCall.args`.
+  It blocks a call only by printing `{"decision": "deny"}` and exiting `0`; one
+  that exits with an error, as a Claude Code or Codex hook may to block, is
+  logged and the call goes ahead.
+- **Plugins** are managed by `agy plugin` (`install`, `uninstall`, `list`,
+  `enable`, `disable`, `validate`, `import`). It knows only Google's own two
+  marketplaces, with no command to add one. `install <directory>` copies a
+  plugin with a `plugin.json` or a `.claude-plugin/plugin.json` into
+  `~/.gemini/config/plugins/<name>/`, by the manifest's `name`, else the
+  directory's; it turns a Claude Code plugin's `commands/` into skills named
+  `<plugin>-cmd-<command>` and converts its hooks. Installing again, or over a
+  plugin of that name from anywhere else, replaces it whole without asking, and
+  leaves it turned off if it was. A directory with only
+  `.codex-plugin/plugin.json`, or no manifest, is refused. A plugin whose MCP
+  servers have variables to fill in starts turned off. Whether a plugin is on is
+  kept in `~/.gemini/config/config.json`, by its name.
+- **`agy plugin list --json`** prints an array, one object per plugin with
+  `name`, `enabled`, `version` when it has one, `source` (`claude-code` or
+  `antigravity`, the kind of manifest, not where it came from), `path`, and the
+  names of its components. It leaves out built-in plugins and a project's
+  (`.agents/plugins`), whatever directory it runs in. It took 0.4 seconds, and
+  creates `~/.gemini/config` when it isn't there.
+- **`install` and `uninstall`** take no `--json`. They exit `0` and print
+  progress on stdout, or exit `1` with `Error: <message>` on stderr, as
+  `uninstall` of a plugin that isn't installed does. `list` behaves the same
+  with stdin closed and with no controlling terminal. None of the three, given
+  a directory or a name, needs a sign-in.
+
 ## Implementation
 
 - Python ≥ 3.11 (`tomllib`), packaged with uv and hatchling. Distribution name
@@ -1544,11 +1688,11 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   [Writing the manifest](#writing-the-manifest)), and git through
   `subprocess`.
 - The TUI and the CLI call the same functions.
-- Nothing in the test suite touches the real home directory, and no test runs
-  a real agent: stand-in `claude` and `codex` executables, first on `PATH`,
-  behave as [Harness facts](#harness-facts-tack-relies-on) describes, and any
-  real ones further along it are hidden. Nor does any reach the network or run
-  a real installer.
+- Nothing in the test suite touches the real home directory, and no test runs a
+  real agent: stand-in `claude`, `codex` and `agy` executables, first on
+  `PATH`, behave as [Harness facts](#harness-facts-tack-relies-on) describes,
+  and any real ones further along it are hidden. Nor does any reach the network
+  or run a real installer.
 
 ## Open questions
 
@@ -1557,16 +1701,18 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   have to go through `claude mcp add/remove` rather than edit files; Codex
   keeps them in `config.toml`. Worth doing only with a way to express one
   server for both. A plugin carrying a `.mcp.json` is one such
-  way: deploying it gives both agents the server.
-- **Plugins one agent can't fully load.** Each agent loads only the parts of
-  a plugin it supports (Codex's documentation lists skills, MCP servers,
-  apps and hooks; Claude Code's adds commands, agents, LSP servers and more,
-  and no apps). Should `doctor` warn when a plugin deployed to both has parts one of
-  them ignores, as the skills question below asks for tools?
+  way: deploying it gives each agent the server.
+- **Plugins one agent can't fully load.** Each agent loads only the parts of a
+  plugin it supports (Codex's documentation lists skills, MCP servers, apps
+  and hooks; Claude Code's adds commands, agents, LSP servers and more, and no
+  apps; Antigravity loads skills, agents, rules, hooks and MCP servers, and
+  turns commands into skills). Should `doctor` warn when a plugin has parts an
+  agent it is deployed to ignores, as the skills question below asks for
+  tools?
 - **Harness-specific skills.** Some skills assume one agent's tools (e.g. a
   structured question tool). Per-skill `harnesses` covers deployment; should
-  `bad-skill` also warn when a skill deployed to both names a tool only one
-  has?
+  `bad-skill` also warn when a skill deployed to several agents names a tool
+  only one has?
 - **Renaming on collision.** Deselecting is the only remedy for now. Renaming
   a link would disagree with the skill's frontmatter `name`.
 - **Global hook parity.** Installer-owned hooks make `hook-one-harness`

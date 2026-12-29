@@ -49,7 +49,13 @@ files directly breaks principle 5: both agents rewrite them. The cost is the
 `@tack` suffix, and a second copy when the same plugin is also installed from
 upstream, which `doctor` reports (`duplicate-plugin`).
 
-*Where:* design.md, *Plugins* (*Deploying*, *Plugin ownership*).
+Changed 2026-12-29: Antigravity gets each plugin installed from its copy in
+tack's marketplace, by directory, because its CLI can't register a marketplace.
+Its plugins have no `@tack` suffix, so there only the ownership record says
+which are tack's.
+
+*Where:* design.md, *Plugins* (*Deploying*, *Plugins in Antigravity*, *Plugin
+ownership*).
 
 ## DEC-2: Plugins are copied into tack's marketplace, not linked (2026-10)
 
@@ -132,12 +138,14 @@ own; `ignore_marketplaces` quiets those) and `duplicate-plugin` (warn).
 
 ## DEC-8: Only the built-in harnesses take plugins (2026-10)
 
-tack deploys plugins only to `claude-code` and `codex`, running `claude` and
-`codex` from `PATH`. A harness defined in the manifest is a set of paths, and
-plugins are installed by commands whose behavior tack has to know, so there is
-no field to give one a plugin CLI. Overriding a built-in harness's paths
-doesn't change where its CLI keeps plugins. A plugin's `harnesses` naming any
-other harness is a configuration error.
+tack deploys plugins only to `claude-code`, `codex` and `antigravity`, running
+`claude`, `codex` and `agy` from `PATH`. A harness defined in the manifest is
+a set of paths, and plugins are installed by commands whose behavior tack has
+to know, so there is no field to give one a plugin CLI. Overriding a built-in
+harness's paths doesn't change where its CLI keeps plugins. A plugin's
+`harnesses` naming any other harness is a configuration error.
+
+Changed 2026-12-29: `antigravity` added, because it became a built-in harness.
 
 *Where:* design.md, *Harness fields*, *Plugins* (*Selecting plugins*).
 
@@ -148,7 +156,7 @@ Retired 2026-12: an implementation detail; the code and its tests record it.
 ## DEC-10: A source that selects plugins must target a harness that takes them (2026-10)
 
 A source that selects plugins (`plugins = "*"` or a non-empty list) whose
-`harnesses` name neither `claude-code` nor `codex` is a configuration error,
+`harnesses` name no built-in harness is a configuration error,
 as a plugin's own `harnesses` naming another harness already is (DEC-8). The
 alternative was to plan such plugins for no harness and say nothing: the
 manifest would ask for plugins that `sync` never installs and `status` never
@@ -656,3 +664,73 @@ never touch the manifest, but each machine would keep a theme of its own.
 Added 2026-12-27 (#178).
 
 *Where:* design.md, *TUI fields*, *The TUI*.
+
+## DEC-47: Everything goes to the agents that are installed (2026-12)
+
+A source, skill or plugin with no `harnesses` goes to every built-in agent that
+is installed: its CLI is on `PATH`, or its own folder exists. An agent that
+isn't is passed over, with nothing created and nothing reported. Naming an agent
+in `harnesses` requires it, so a list of every agent and no list are two
+settings. Until now no list meant every agent tack knows, which a third one
+would have turned into a problem at every `sync` for each user without it.
+
+The alternatives: a manifest line that turns Antigravity on, so an upgrade
+changes nothing by itself, but interchangeable agents would then have to be
+asked for, and the line would report Antigravity missing on every machine
+without it; and deploying to it always, as to the other two.
+
+The costs: after an upgrade the next `sync` fills Antigravity where it is
+installed, and an agent's folder left behind after removing it still counts.
+
+Added 2026-12-29.
+
+*Where:* design.md, *Installed agents*, *Source fields*, *Settings*.
+
+## DEC-48: Antigravity's skills are linked into its own directory (2026-12)
+
+Antigravity reads `~/.agents/skills`, Codex's directory, besides its own
+`~/.gemini/config/skills`. tack links into its own, so its skills don't depend
+on Codex and one can go to Antigravity alone.
+
+The alternative was sharing Codex's directory: no second set of links, but the
+two agents could never have different skills. What it costs is that a skill
+limited to Codex is still visible to Antigravity, which tack can't prevent; so
+`status` and `doctor` say so.
+
+Added 2026-12-29.
+
+*Where:* design.md, *Skills Antigravity reads from Codex's directory*,
+*`doctor` checks* (*Global*).
+
+## DEC-49: Antigravity's hooks are reported, not copied (2026-12)
+
+`doctor` notes, as information, each hook that Antigravity lacks or that only it
+has, and `tack fix` never writes Antigravity's hook file. Its tool names,
+payload and way of answering are its own: a Claude Code or Codex script that
+blocks a command by exiting with an error doesn't block it in Antigravity, where
+the command runs. A copied registration would look like protection and give
+none. The note doesn't count as needing attention, since most projects' scripts
+would have to change first.
+
+The alternatives: copying the hooks with their tool names translated and a
+warning, which leaves the scripts broken; and saying nothing, which hides that a
+hook doesn't run.
+
+Added 2026-12-29.
+
+*Where:* design.md, *`doctor` checks* (*Per project*), *Fixing a project*.
+
+## DEC-50: A project's `GEMINI.md` is reported, and moved when it is alone (2026-12)
+
+Antigravity reads a project's `GEMINI.md` beside `AGENTS.md`; the other agents
+don't. With no other instructions file, it is an error and `tack fix` moves it
+to `AGENTS.md`, as it does a lone `CLAUDE.md`. Beside another, `doctor` warns
+that the other agents miss what it says and the user merges it, because tack
+can't tell which text should win. Instructions meant for Antigravity alone have
+a place that raises nothing: `.agents/rules/`.
+
+The alternatives: only reporting it, and leaving `GEMINI.md` out of tack.
+
+Added 2026-12-29.
+
+*Where:* design.md, *`doctor` checks* (*Per project*), *Fixing a project*.
