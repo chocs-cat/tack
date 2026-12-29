@@ -177,7 +177,7 @@ def test_cancelled_and_failed_upgrades(
     home: Path, machine: Machine, uv: layouts.Layout, looks: list[bool], terminal: None
 ) -> None:
     skill(home / "mine/skills", "a")
-    load(home, MINE)
+    load(home, MINE + 'harnesses = ["codex"]\n')  # this machine has no agent
     machine.installer(machine.top / "path/uv", code=3)
 
     async def scenario(app: TackApp, pilot: Pilot[None]) -> None:

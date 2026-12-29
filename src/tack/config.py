@@ -64,6 +64,9 @@ BUILTIN_HARNESSES: dict[str, dict[str, Any]] = {
 # (DEC-8). `agents.CLIS` names the CLI of each.
 PLUGIN_HARNESSES = tuple(BUILTIN_HARNESSES)
 PLUGIN_CLIS = {"claude-code": "claude", "codex": "codex"}
+# Each built-in harness's own folder, which counts as its being installed
+# (design.md *Installed agents*).
+HARNESS_FOLDERS = {"claude-code": "~/.claude", "codex": "~/.codex"}
 # The plugin tack's package carries (design.md *tack's own plugin*, DEC-34).
 SHIPPED_PLUGIN = "tack"
 THEMES = ("dark", "light")  # the TUI's (DEC-45)
@@ -194,7 +197,7 @@ class Source:
     subdir: str = "skills"
     skills: tuple[SkillSpec, ...] | None = None  # None: every skill ("*")
     plugins: tuple[SkillSpec, ...] | None = ()  # None: every plugin ("*"); (): none (DEC-3)
-    harnesses: tuple[str, ...] | None = None  # None: every harness
+    harnesses: tuple[str, ...] | None = None  # None: every installed one (DEC-47)
     autocommit: bool = False
     autopush: bool = False
     shipped: bool = False  # tack's own plugin, in place of `path` and `git` (DEC-34)

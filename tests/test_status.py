@@ -16,6 +16,7 @@ from tack.deploy import Install
 from tests.helpers import (
     configure,
     elsewhere,
+    folder_only,
     git,
     link,
     load,
@@ -200,7 +201,7 @@ def _collision(home: Path, standins: Standins) -> Config:
 
 
 def _no_cli(home: Path, standins: Standins) -> Config:
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
     return one(home)
 
 
@@ -229,7 +230,7 @@ def _disabled_and_stale(home: Path, standins: Standins) -> Config:
 
 
 def _collision_without_cli(home: Path, standins: Standins) -> Config:
-    standins.remove("claude")
+    folder_only(home, standins, "claude")
     return colliding(home)
 
 

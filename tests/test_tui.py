@@ -1206,3 +1206,27 @@ def test_the_sources_tab_shows_the_shipped_source(home: Path) -> None:
         assert not isinstance(app.screen, ActionScreen)
 
     drive(scenario)
+
+
+def test_no_column_for_an_agent_this_machine_lacks(home: Path, standins: Standins) -> None:
+    """Nor a problem; naming it for one skill brings its column."""
+    for name in ("a", "b"):
+        skill(home / "mine" / "skills", name)
+    standins.remove("codex")
+    source = '[[source]]\nname = "mine"\npath = "~/mine"\n'
+
+    def columns(cfg: config.Config) -> list[str]:
+        sync.sync(cfg)
+        found: list[str] = []
+
+        async def scenario(app: TackApp, pilot: Pilot[None]) -> None:
+            assert app.audit is not None
+            assert app.audit.findings == []
+            found.extend(str(c.value) for c in app.query_one("#skills-table", DataTable).columns)
+
+        drive(scenario)
+        return found
+
+    assert columns(load(home, source)) == ["name", "claude-code"]
+    named = 'skills = [{ name = "a", harnesses = ["codex"] }, "b"]\n'
+    assert columns(load(home, source + named)) == ["name", "claude-code", "codex"]

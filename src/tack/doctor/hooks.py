@@ -28,6 +28,7 @@ from typing import Any
 from tack.config import Config
 from tack.doctor.commands import command, explain, shown
 from tack.doctor.findings import Finding
+from tack.installed import installed_harnesses
 
 
 class HookFileError(Exception):
@@ -169,7 +170,8 @@ def _read_all(
 
 
 def check_global(cfg: Config) -> Iterator[Finding]:
-    files = {h.name: list(h.hooks) for h in cfg.harnesses.values()}
+    here = installed_harnesses(cfg)
+    files = {h: list(cfg.harnesses[h].hooks) for h in here}
     hooks, errors = _read_all(files, None)
     yield from errors
     index: dict[tuple[str, str], dict[str, list[Hook]]] = defaultdict(lambda: defaultdict(list))
@@ -177,7 +179,7 @@ def check_global(cfg: Config) -> Iterator[Finding]:
         for hook in hs:
             index[hook.event, hook.signature][name].append(hook)
     for by_harness in index.values():
-        lacking = [n for n in cfg.harnesses if n not in by_harness]
+        lacking = [n for n in here if n not in by_harness]
         if not lacking:
             continue
         have = next(iter(by_harness))

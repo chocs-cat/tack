@@ -64,6 +64,7 @@ from tack import (
 from tack.config import Config, ConfigError
 from tack.doctor.findings import SEVERITIES, Finding
 from tack.doctor.projects import uncovered
+from tack.installed import seen_harnesses
 from tack.sync import Result
 from tack.text import plural, tilde
 from tack.tui import keys, offers, projects, render
@@ -207,6 +208,7 @@ class TackApp(LookApp[None]):
         self.cfg: Config | None = None
         self.readable = True  # whether the manifest loads, as far as tack knows
         self.status: status.Status | None = None
+        self.harnesses: tuple[str, ...] = ()  # a column each, as of `status`
         self.abouts: dict[tuple[str, str], render.PluginAbout] = {}  # by source and plugin
         self.audit: doctor.Report | None = None  # the global one
         self.projects: doctor.Projects | None = None
@@ -568,6 +570,7 @@ class TackApp(LookApp[None]):
             return
         audit.findings.sort(key=lambda f: SEVERITIES.index(f.severity))
         self.status, self.audit, self.abouts = st, audit, abouts
+        self.harnesses = seen_harnesses(cfg)
         with contextlib.suppress(NoMatches):  # the app quit while this was loading
             self._fill_skills()
             self._fill_sources()
@@ -709,14 +712,11 @@ class TackApp(LookApp[None]):
             table.move_cursor(row=keys.index(keep))
         self._show_detail(tab)
 
-    def _harnesses(self) -> list[str]:
-        return list(self.cfg.harnesses) if self.cfg is not None else []
-
     def _columns(self) -> list[str]:
         """Grouped, a plugin's name is marked and its source is the row above,
         so neither needs a column."""
         about = [] if self.view.grouped else ["kind", "source"]
-        return ["name", *about, *self._harnesses()]
+        return ["name", *about, *self.harnesses]
 
     def _fill_skills(self, keep: str | None = None) -> None:
         """Fill the skills and plugins table: grouped, a row per source (in
@@ -762,7 +762,7 @@ class TackApp(LookApp[None]):
             cells: list[Any] = [Text.assemble(f"  {k.name}", (mark, "dim"))]
         else:
             cells = [k.name, kind, k.source]
-        for h in self._harnesses():
+        for h in self.harnesses:
             state = k.harnesses.get(h)
             cells.append(render.marked(render.STATE_STATUS[state], state) if state else "-")
         return cells
@@ -775,7 +775,7 @@ class TackApp(LookApp[None]):
         kinds = Counter(_kind(k) for k in group)
         count = ", ".join(plural(kinds[kind], kind) for kind in ("skill", "plugin") if kinds[kind])
         cells: list[Any] = [Text.assemble(f"{arrow} ", (name, "bold"), f" ({count or 'none'})")]
-        for h in self._harnesses():
+        for h in self.harnesses:
             states = Counter(
                 st for k in group if (st := k.harnesses.get(h)) is not None and st not in _FINE
             )

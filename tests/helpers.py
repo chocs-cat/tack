@@ -15,6 +15,7 @@ from typing import Any
 from tack import config
 from tack.config import Config
 from tack.doctor.findings import Finding
+from tests.standin import Standins
 
 
 def write(path: Path, text: str = "") -> Path:
@@ -104,6 +105,12 @@ def tree(root: Path) -> dict[str, str]:
         else:
             out[rel] = "/"
     return out
+
+
+def folder_only(home: Path, standins: Standins, cli: str) -> None:
+    """An agent that is installed by its folder alone: its CLI isn't on PATH."""
+    write(home / f".{cli}" / "history.jsonl")
+    standins.remove(cli)
 
 
 def market(root: Path, *entries: Any, **doc: Any) -> Path:

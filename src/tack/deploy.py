@@ -2,7 +2,8 @@
 
 A deployment is a symlink `<harness skills_dir>/<skill> -> <skill directory>`.
 The plan is what every harness should hold; `sync` makes it so and `doctor`
-compares against it.
+compares against it. What names no harness goes to the installed ones; in one
+that is passed over, the plan only says which links to leave (DEC-47).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Literal
 
 from tack import sources
 from tack.config import Config, ConfigError, Paths, Source, write_atomic
+from tack.installed import installed_harnesses
 
 RECORD = "state.json"
 RECORD_VERSION = 1
@@ -24,12 +26,14 @@ RECORD_VERSION = 1
 
 @dataclass(frozen=True)
 class Selected:
-    """One skill a source deploys, and to which harnesses."""
+    """One skill a source deploys, and to which harnesses: none, where it
+    names none and no agent is installed."""
 
     source: Source
     name: str
     path: Path  # the skill directory the links point to
     harnesses: tuple[str, ...]
+    passed_over: tuple[str, ...] = ()  # those it would go to if they were installed
 
 
 @dataclass
@@ -48,26 +52,50 @@ class Plan:
     links: dict[str, dict[str, Selected]]
     # skill -> (harnesses, sources) where two or more sources select it
     collisions: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
+    passed_over: tuple[str, ...] = ()  # the harnesses that aren't installed
+
+    def passes_over(self, harness: str, name: str) -> bool:
+        """Whether a skill is selected but passes this harness over, as it isn't
+        installed: a link tack made there earlier stays as it is."""
+        return any(
+            sel.name == name and harness in sel.passed_over
+            for state in self.sources
+            for sel in state.selected
+        )
+
+    def unknown(self, harness: str, target: Path) -> bool:
+        """Whether a link there goes into a source that takes every skill, passes
+        this harness over and isn't there: nothing says it is deselected."""
+        return harness in self.passed_over and any(
+            not state.present
+            and state.source.skills is None
+            and state.source.harnesses is None
+            and within(target, state.root)
+            for state in self.sources
+        )
 
 
 def plan(cfg: Config) -> Plan:
     states: list[SourceState] = []
+    here = installed_harnesses(cfg)
+    absent = tuple(h for h in cfg.harnesses if h not in here)
     for src in cfg.sources:
         offered = sources.offered(src, cfg.paths)
         skills_dir = sources.skills_dir(src, cfg.paths)
-        default = src.harnesses or tuple(cfg.harnesses)
+        default, passed = (src.harnesses, ()) if src.harnesses else (here, absent)
         selected: list[Selected] = []
         missing: list[str] = []
         if src.skills is None:
             for name, path in (offered or {}).items():
-                selected.append(Selected(src, name, path, default))
+                selected.append(Selected(src, name, path, default, passed))
         else:
             for spec in src.skills:
                 if offered is not None and spec.name not in offered:
                     missing.append(spec.name)
                     continue
                 path = offered[spec.name] if offered is not None else skills_dir / spec.name
-                selected.append(Selected(src, spec.name, path, spec.harnesses or default))
+                goes = (spec.harnesses, ()) if spec.harnesses else (default, passed)
+                selected.append(Selected(src, spec.name, path, *goes))
         states.append(
             SourceState(
                 src,
@@ -94,7 +122,7 @@ def plan(cfg: Config) -> Plan:
             hs, srcs = collisions.setdefault(name, ([], []))
             hs.append(h)
             srcs.extend(s.source.name for s in sels if s.source.name not in srcs)
-    return Plan(states, links, collisions)
+    return Plan(states, links, collisions, absent)
 
 
 def link_target(link: Path) -> Path:

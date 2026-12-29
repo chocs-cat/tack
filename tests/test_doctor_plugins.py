@@ -20,7 +20,18 @@ from tack.config import Config
 from tack.doctor import plugins as doctor_plugins
 from tack.doctor.findings import Finding
 from tack.tui import render
-from tests.helpers import configure, elsewhere, git, link, load, market, repo, skill, write
+from tests.helpers import (
+    configure,
+    elsewhere,
+    folder_only,
+    git,
+    link,
+    load,
+    market,
+    repo,
+    skill,
+    write,
+)
 from tests.standin import Standins
 from tests.test_status import BOTH, FIXTURES, NPM, WHEN, one, plugin_source, run_sync
 
@@ -284,7 +295,7 @@ def _list_fails_where_marketplace(home: Path, standins: Standins) -> Config:
 def _no_cli_undeployable(home: Path, standins: Standins) -> Config:
     """Codex's CLI is gone, and only a plugin tack can't deploy targets it."""
     plugin_source(home, "one", entries=({"name": "x", "source": NPM},))
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
     return configure(home, "one", one=["x"])
 
 
@@ -441,7 +452,7 @@ def test_a_harness_finding_leaves_out_an_unreadable_plugin(home: Path, standins:
     plugin_source(home, "one", "a", "b")
     cfg = configure(home, "one", one=["a", "b"])
     shutil.rmtree(home / "one" / "plugins" / "a")
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
 
     assert [(f.path, f.harness, f.message) for f in check(cfg)] == [
         (
@@ -762,7 +773,7 @@ def test_a_removed_cli_runs_nothing_and_says_nothing(home: Path, standins: Stand
 def test_a_removed_cli_a_plugin_targets_is_one_finding(home: Path, standins: Standins) -> None:
     plugin_source(home, "one", "a", "b")
     cfg = configure(home, "one", one=["a", "b"])
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
 
     found = [(f.harness, f.message) for f in check(cfg) if f.harness == "codex"]
     assert found == [
@@ -779,7 +790,7 @@ def test_a_removed_cli_only_a_plugin_tack_cant_deploy_targets(
     is reported once, for its source, and the harness's finding names none."""
     plugin_source(home, "one", entries=({"name": "x", "source": NPM},))
     cfg = configure(home, "one", one=["x"])
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
 
     assert [(f.path, f.harness) for f in check(cfg)] == [
         (home / "one" / ".claude-plugin" / "marketplace.json", None),
@@ -1246,7 +1257,7 @@ def test_projects_only_reads_no_plugin_skills(home: Path, standins: Standins) ->
 def test_a_removed_cli_still_has_the_finding(home: Path, standins: Standins) -> None:
     _whole(home)
     cfg = configure(home, "cf", cf=["cf"])
-    standins.remove("codex")
+    folder_only(home, standins, "codex")
 
     found = check(cfg)
     assert [f.harness for f in twice(found)] == ["claude-code", "codex"]

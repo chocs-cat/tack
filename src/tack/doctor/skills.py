@@ -14,6 +14,7 @@ from tack.config import Config, Harness, Source
 from tack.deploy import Plan, Record, Selected, State
 from tack.doctor.commands import Remedies, explain, shown
 from tack.doctor.findings import Command, Finding
+from tack.installed import seen_harnesses
 from tack.text import tilde
 
 
@@ -80,6 +81,7 @@ def _corrected(src: Source) -> str:
 
 
 def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) -> Iterator[Finding]:
+    visible = seen_harnesses(cfg)
     for h in cfg.harnesses.values():
         want = plan.links[h.name]
         collided = {n for n, (hs, _) in plan.collisions.items() if h.name in hs}
@@ -89,7 +91,10 @@ def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) ->
             entries = []
         names = [e.name for e in entries if not h.ignores(e.name)]
         for name in names:
-            entry = _Entry(cfg, h, h.skills_dir / name, want.get(name), name in collided)
+            path = h.skills_dir / name
+            if name not in want and _left(cfg, plan, h, path, record, seen=h.name in visible):
+                continue
+            entry = _Entry(cfg, h, path, want.get(name), name in collided)
             if found := entry.finding(record, remedies):
                 yield found
         for name in sorted(set(want) - set(names)):
@@ -115,6 +120,18 @@ def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) ->
                 command=command,
                 about=((sel.source.name, name),),
             )
+
+
+def _left(cfg: Config, plan: Plan, h: Harness, path: Path, record: Record, *, seen: bool) -> bool:
+    """Whether an entry the manifest doesn't want there is none of the user's
+    concern, in a harness that isn't installed: a link tack leaves until its
+    skill is deselected, or, where the manifest doesn't name the harness
+    either, something tack doesn't own."""
+    if plan.passes_over(h.name, path.name):
+        return True
+    if deploy.state(path, None, cfg, record) != "owned":
+        return not seen
+    return plan.unknown(h.name, deploy.link_target(path))
 
 
 def _deploys(sel: Selected, remedies: Remedies) -> tuple[Command | None, str]:
