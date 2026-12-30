@@ -305,6 +305,11 @@ def state(entry: Path, sel: Selected | None, cfg: Config, record: Record) -> Sta
     return "stale" if owned else "conflict"
 
 
+def reads_codexs(cfg: Config) -> bool:
+    """Whether Codex's skills directory is the one Antigravity reads too."""
+    return same_path(cfg.harnesses["codex"].skills_dir, expand(ANTIGRAVITY_ALSO_READS))
+
+
 def shared(sel: Selected, cfg: Config, plan: Plan, record: Record) -> bool:
     """Whether Antigravity, installed here, sees a skill selected for Codex and
     not for it: Codex's link is there, in the directory both read, and nothing
@@ -317,7 +322,7 @@ def shared(sel: Selected, cfg: Config, plan: Plan, record: Record) -> bool:
     codex, own = (cfg.harnesses[h].skills_dir for h in ("codex", ANTIGRAVITY))
     entry = codex / sel.name
     return (
-        same_path(codex, expand(ANTIGRAVITY_ALSO_READS))
+        reads_codexs(cfg)
         and entry.is_dir()
         and state(entry, sel, cfg, record) == "ok"
         and not (own / sel.name).exists()

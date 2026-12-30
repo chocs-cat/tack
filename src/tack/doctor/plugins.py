@@ -21,7 +21,7 @@ import os
 import stat
 from collections.abc import Iterator, Mapping, Sequence
 
-from tack import agents, catalog, config, deploy, plugins, status
+from tack import agents, catalog, config, deploy, plugins, status, text
 from tack.config import Config, Harness
 from tack.doctor.commands import Remedies, explain
 from tack.doctor.findings import Finding
@@ -75,12 +75,17 @@ def check(
         and s.name not in unreadable
         and s.name not in blocked
     ]
-    links = deploy.plan(cfg).links
+    skills = deploy.plan(cfg)
+    misfits = plugins.misfits(plan)
     skills_of: dict[str, set[str]] = {}  # one reading serves every harness (DEC-27)
     for h, inv in inventories.items():
-        here = [(sel, cells[sel.name, sel.source.name][h]) for sel in stated if h in sel.harnesses]
+        its = [sel for sel in stated if h in sel.harnesses]
+        if h == config.ANTIGRAVITY:  # one that doesn't fit there is reported for that
+            yield from _misfits([sel for sel in its if sel.unfit])
+            its = [sel for sel in its if not sel.unfit]
+        here = [(sel, cells[sel.name, sel.source.name][h]) for sel in its]
         targeted = any(h in sel.harnesses for sel in selected)
-        twice = _carried(h, plan, links.get(h, {}), unreadable, skills_of)
+        twice = _carried(cfg, h, plan, skills, unreadable, skills_of)
         if isinstance(inv, agents.Outcome):
             # Where `sync` reports it (DEC-19): a missing CLI where a selected
             # plugin targets the harness, a failing `list` wherever it runs it.
@@ -106,7 +111,19 @@ def check(
                 )
         else:
             for sel, st in here:
-                if st in _STATES:
+                theirs = agents.in_the_way(h, inv, record, sel.name)
+                if theirs is not None:
+                    yield Finding(
+                        "not-synced",
+                        "warn",
+                        f"{plugins.in_the_way(sel.name, theirs.name)}, then run `tack sync`; or "
+                        f"limit the `harnesses` of plugin {sel.name!r} in the manifest",
+                        path=theirs.path,
+                        harness=h,
+                        area="plugins",
+                        about=_about([sel]),
+                    )
+                elif st in _STATES:
                     message = f"plugin {sel.name!r} from {sel.source.name!r} "
                     message += _STATES[st].format(h=h)
                     command, by_hand = None, ""
@@ -123,22 +140,44 @@ def check(
                         about=_about([sel]),
                     )
             if _involved(cfg, h, selected, record):
-                yield from _leftovers(h, inv, plan, record, kept, remedies)
+                stay = kept | set(misfits) if h == config.ANTIGRAVITY else kept
+                yield from _leftovers(h, inv, plan, record, stay, remedies)
         yield from _others(cfg.harnesses[h], inv, plan, record, foreign=foreign)
         yield from twice
 
 
+def _misfits(selected: Sequence[Selected]) -> Iterator[Finding]:
+    for sel in selected:
+        yield Finding(
+            "not-synced",
+            "warn",
+            f"plugin {sel.name!r} from {sel.source.name!r} {plugins.misfit(sel)}; limit its "
+            "`harnesses` in the manifest to the other agents, or take it out of the source's "
+            "plugins",
+            path=sel.directory,
+            harness=config.ANTIGRAVITY,
+            area="plugins",
+            about=_about([sel]),
+        )
+
+
 def _carried(
+    cfg: Config,
     h: str,
     plan: Plan,
-    links: Mapping[str, deploy.Selected],
+    skills: deploy.Plan,
     unreadable: Mapping[str, str],
     skills_of: dict[str, set[str]],
 ) -> Iterator[Finding]:
     """`duplicate-plugin-skill` for each plugin the manifest deploys to the
     harness whose files can be read, by name: the skills it carries that the
-    manifest also links there (DEC-27), at the plugin's directory. No
-    `tack fix` fix: the fix is a manifest edit."""
+    manifest also links there (DEC-27), or for Antigravity into Codex's
+    directory, which it reads too, at the plugin's directory. No `tack fix`
+    fix: the fix is a manifest edit."""
+    read = [h]
+    if h == config.ANTIGRAVITY and h not in skills.passed_over and deploy.reads_codexs(cfg):
+        read = ["codex", h]
+    links = {n: s for a in read for n, s in skills.links.get(a, {}).items()}
     for name, sel in sorted(plan.plugins.get(h, {}).items()):
         if sel.directory is None or name in unreadable:
             continue
@@ -150,12 +189,18 @@ def _carried(
         named = [f"{s!r} (from {links[s].source.name!r})" for s in both]
         listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
         one = len(both) == 1
+        into, there = h, "there"
+        given = [a for a in read if any(s in skills.links[a] for s in both)]
+        if given != [h]:
+            dirs = text.listed([tilde(cfg.harnesses[a].skills_dir) for a in given])
+            into, there = f"{dirs}, where {h} reads skills", f"to {text.listed(given)}"
         yield Finding(
             "duplicate-plugin-skill",
             "warn",
             f"plugin {name!r} from {sel.source.name!r} carries {'skill' if one else 'skills'} "
-            f"{listed}, which tack also links into {h}, so {h} loads {'it' if one else 'each'} "
-            f"twice; stop deploying {'it' if one else 'them'} there as a skill, or the plugin",
+            f"{listed}, which tack also links into {into}, so {h} loads {'it' if one else 'each'} "
+            f"twice; stop deploying {'it' if one else 'them'} {there} as a skill, or the plugin"
+            f"{'' if there == 'there' else f' to {h}'}",
             path=sel.directory,
             harness=h,
             area="plugins",
@@ -297,7 +342,7 @@ def _involved(cfg: Config, h: str, selected: Sequence[Selected], record: deploy.
     return (
         any(h in sel.harnesses for sel in selected)
         or bool(record.plugins.get(h))
-        or os.path.lexists(cfg.paths.marketplace_dir)
+        or (h in config.MARKETPLACE_HARNESSES and os.path.lexists(cfg.paths.marketplace_dir))
     )
 
 
@@ -310,8 +355,8 @@ def _leftovers(
     remedies: Remedies,
 ) -> Iterator[Finding]:
     """tack's plugins there that step 4 would uninstall. Claude Code lists
-    every install; Codex hides one whose catalog entry is gone, so there the
-    record's count too."""
+    every install, and so does Antigravity; Codex hides one whose catalog entry
+    is gone, so there the record's count too."""
     candidates = set(agents.tack_plugins(h, inv, record))
     if h == "codex":
         candidates.update(record.plugins.get(h, {}))
@@ -325,7 +370,8 @@ def _leftovers(
             "not-synced",
             "warn",
             explain(
-                f"{name}@{plugins.NAME} is installed in {h}, but the manifest doesn't deploy "
+                f"{name if h == config.ANTIGRAVITY else f'{name}@{plugins.NAME}'} is installed "
+                f"in {h}, but the manifest doesn't deploy "
                 f"{name!r} there",
                 by_hand,
             ),

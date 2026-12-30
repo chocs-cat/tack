@@ -948,8 +948,8 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   nothing to switch to yet, so tack leaves the source alone and says nothing.
   A source that also targets a harness that takes no plugins
   is left alone, since the switch would take the skills away there. So is one
-  that goes to Antigravity where only its folder is there: its app and IDE read
-  the linked skills, and without `agy` nothing can install the plugin. And so is
+  that goes to Antigravity, by its folder or by name, where `agy` isn't on `PATH`:
+  its app and IDE read the linked skills, and nothing can install the plugin. And so is
   one in a manifest that already has the shipped source: `doctor` reports the
   skills deployed twice, and `tack remove` drops the old source. `offer`
   doesn't matter here.
