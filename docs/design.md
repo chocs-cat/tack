@@ -1083,7 +1083,7 @@ They count only user-scope installs, and read each source as it is now
 
 | Id | Sev. | Finding | Fix |
 |---|---|---|---|
-| `agents-md-missing` | error | `CLAUDE.md` has content but there is no `AGENTS.md`: Codex and Antigravity get no instructions. | `agents-md` |
+| `agents-md-missing` | error | `CLAUDE.md` has content but there is no `AGENTS.md`: Codex gets no instructions, and neither does Antigravity unless a `GEMINI.md` gives it some. | `agents-md` |
 | `claude-md-no-import` | warn | Both files exist but `CLAUDE.md` doesn't import `AGENTS.md`: two copies that will drift. | `agents-md` |
 | `instructions-untracked` | warn | One instruction file is committed and the other isn't. | — |
 | `local-md-suppresses-agents` | error | A `CLAUDE.local.md` exists beside an `AGENTS.md`, and neither it nor `CLAUDE.md` imports `AGENTS.md`, so Claude Code reads the personal file but not the repo's `AGENTS.md`. | `agents-md` |
@@ -1096,7 +1096,7 @@ They count only user-scope installs, and read each source as it is now
 | `hook-hardcoded-home` | info | A hook command contains an absolute home path; it breaks on another machine or clone. | — |
 | `plugin-one-harness` | warn | The project turns a plugin on or off for one harness, and the other's project settings set it differently or not at all (DEC-26). | — |
 | `gemini-md-only` | error | `GEMINI.md` has content but there is no `AGENTS.md` or `CLAUDE.md`: Claude Code and Codex get no instructions (DEC-50). | `agents-md` |
-| `gemini-md-split` | warn | `GEMINI.md` says something the `AGENTS.md` or `CLAUDE.md` beside it doesn't, so only Antigravity gets it. A `GEMINI.md` that is a link to `AGENTS.md`, or only includes it, is fine (DEC-50). | — |
+| `gemini-md-split` | warn | `GEMINI.md` says something the `AGENTS.md` or `CLAUDE.md` beside it doesn't, so only Antigravity gets it. A `GEMINI.md` that is a link to `AGENTS.md`, or only includes it, is fine, and so is one that only says `@AGENTS.md`: Antigravity doesn't follow that, but reads `AGENTS.md` anyway (DEC-50). | — |
 
 tack covers two sets of projects, each repository once: the one the current
 directory is in, whether or not any roots are set (DEC-38), and every git
@@ -1130,11 +1130,14 @@ alternatives, merged across entries, and hooks compare as the `hooks`
 fix would write them.
 
 Antigravity's hooks are compared only by whether one runs the same script
-(DEC-49). Its events, tool names and payload differ from the other agents', so
-a counterpart there is never a `hook-mismatch`. A hook Antigravity lacks, or
-that only Antigravity has, is a `hook-one-harness` of its own at info severity,
-so it never makes a project need attention, and `message` says that the script
-has to be made to work there. Both are reported only where Antigravity is
+(DEC-49): in both scopes a counterpart there is one with the same reduced
+command, whatever its event. Its events, tool names and payload differ from the
+other agents', so it is never a `hook-mismatch`. A hook Antigravity lacks, or
+that only Antigravity has, is a `hook-one-harness` of its own, once per script,
+at info severity and with `harness` `antigravity`, so it never makes a project
+need attention, and `message` says that the script has to be made to work there.
+It comes beside what the other two agents' hooks give, which Antigravity's don't
+change. Both are reported only where Antigravity is
 [installed](#installed-agents). Every other per-project check is the same on
 every machine, whichever agents it has.
 
@@ -1195,9 +1198,12 @@ an import of it.
   paragraph of `CLAUDE.md` that `AGENTS.md` has word for word. What is left is
   for Claude Code only. `AGENTS.md` isn't touched.
 - With only a `GEMINI.md`, it moves that to `AGENTS.md` and writes `CLAUDE.md`
-  as `@AGENTS.md`. A `GEMINI.md` beside either of the others is left alone:
-  what it says is for you to merge, or, when it is meant for Antigravity only,
-  to move into `.agents/rules/`, which only Antigravity reads (DEC-50).
+  as `@AGENTS.md`. A `CLAUDE.md` that does nothing but import it, or links to
+  it, doesn't count as another file: moving that one instead would leave Codex
+  an `AGENTS.md` that only names a file it doesn't read. Otherwise a `GEMINI.md`
+  beside either of the others is left alone: what it says is for you to merge,
+  or, when it is meant for Antigravity only, to move into `.agents/rules/`,
+  which only Antigravity reads (DEC-50).
 - With only a `CLAUDE.local.md` beside `AGENTS.md`, it writes `CLAUDE.md` as
   `@AGENTS.md`. An `@AGENTS.md` line in `CLAUDE.local.md`, now redundant, goes.
 
