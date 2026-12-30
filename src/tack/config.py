@@ -263,8 +263,8 @@ class Config:
 
     @property
     def hook_harnesses(self) -> dict[str, Harness]:
-        """The harnesses whose hook files tack reads, checks and copies between:
-        every one but Antigravity, whose `hooks.json` has a shape of its own."""
+        """The harnesses whose hooks tack copies between, and holds to be the same:
+        every one but Antigravity, whose hooks are only reported (DEC-49)."""
         return {name: h for name, h in self.harnesses.items() if name != ANTIGRAVITY}
 
 

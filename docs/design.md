@@ -1203,7 +1203,8 @@ an import of it.
   an `AGENTS.md` that only names a file it doesn't read. Otherwise a `GEMINI.md`
   beside either of the others is left alone: what it says is for you to merge,
   or, when it is meant for Antigravity only, to move into `.agents/rules/`,
-  which only Antigravity reads (DEC-50).
+  which only Antigravity reads (DEC-50). A `CLAUDE.md` that links to it there
+  becomes a file that imports both, as writing through the link would change it.
 - With only a `CLAUDE.local.md` beside `AGENTS.md`, it writes `CLAUDE.md` as
   `@AGENTS.md`. An `@AGENTS.md` line in `CLAUDE.local.md`, now redundant, goes.
 

@@ -79,8 +79,12 @@ class Writer:
     def note(self, message: str) -> None:
         self.result.notes.append(Note(message))
 
-    def write(self, rel: str, text: str) -> None:
-        old = self.read(rel)
+    def write(self, rel: str, text: str, *, unlink: bool = False) -> None:
+        """Write a file, through a link if `rel` is one, or with `unlink` in the
+        place of the link."""
+        path = self.project / rel
+        unlink = unlink and self.exists(rel) and path.is_symlink()
+        old = f"(a link to {path.readlink()})\n" if unlink else self.read(rel)
         if old == text:
             return
         created = not self.exists(rel)
@@ -93,10 +97,11 @@ class Writer:
                 f"b/{rel}",
             )
         )
-        path = self.project / rel
 
         def step() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
+            if unlink:
+                path.unlink()
             path.write_text(text, encoding="utf-8")
             if stage:
                 self._git("add", "--", rel)

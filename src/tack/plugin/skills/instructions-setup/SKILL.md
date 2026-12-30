@@ -80,7 +80,7 @@ tack fix . agents-md skills-dir --yes
 ```
 
 `agents-md` moves a lone CLAUDE.md to AGENTS.md (through `git mv`, so its
-history follows), or, when both exist, puts `@AGENTS.md` at the top of
+history follows), or a GEMINI.md when that is the only file with instructions, or, when both exist, puts `@AGENTS.md` at the top of
 CLAUDE.md and removes the paragraphs AGENTS.md already has; it lists the lines
 that name one agent, for you to review. `skills-dir` moves the skills in
 `.claude/skills` and `.codex/skills` into `.agents/skills` and makes
@@ -96,7 +96,10 @@ own commit.
 
 - Only a CLAUDE.md: `git mv CLAUDE.md AGENTS.md`, then write CLAUDE.md as
   `@AGENTS.md`.
-- Both: put `@AGENTS.md` on CLAUDE.md's first line and move everything shared
+- Only a GEMINI.md, or one a CLAUDE.md does nothing but import or link to:
+  `git mv GEMINI.md AGENTS.md`, remove a CLAUDE.md that is a link, then write
+  CLAUDE.md as `@AGENTS.md`.
+- Both AGENTS.md and CLAUDE.md: put `@AGENTS.md` on CLAUDE.md's first line and move everything shared
   into AGENTS.md (§3), leaving in CLAUDE.md only what is for Claude Code
   alone.
 - An `@AGENTS.md` line in CLAUDE.local.md is redundant once CLAUDE.md has one:
@@ -131,7 +134,11 @@ templates.
    content an agent needs.
 3. **Other agents' files.** Fold `.cursorrules`, `.cursor/rules/`, Copilot,
    and Gemini instructions into AGENTS.md, and replace each with a pointer to
-   it or remove it, as the user chose.
+   it or remove it, as the user chose. Antigravity reads both AGENTS.md and
+   GEMINI.md, so remove GEMINI.md once it is folded in; if the user keeps one, it
+   says `@AGENTS.md` and nothing else, as `tack doctor` reports any prose in it.
+   What is for Antigravity only goes in a rule in `.agents/rules/`, a Markdown
+   file with frontmatter.
 4. **Project skills.** If the project wants skills and has none yet, create
    `.agents/skills/` and the `.claude/skills` link as §2 shows; a new skill
    goes in `.agents/skills/<name>/SKILL.md`.

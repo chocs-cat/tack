@@ -1,7 +1,7 @@
 # <Project name>
 
-Instructions for coding agents. Codex reads this file; Claude Code reads it
-through `CLAUDE.md`'s `@AGENTS.md` import.<Humans: see CONTRIBUTING.md.>
+Instructions for coding agents. Codex and Antigravity read this file; Claude Code
+reads it through `CLAUDE.md`'s `@AGENTS.md` import.<Humans: see CONTRIBUTING.md.>
 
 <One paragraph: what the project is, what it does, and for whom. Then where to
 look: README.md for usage, CONTRIBUTING.md for the layout and contribution

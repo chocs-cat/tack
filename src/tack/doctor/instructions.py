@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,11 +17,12 @@ from tack.installed import installed_harnesses
 from tack.text import tilde
 
 LOCAL_MD = "CLAUDE.local.md"  # Claude Code's personal, uncommitted instructions
+GEMINI_MD = "GEMINI.md"  # only Antigravity reads it (DEC-50)
 MAX_DEPTH = 5  # Claude Code follows imports this many hops deep
 
 _FENCE = re.compile(r"\s*(```|~~~)")
 _CODE_SPAN = re.compile(r"(`+).*?\1")
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _IMPORT = re.compile(r"(?:^|(?<=\s))@(\S+)")
 _INCLUDE = re.compile(r"@\[[^\]]*\]\(([^()\s]+)\)")  # Antigravity's
 
@@ -32,18 +33,19 @@ def imports(file: Path, base: Path | None = None) -> list[Path]:
     `~` is the home directory and a relative path is relative to the
     importing file, or to `base`.
     """
-    try:
-        text = file.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return []
-    return [_resolve(token, base or file.parent) for _, token in import_tokens(text)]
+    return import_paths(_text(file) or "", file, base)
+
+
+def import_paths(text: str, file: Path, base: Path | None = None) -> list[Path]:
+    """`imports`, for a `file` that says `text`."""
+    return [resolve(token, base or file.parent) for _, token in import_tokens(text)]
 
 
 def includes(file: Path, base: Path | None = None) -> list[Path]:
     """The files `file` includes as Antigravity does, with `@[label](path)`,
     resolved as `imports` resolves them."""
     text = _text(file) or ""
-    return [_resolve(token, base or file.parent) for _, token in _tokens(text, _INCLUDE)]
+    return [resolve(token, base or file.parent) for _, token in include_tokens(text)]
 
 
 def import_tokens(text: str) -> list[tuple[int, str]]:
@@ -57,9 +59,13 @@ def import_tokens(text: str) -> list[tuple[int, str]]:
 
 def _tokens(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:
     """What `pattern` captures in `text` outside code and comments, by line."""
+    return [(n, m.group(1)) for n, m in _matches(text, pattern)]
+
+
+def _matches(text: str, pattern: re.Pattern[str]) -> list[tuple[int, re.Match[str]]]:
     # Blank out comments rather than removing them, so line numbers hold.
-    text = _COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
-    out: list[tuple[int, str]] = []
+    text = COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
+    out: list[tuple[int, re.Match[str]]] = []
     in_fence = False
     for n, line in enumerate(text.splitlines(), 1):
         if _FENCE.match(line):
@@ -67,11 +73,41 @@ def _tokens(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:
             continue
         if in_fence:
             continue
-        out.extend((n, m.group(1)) for m in pattern.finditer(_CODE_SPAN.sub("", line)))
+        out.extend((n, m) for m in pattern.finditer(_CODE_SPAN.sub("", line)))
     return out
 
 
-def _resolve(token: str, base: Path) -> Path:
+def include_tokens(text: str) -> list[tuple[int, str]]:
+    """Each `@[label](path)` include in `text`, as `import_tokens` gives imports."""
+    return _tokens(text, _INCLUDE)
+
+
+def paragraphs(text: str) -> list[tuple[int, str]]:
+    """The blank-line-separated blocks of `text`, each with its first line's
+    number and ending in a newline; a fenced code block is never split."""
+    out: list[tuple[int, str]] = []
+    block: list[str] = []
+    start = 0
+    in_fence = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if not in_fence and not line.strip():
+            if block:
+                out.append((start, "\n".join(block) + "\n"))
+                block = []
+            continue
+        if not block:
+            start = n
+        block.append(line.rstrip())
+        if _FENCE.match(line):
+            in_fence = not in_fence
+    if block:
+        out.append((start, "\n".join(block) + "\n"))
+    return out
+
+
+def resolve(token: str, base: Path) -> Path:
+    """The path an import or include in a file under `base` names."""
+
     def path(t: str) -> Path:
         try:
             return base / Path(t).expanduser()
@@ -421,13 +457,148 @@ def _named(r: _Reader) -> str:
     return ", ".join(map(tilde, r.files or (r.first,)))
 
 
+@dataclass(frozen=True)
+class ProjectFiles:
+    """A project's instructions files, and what its `GEMINI.md` adds to the others
+    (DEC-50). The check and the `agents-md` fix ask the same questions here."""
+
+    project: Path
+    claude_md: Path
+    agents_md: Path
+
+    @classmethod
+    def of(cls, cfg: Config, project: Path) -> ProjectFiles:
+        claude, codex = cfg.harnesses["claude-code"], cfg.harnesses["codex"]
+        return cls(
+            project, project / claude.project_instructions, project / codex.project_instructions
+        )
+
+    @property
+    def local_md(self) -> Path:
+        return self.project / LOCAL_MD
+
+    @property
+    def gemini_md(self) -> Path | None:
+        """The project's `GEMINI.md`, unless there is none to read or the manifest
+        says another agent reads it."""
+        file = self.project / GEMINI_MD
+        return None if file in (self.claude_md, self.agents_md) or _text(file) is None else file
+
+    def names(self, imported: Path, *files: Path | None) -> bool:
+        """Whether a path one of the files brings in is one of `files`."""
+        return any(f is not None and _is(imported, f) for f in files)
+
+    def links_to(self, file: Path, place: Path) -> bool:
+        """Whether `file` is a link that leads to `place`, directly or through
+        others, whether or not anything is there."""
+        for _ in range(40):  # as many as the system follows
+            if not file.is_symlink():
+                return False
+            file = file.parent / file.readlink()
+            if _real(file.parent) / file.name == _real(place.parent) / place.name:
+                return True
+        return False
+
+    def only_points(self) -> bool:
+        """Whether `CLAUDE.md` holds nothing of its own: it isn't there, is empty,
+        links to `GEMINI.md`, or only imports that or `AGENTS.md`."""
+        text = _text(self.claude_md)
+        if text is None:
+            return not self.claude_md.exists()
+        if self.links_to(self.claude_md, self.project / GEMINI_MD):
+            return True
+        found = [t for _, t in import_tokens(text)]
+        return COMMENT.sub(" ", text).split() == [f"@{t}" for t in found] and all(
+            self.names(resolve(t, self.claude_md.parent), self.gemini_md, self.agents_md)
+            for t in found
+        )
+
+    def _included(self, file: Path) -> list[Path]:
+        """What Antigravity follows in a project: includes that stay inside it."""
+        root = _real(self.project)
+        return [f for f in includes(file) if _real(f).is_relative_to(root)]
+
+    def _own(self, file: Path) -> list[str]:
+        """What `file` says itself, by paragraph, without the lines that only bring
+        in another file, or only name one the agents read anyway."""
+        text = _text(file) or ""
+        lines = text.splitlines()
+        read = (self.agents_md, self.claude_md, self.gemini_md)
+        gone: dict[int, list[str]] = {}
+        for n, m in _matches(text, _INCLUDE):
+            gone.setdefault(n, []).append(m.group())
+        for n, m in _matches(text, _IMPORT):
+            if self.names(resolve(m.group(1), file.parent), *read):
+                gone.setdefault(n, []).append(m.group())
+        for n, tokens in gone.items():
+            left = lines[n - 1]
+            for t in tokens:
+                left = left.replace(t, "", 1)
+            if not left.strip(" \t-*"):  # nor a list item of nothing else
+                lines[n - 1] = ""
+        return [p for _, p in paragraphs("\n".join(lines))]
+
+    def gemini_says(self) -> list[str]:
+        """Every paragraph `GEMINI.md` gives Antigravity, itself or by including
+        another file; `AGENTS.md` isn't counted, which Antigravity reads anyway."""
+        file = self.gemini_md
+        if file is None:
+            return []
+        files = [file, *sorted(_brought(file, self._included, self.agents_md))]
+        return [p for f in files if not _same(f, self.agents_md) for p in self._own(f)]
+
+    def gemini_alone(self) -> bool:
+        """Whether the project's instructions are in `GEMINI.md` and nowhere else."""
+        return not self.agents_md.exists() and self.only_points() and bool(self.gemini_says())
+
+    def claude_gets_gemini(self) -> bool:
+        file = self.gemini_md
+        return file is not None and any(reads(f, file) for f in (self.claude_md, self.local_md))
+
+    def missing_gemini(self) -> list[str]:
+        """The agents that miss something `GEMINI.md` says, where there is another
+        instructions file. What `CLAUDE.md` says too isn't only `GEMINI.md`'s, and
+        with no `AGENTS.md`, that Codex gets nothing is another finding's."""
+        there = self.agents_md.exists()
+        if (there and _text(self.agents_md) is None) or (
+            self.claude_md.exists() and _text(self.claude_md) is None
+        ):
+            return []  # nothing tells what they say
+        agents = {self.agents_md} if there else set()
+        anyway = agents | (
+            _brought(self.agents_md, self._included, self.gemini_md) if there else set()
+        )
+        links = self.links_to(self.claude_md, self.project / GEMINI_MD)
+        only = [p for p in self.gemini_says() if not _says(anyway, p)]
+        codex = agents | (set() if links else {self.claude_md})
+        claude = set(agents).union(
+            *({f} | _brought(f, imports) for f in (self.claude_md, self.local_md, *agents))
+        )
+        out = [] if all(_says(claude, p) for p in only) else ["Claude Code"]
+        misses = not all(_says(codex, p) for p in only) if there else bool(out)
+        return [*out, "Codex"] if misses else out
+
+
+def _same(a: Path, b: Path) -> bool:
+    return _real(a) == _real(b)
+
+
+def _says(files: Iterable[Path], paragraph: str) -> bool:
+    """Whether one of `files` has `paragraph` word for word, on lines of its own."""
+    return any(
+        f"\n{paragraph}"
+        in "\n" + "".join(f"{li.rstrip()}\n" for li in (_text(f) or "").splitlines())
+        for f in files
+    )
+
+
 def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
-    claude, codex = cfg.harnesses["claude-code"], cfg.harnesses["codex"]
-    claude_md = project / claude.project_instructions
-    agents_md = project / codex.project_instructions
-    local_md = project / LOCAL_MD
-    c_name, a_name = claude.project_instructions, codex.project_instructions
-    others = cfg.also_reading("project_instructions")
+    files = ProjectFiles.of(cfg, project)
+    claude_md, agents_md, local_md = files.claude_md, files.agents_md, files.local_md
+    c_name = cfg.harnesses["claude-code"].project_instructions
+    a_name = cfg.harnesses["codex"].project_instructions
+    gemini_md, gemini_says = files.gemini_md, bool(files.gemini_says())
+    others = "Codex" if gemini_says else cfg.also_reading("project_instructions")
     get = "get" if " and " in others else "gets"
 
     def found(
@@ -444,7 +615,22 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
             command=command(cfg, "fix", project, fix) if fix else None,
         )
 
-    if (_text(claude_md) or "").strip() and not agents_md.exists():
+    if gemini_md and files.gemini_alone():
+        by_claude = files.claude_gets_gemini()
+        who = "Codex gets" if by_claude else "Claude Code and Codex get"
+        imported = reads(claude_md, gemini_md)
+        yield found(
+            "agents-md-missing" if imported else "gemini-md-only",
+            "error",
+            f"{who} no instructions: {GEMINI_MD} has some, but there is no {a_name}",
+            claude_md if imported else gemini_md,
+            "agents-md",
+        )
+    elif (
+        (_text(claude_md) or "").strip()
+        and not agents_md.exists()
+        and not (gemini_md and files.only_points())  # then neither says anything
+    ):
         yield found(
             "agents-md-missing",
             "error",
@@ -484,4 +670,18 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
             f"imports {a_name}",
             local_md,
             "agents-md",
+        )
+    if gemini_md and not files.gemini_alone() and (missing := files.missing_gemini()):
+        who = " and ".join(missing)
+        instead = ""
+        if agents_md.exists() and reads(claude_md, gemini_md):
+            instead = f", having {c_name} import {a_name} instead of it"
+        dont, need = ("don't", "need") if len(missing) > 1 else ("doesn't", "needs")
+        yield found(
+            "gemini-md-split",
+            "warn",
+            f"{who} {dont} get everything {GEMINI_MD} gives Antigravity; put the text {who} "
+            f"{need} in {a_name if agents_md.exists() else c_name} itself, move what is for "
+            f"Antigravity only to a rule in .agents/rules/, and delete {GEMINI_MD}{instead}",
+            gemini_md,
         )

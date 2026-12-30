@@ -78,7 +78,7 @@ def _hint(harness: str, name: str, value: bool) -> str:
 
 
 def check(cfg: Config, project: Path) -> Iterator[Finding]:
-    listed = {project / f for h in cfg.hook_harnesses.values() for f in h.project_hooks}
+    listed = {project / f for h in cfg.harnesses.values() for f in h.project_hooks}
     parsed: dict[str, Any] = {}
     unreadable = False
     for harness, rel in FILES.items():

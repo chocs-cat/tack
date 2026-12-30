@@ -16,11 +16,12 @@ from textual.widgets import DataTable
 from tack import autopath, doctor, scaffold, status, sync
 from tack.cli import main
 from tack.config import Config, UsageError
-from tack.doctor import instructions
+from tack.doctor import hooks, instructions
 from tack.doctor.findings import Finding
 from tack.installed import installed_harnesses
+from tack.tui import projects
 from tack.tui.app import TackApp
-from tests.helpers import folder_only, ids, link, load, market, repo, skill, tree, write
+from tests.helpers import folder_only, ids, link, load, market, repo, skill, write
 from tests.standin import Standins
 from tests.test_autopath import GITHUB
 from tests.test_tui import attention, drive, rows, settle
@@ -536,31 +537,186 @@ HOOK = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "scripts/ch
 
 
 @pytest.mark.parametrize("table", ["", PARTIAL, COMPLETE])
-def test_hooks_are_compared_between_the_other_two(
+def test_an_unreadable_hook_file_of_its_stops_no_fix(
     home: Path, standins: Standins, table: str
 ) -> None:
-    """Both scopes, and the fix, whatever Antigravity's own files hold."""
     standins.add_agy()
     hook = json.dumps(HOOK)
     for file in (".claude/settings.json", ".codex/hooks.json"):
         write(home / file, hook)
     p = repo(home / "p", {".claude/settings.json": hook, ".codex/hooks.json": hook})
-    for file in (".gemini/config/hooks.json", ".gemini/settings.json"):
-        write(home / file, "not JSON")
-    for file in (".agents/hooks.json", ".gemini/settings.json"):
-        write(p / file, "not JSON")
+    name = ".gemini/settings.json" if table == COMPLETE else ".agents/hooks.json"
+    its = name if table == COMPLETE else ".gemini/config/hooks.json"
+    write(home / its, "not JSON")
+    write(p / name, "not JSON")
     cfg = load(home, table)
-    assert audit(cfg) == []
-    assert doctor.check_project(cfg, p) == []
+    for found, file in ((audit(cfg), home / its), (doctor.check_project(cfg, p), p / name)):
+        ((id, harness, path),) = [(f.id, f.harness, f.path) for f in found]
+        assert (id, harness, path) == ("unreadable-file", ANTIGRAVITY, file)
 
     (p / ".codex" / "hooks.json").unlink()
-    assert ids(doctor.check_project(cfg, p)) == ["hook-one-harness"]
-    before = tree(p / ".agents")
+    assert ids(doctor.check_project(cfg, p)) == ["unreadable-file", "hook-one-harness"]
+    assert doctor.check_project(cfg, p)[1].command == ("tack", "fix", str(p), "hooks")
     assert scaffold.fix(cfg, p, []).problems == []
     assert json.loads((p / ".codex" / "hooks.json").read_text()) == HOOK
-    assert tree(p / ".agents") == before
+    assert (p / name).read_text() == "not JSON"
     with pytest.raises(UsageError, match="antigravity"):
         scaffold.fix(cfg, p, ["hooks"], source=ANTIGRAVITY)
+
+
+def run_(command: str) -> dict[str, str]:
+    return {"type": "command", "command": command}
+
+
+def group(command: str, matcher: str = "") -> dict[str, Any]:
+    return {"matcher": matcher, "hooks": [run_(command)]}
+
+
+def test_its_hook_file_is_read_in_its_own_shape(home: Path) -> None:
+    def read(value: object) -> list[tuple[str, str, str]]:
+        file = write(home / "hooks.json", json.dumps(value))
+        return [(h.event, h.matcher, h.command) for h in hooks.read_antigravity(file)]
+
+    shapes = {
+        "gate": {"PreToolUse": [group("gate", "run_command")], "PostToolUse": [group("fmt")]},
+        "ends": {e: [run_(e)] for e in ("SessionStart", "PreInvocation", "PostInvocation", "Stop")},
+        "on": {"enabled": True, "Stop": [run_("on")]},
+        "off": {"enabled": False, "Stop": [run_("off")]},
+        "new": {"PreCompact": [run_("direct"), group("grouped", "x")]},
+    }
+    assert read(shapes) == [
+        ("PreToolUse", "run_command", "gate"),
+        ("PostToolUse", "", "fmt"),
+        *((e, "", e) for e in ("SessionStart", "PreInvocation", "PostInvocation", "Stop")),
+        ("Stop", "", "on"),
+        ("PreCompact", "", "direct"),
+        ("PreCompact", "x", "grouped"),
+    ]
+    odd: list[Any] = [
+        None,
+        1,
+        "x",
+        [],
+        {},
+        [None],
+        [1],
+        [[]],
+        [{}],
+        {"hooks": None},
+        [{"hooks": 1}],
+    ]
+    for value in [*odd, *HOOK.values()]:
+        read(value)
+        read({"a": value})
+        for event in ("PreToolUse", "Stop", "Other"):
+            read({"a": {event: value}})
+            read({"a": {event: [group("x") | {"hooks": value}, {"command": value}]}})
+    assert read({"a": HOOK["hooks"]}) == []  # a group where Antigravity wants a handler
+    assert hooks.read_antigravity(home / "missing.json") == []
+
+
+def claude(*events: str, script: str = "scripts/gate") -> str:
+    return json.dumps({"hooks": {e: [group(script, "Bash")] for e in events}})
+
+
+def compared(found: list[Finding]) -> list[tuple[str, str]]:
+    """The notes about Antigravity: each hook, and where it runs."""
+    notes = [f for f in found if f.harness == ANTIGRAVITY]
+    assert all((f.id, f.severity, f.fix, f.command) == (NOTE, "info", None, None) for f in notes)
+    return [
+        (f.message.split(" runs in ")[0], f.message.split(" runs in ")[1].split(";")[0])
+        for f in notes
+    ]
+
+
+NOTE = "hook-one-harness"
+BOTH = "claude-code, codex"
+
+
+@pytest.mark.parametrize(
+    ("its", "found"),
+    [
+        (None, [("`scripts/gate` (PreToolUse, Stop)", f"{BOTH}, not antigravity")]),
+        ({"g": {"Stop": [run_("../scripts/gate")]}}, []),
+        ({"g": {"SessionStart": [run_("gate")], "PreToolUse": [group("gate")]}}, []),
+        (
+            {"g": {"enabled": False, "Stop": [run_("gate")]}},
+            [("`scripts/gate` (PreToolUse, Stop)", f"{BOTH}, not antigravity")],
+        ),
+        (
+            {"g": {"Stop": [run_("gate"), run_("mine")], "PreInvocation": [run_("a/mine")]}},
+            [("`mine` (Stop, PreInvocation)", f"antigravity, not {BOTH}")],
+        ),
+    ],
+)
+def test_hooks_that_dont_run_everywhere_are_noted(
+    home: Path, standins: Standins, its: Any, found: list[tuple[str, str]]
+) -> None:
+    hook = claude("PreToolUse", "Stop")
+    p = repo(home / "p", {".claude/settings.json": hook, ".codex/hooks.json": hook})
+    for file in (home / ".claude/settings.json", home / ".codex/hooks.json"):
+        write(file, hook)
+    if its is not None:
+        write(home / ".gemini/config/hooks.json", json.dumps(its))
+        write(p / ".agents/hooks.json", json.dumps(its))
+    cfg = load(home)
+    standins.add_agy()
+    assert compared(audit(cfg)) == found
+    project = doctor.check_project(cfg, p)
+    assert compared(project) == found
+    assert len(project) == len(found)
+    assert main(["doctor", str(p), "--projects-only"]) == 0
+    assert not projects.needs_attention(doctor.Project(p, project))
+
+
+def test_the_other_twos_findings_dont_change(home: Path, standins: Standins) -> None:
+    """Beside a hook only one of them has, and one that differs: with Antigravity
+    installed or not, and whatever its file says."""
+    ours = {"hooks": {"Stop": [group("one")], "PreToolUse": [group("two", "Bash")]}}
+    theirs = {"hooks": {"PreToolUse": [group("two", "Edit")]}}
+    p = home / "p"
+    for at in (home, p):
+        write(at / ".claude/settings.json", json.dumps(ours))
+        write(at / ".codex/hooks.json", json.dumps(theirs))
+    cfg = load(home)
+    absent = [audit(cfg), doctor.check_project(cfg, p)]
+    assert sorted(ids(absent[1])) == ["hook-mismatch", NOTE]
+    standins.add_agy()
+    for its in (None, {}, {"g": {"Stop": [run_("one"), run_("three")]}}):
+        for file in (home / ".gemini/config/hooks.json", p / ".agents/hooks.json"):
+            if its is not None:
+                write(file, json.dumps(its))
+        now = [audit(cfg), doctor.check_project(cfg, p)]
+        assert [[f for f in fs if f.harness != ANTIGRAVITY] for fs in now] == absent
+        only = [("`three` (Stop)", f"antigravity, not {BOTH}")] if its else []
+        lacks = "`one` (Stop)", "claude-code, not antigravity"
+        differs = "`two` (PreToolUse)", f"{BOTH}, not antigravity"
+        assert [compared(fs) for fs in now] == [[*([] if its else [lacks]), differs, *only]] * 2
+
+
+def test_beside_one_other_agent(home: Path, standins: Standins) -> None:
+    standins.remove("codex")
+    standins.add_agy()
+    write(home / ".claude/settings.json", claude("Stop"))
+    cfg = load(home)
+    assert compared(audit(cfg)) == [("`scripts/gate` (Stop)", "claude-code, not antigravity")]
+    write(home / ".gemini/config/hooks.json", json.dumps({"g": {"Stop": [run_("mine")]}}))
+    write(home / ".claude/settings.json", "{")  # then nothing tells what it runs
+    assert compared([f for f in audit(cfg) if f.id == NOTE]) == []
+
+
+def test_its_project_file_is_checked_on_every_machine(home: Path) -> None:
+    p = repo(home / "p")
+    home_path = {"g": {"Stop": [run_("/Users/someone/gate")]}}
+    file = write(p / ".agents/hooks.json", json.dumps(home_path))
+    cfg = load(home)
+    (f,) = doctor.check_project(cfg, p)
+    assert (f.id, f.path) == ("hook-hardcoded-home", file)
+    file.write_text("{")
+    (f,) = doctor.check_project(cfg, p)
+    assert (f.id, f.path, f.severity) == ("unreadable-file", file, "error")
+    write(home / ".gemini/config/hooks.json", "{")  # now it is
+    assert ids(audit(cfg)) == ["unreadable-file"]
 
 
 # --- the TUI ----------------------------------------------------------------------------
