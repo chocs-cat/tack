@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tack import commit, deploy, sources
-from tack.config import Config, Harness, Source
+from tack.config import ANTIGRAVITY, Config, Harness, Source
 from tack.deploy import Plan, Record, Selected, State
 from tack.doctor.commands import Remedies, explain, shown
 from tack.doctor.findings import Command, Finding
@@ -21,7 +21,9 @@ from tack.text import tilde
 def check(cfg: Config) -> Iterator[Finding]:
     plan = deploy.plan(cfg)
     remedies = Remedies(cfg)
-    yield from _deployments(cfg, plan, deploy.load_record(cfg.paths), remedies)
+    record = deploy.load_record(cfg.paths)
+    yield from _deployments(cfg, plan, record, remedies)
+    yield from _shared(cfg, plan, record)
     yield from _sources(cfg, plan, remedies)
     for name, (harnesses, srcs) in plan.collisions.items():
         yield Finding(
@@ -119,6 +121,25 @@ def _deployments(cfg: Config, plan: Plan, record: Record, remedies: Remedies) ->
                 area="skills",
                 command=command,
                 about=((sel.source.name, name),),
+            )
+
+
+def _shared(cfg: Config, plan: Plan, record: Record) -> Iterator[Finding]:
+    for state in plan.sources:
+        for sel in state.selected:
+            if not deploy.shared(sel, cfg, plan, record):
+                continue
+            yield Finding(
+                "shared-skill",
+                "info",
+                f"{ANTIGRAVITY} loads skill {sel.name!r} too, which the manifest deploys to codex "
+                f"and not to it: it also reads {tilde(cfg.harnesses['codex'].skills_dir)}, and "
+                f"tack can't keep the skill out; if it is meant to have it, add {ANTIGRAVITY} to "
+                "its `harnesses`",
+                path=cfg.harnesses["codex"].skills_dir / sel.name,
+                harness=ANTIGRAVITY,
+                area="skills",
+                about=((sel.source.name, sel.name),),
             )
 
 

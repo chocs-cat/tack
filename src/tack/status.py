@@ -24,7 +24,9 @@ SourceState = Literal[
     "local changes",
     "off its pin",  # checked out at another commit
 ]
-LinkStatus = Literal["linked", "missing", "stale", "conflict", "collision"]
+# `shared` is Antigravity's alone: not selected for it, and visible there all
+# the same (design.md *Skills Antigravity reads from Codex's directory*).
+LinkStatus = Literal["linked", "missing", "stale", "conflict", "collision", "shared"]
 _LINK: dict[deploy.State, LinkStatus] = {"ok": "linked", "absent": "missing", "stale": "stale"}
 # A plugin's state in a harness (design.md §9 *Plugin states*), in DEC-15's order.
 PluginState = Literal[
@@ -139,6 +141,8 @@ def status(
                     continue
                 st = deploy.state(cfg.harnesses[h].skills_dir / sel.name, sel, cfg, record)
                 links[h] = _LINK.get(st, "conflict")
+            if deploy.shared(sel, cfg, plan, record):
+                links[config.ANTIGRAVITY] = "shared"
             skills.append(SkillStatus(sel.name, ss.source.name, links, sel.path))
     skills.sort(key=lambda k: (k.name, k.source))
     return Status(out_sources, skills, _plugins(cfg, plugin_plan, record, inventories or {}))

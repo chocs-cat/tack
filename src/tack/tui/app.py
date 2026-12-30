@@ -90,10 +90,10 @@ OWN_PLUGIN = "tack's plugin, in Global"  # the title of what tack does with it
 # go to the harness comes last.
 _STATE_ORDER = {
     "conflict": 0, "collision": 0, "stale": 1, "disabled": 2, "unavailable": 3, "missing": 4,
-    "linked": 5, "installed": 5,
+    "shared": 5, "linked": 6, "installed": 6,
 }  # fmt: skip
 LOOK_POLL_S = 0.2  # how often the app asks whether the look for a release has ended
-_FINE = ("linked", "installed")  # the states a source's row doesn't count
+_FINE = ("linked", "installed", "shared")  # the states a source's row doesn't count
 
 _Item = status.SkillStatus | status.PluginStatus
 

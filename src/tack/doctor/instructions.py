@@ -131,13 +131,20 @@ class _Reader:
         other's; two that both read nothing agree as well."""
         if not self.files or not other.files:
             return not self.files and not other.files
-        return any(
-            reads(a, b, self.follows)
-            or reads(b, a, other.follows)
-            or (_text(a) or "").strip() == (_text(b) or "").strip()
-            for a in self.files
-            for b in other.files
-        )
+        return any(self._match(a, other, b) for a in self.files for b in other.files)
+
+    def _match(self, a: Path, other: _Reader, b: Path) -> bool:
+        if a.resolve() == b.resolve() or (_text(a) or "").strip() == (_text(b) or "").strip():
+            # The same words are the same instructions, unless they bring in a file
+            # for one and not for the other: Claude Code's `@path` is only a
+            # reference to Antigravity.
+            if ANTIGRAVITY not in (self.h.name, other.h.name):
+                return True
+            return self._brings(a) == other._brings(b)
+        return reads(a, b, self.follows) or reads(b, a, other.follows)
+
+    def _brings(self, file: Path) -> set[Path]:
+        return {f.resolve() for f in self.follows(file) if f.is_file()}
 
 
 def check_global(cfg: Config) -> Iterator[Finding]:
@@ -229,6 +236,8 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
     agents_md = project / codex.project_instructions
     local_md = project / LOCAL_MD
     c_name, a_name = claude.project_instructions, codex.project_instructions
+    others = cfg.also_reading("project_instructions")
+    get = "get" if " and " in others else "gets"
 
     def found(
         fid: str, severity: Severity, message: str, path: Path, fix: str | None = None
@@ -248,7 +257,7 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
         yield found(
             "agents-md-missing",
             "error",
-            f"Codex gets no instructions: {c_name} has some, but there is no {a_name}",
+            f"{others} {get} no instructions: {c_name} has some, but there is no {a_name}",
             claude_md,
             "agents-md",
         )

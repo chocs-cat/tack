@@ -1,5 +1,5 @@
-"""tack makes your coding agents interchangeable: whether you start Claude Code
-or Codex, you get the same skills, plugins, instructions and hooks, globally
-and in your projects."""
+"""tack makes your coding agents interchangeable: whether you start Claude Code,
+Codex or Antigravity, you get the same skills and instructions, globally and in
+your projects. Claude Code and Codex share plugins and hooks as well."""
 
 __version__ = "0.12.0"  # x-release-please-version

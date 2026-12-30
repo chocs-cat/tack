@@ -253,6 +253,12 @@ class Config:
     upgrade_check: bool = True  # `[upgrade] check`
     explicit: bool = False  # its directory was given (`--config`), not the environment's
 
+    def also_reading(self, field: Literal["project_skills_dir", "project_instructions"]) -> str:
+        """Codex, and Antigravity where it reads what Codex reads in a project,
+        for a sentence about both."""
+        codex, other = (getattr(self.harnesses[h], field) for h in ("codex", ANTIGRAVITY))
+        return "Codex and Antigravity" if codex == other else "Codex"
+
     @property
     def hook_harnesses(self) -> dict[str, Harness]:
         """The harnesses whose hook files tack reads, checks and copies between:

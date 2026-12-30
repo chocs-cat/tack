@@ -1,8 +1,8 @@
 """Project skill-directory checks: every harness sees the project's skills, from
 one copy.
 
-The durable layout keeps skills in `.agents/skills` (which Codex reads) and
-makes `.claude/skills` a symlink to it.
+The durable layout keeps skills in `.agents/skills` (which Codex and Antigravity
+read) and makes `.claude/skills` a symlink to it.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from tack.doctor.commands import command
 from tack.doctor.findings import Finding
 from tack.text import plural
 
-CODEX_UNREAD = ".codex/skills"  # a plausible guess Codex doesn't read
+CODEX_UNREAD = ".codex/skills"  # a plausible guess no agent reads
 
 
 def _skills(d: Path) -> dict[str, os.DirEntry[str]]:
@@ -37,6 +37,7 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     codex_dir = project / CODEX_UNREAD
     claude_rel = cfg.harnesses["claude-code"].project_skills_dir
     agents_rel = cfg.harnesses["codex"].project_skills_dir
+    others = cfg.also_reading("project_skills_dir")
 
     def found(fid: str, message: str, path: Path, *, error: bool) -> Finding:
         severity = "error" if error else "warn"
@@ -58,7 +59,7 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     if codex_skills and not _same_dir(codex_dir, agents_dir):
         yield found(
             "codex-skills-dir",
-            unseen("Codex", sorted(codex_skills), f"{CODEX_UNREAD}, which it doesn't read"),
+            unseen(others, sorted(codex_skills), f"{CODEX_UNREAD}, which no agent reads"),
             codex_dir,
             error=True,
         )
@@ -69,7 +70,7 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     if only := sorted(set(claude_skills) - set(agents_skills)):
         yield found(
             "claude-only-skills",
-            unseen("Codex", only, f"{claude_rel} that {agents_rel} doesn't have"),
+            unseen(others, only, f"{claude_rel} that {agents_rel} doesn't have"),
             claude_dir,
             error=True,
         )
@@ -86,8 +87,8 @@ def check(cfg: Config, project: Path) -> Iterator[Finding]:
     if copies and not claude_dir.is_symlink() and not agents_dir.is_symlink():
         yield found(
             "duplicate-skill-copies",
-            f"Claude Code and Codex load separate copies of {plural(len(copies), 'skill')}, in "
-            f"{claude_rel} and {agents_rel}, which will drift: {', '.join(copies)}",
+            f"there are two copies of {plural(len(copies), 'skill')}, Claude Code's in "
+            f"{claude_rel} and {others}'s in {agents_rel}, which will drift: {', '.join(copies)}",
             claude_dir,
             error=False,
         )

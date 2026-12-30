@@ -280,7 +280,9 @@ the global checks report nothing as missing there. What tack deployed there
 earlier stays until it is deselected, and isn't reported as left over, so a
 shorter `PATH` never uninstalls anything. Naming a harness in `harnesses`
 requires it: what names it is deployed there and checked whether or not the
-agent is installed.
+agent is installed. When there is no agent to deploy to, or none that takes the
+plugins a source selects, `sync` says so in a note, naming the CLIs that are
+missing; that is no problem.
 
 ### Skills Antigravity reads from Codex's directory
 
@@ -1038,7 +1040,7 @@ output and the TUI word the problem instead.
 | `shared-skill` | info | A skill selected for Codex and not for Antigravity, which [reads it anyway](#skills-antigravity-reads-from-codexs-directory). |
 | `bad-skill` | warn | `SKILL.md` missing, without frontmatter, without a `description`, or with a `name` that differs from its directory. |
 | `dirty-source` | info | A `path` source has uncommitted or unpushed skill edits. |
-| `instructions-split` | warn | The harnesses' user instruction files don't resolve to the same content: neither is an import of or symlink to the other, and their text differs. Reported once per harness that is out of step; one that reads several files is in step when any of them matches. |
+| `instructions-split` | warn | The harnesses' user instruction files don't resolve to the same content: neither is an import of or symlink to the other, and their text differs. Reported once per harness that is out of step; one that reads several files is in step when any of them matches. Being in step is transitive, and the largest group that agrees is what the others are held against; with no two in agreement, `harness` is null, as nothing tells which one is out. |
 | `hook-one-harness` | info | A user-level hook registered for one harness only. Installer-owned hooks are common here, so this is informational. |
 | `unreadable-file` | error | A hook file (user or project), or a project's plugin settings file, that isn't valid JSON or TOML: the harness can't read it either. Reported once per file. |
 
@@ -1644,7 +1646,11 @@ and IDE share `~/.gemini/config`.
   project, from `AGENTS.md` and `GEMINI.md` in `~/.gemini` and
   `~/.gemini/config`. All of them load, a file reached twice only once.
   `CLAUDE.md` is never read. `@[label](path)` includes a file, in a project only
-  one inside it; `@path` is only a reference. A file is cut at 24,000 bytes.
+  one inside it; `@path` is only a reference. Its path is relative to the file
+  it is in, and `~/` is the home directory (its documentation, re-read
+  2026-12-30, which doesn't say whether an included file's own includes are
+  followed; tack follows them, as it does Claude Code's imports). A file is cut
+  at 24,000 bytes, its includes counted.
 - **Hooks** load from `~/.gemini/config/hooks.json`, `.agents/hooks.json` and
   each plugin's `hooks.json`. The file is an object of named hooks, each with an
   optional `enabled` and its events: `PreToolUse` and `PostToolUse` hold

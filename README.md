@@ -3,9 +3,9 @@
   <img alt="tack" src="https://raw.githubusercontent.com/chocs-cat/tack/master/docs/logo-light.svg" height="64">
 </picture>
 
-tack makes your coding agents interchangeable: whether you start Claude Code
-or Codex, you get the same skills, plugins, instructions and hooks, globally
-and in your projects.
+tack makes your coding agents interchangeable: whether you start Claude Code,
+Codex or Antigravity, you get the same skills and instructions, globally and in
+your projects. Claude Code and Codex share plugins and hooks as well.
 
 It works at two scopes:
 
@@ -87,7 +87,7 @@ upgrade the TUI says why and carries on.
 
 ## Use
 
-In a repository, with nothing configured, `tack doctor` says what one agent
+In a repository, with nothing configured, `tack doctor` says what an agent
 can't see there and gives the command that fixes it:
 
 ```sh
@@ -181,8 +181,9 @@ committed, and pushed, whenever a command that changes things runs.
 ### Which agents
 
 What has no `harnesses` goes to every agent this machine has: one whose CLI
-(`claude` or `codex`) is on `PATH`, or whose own folder (`~/.claude` or
-`~/.codex`) exists and holds more than its skills directory. So one manifest
+(`claude`, `codex` or `agy`) is on `PATH`, or whose own folder (`~/.claude`,
+`~/.codex` or `~/.gemini/config`) exists and holds more than its skills
+directory. So one manifest
 suits machines with different agents. An agent that isn't installed is passed
 over: tack creates nothing for it and reports nothing. One you install later
 gets everything at the next `tack sync`, and what tack deployed to one that has
@@ -191,6 +192,20 @@ since gone stays until you deselect it.
 Naming an agent in `harnesses` requires it: tack deploys there and checks it
 whether or not it is installed. So a list of every agent isn't the same as no
 list.
+
+| Agent | Name in `harnesses` | Skills are linked into | Instructions file |
+|---|---|---|---|
+| Claude Code | `claude-code` | `~/.claude/skills` | `~/.claude/CLAUDE.md` |
+| Codex | `codex` | `~/.agents/skills` | `~/.codex/AGENTS.md` |
+| Antigravity | `antigravity` | `~/.gemini/config/skills` | `AGENTS.md` and `GEMINI.md`, in `~/.gemini` and `~/.gemini/config` |
+
+Antigravity gets skills, and has its instructions checked. tack doesn't install
+plugins there or check its hooks yet.
+
+Antigravity also reads Codex's skills directory, so it sees a skill you limited
+to Codex. tack can't prevent that: `tack status` shows the skill as `shared`
+there, and `tack doctor` notes it as `shared-skill` (info). Neither counts as a
+problem.
 
 ### Plugins
 
@@ -222,11 +237,12 @@ install for a plugin not yet cloned.
 registers it and installs `<name>@tack` through `claude plugin` and `codex
 plugin`. `claude` or `codex` is needed on `PATH` only when a selected plugin
 targets that agent; a missing CLI or a failed command is an `agent` problem
-(exit `1`), and skills and the other agent's plugins still deploy. Changed
-files are copied again, with Codex reinstalled; Claude Code loads tack's
-copy in place. A plugin turned off in Codex is reinstalled only once you turn
-it on, since reinstalling would turn it on. Deselected plugins are uninstalled, including through
-`tack remove`.
+(exit `1`), and skills and the other agent's plugins still deploy. When a
+source's plugins go to no agent here, `sync` says so in a note, with the CLI
+that is missing. Changed files are copied again, with Codex reinstalled; Claude
+Code loads tack's copy in place. A plugin turned off in Codex is reinstalled
+only once you turn it on, since reinstalling would turn it on. Deselected
+plugins are uninstalled, including through `tack remove`.
 
 `tack add SOURCE --plugin P…` selects plugins from the source's catalog,
 each name once in the order given; without `--skill` it writes `skills = []`,
@@ -298,9 +314,11 @@ refreshed and the plugin reinstalled in Codex.
 ### What `tack doctor` checks globally
 
 It reports skills that are missing, broken, out of date or installed by hand;
-instruction files that give your agents different instructions; hooks only one
-agent runs; and sources with pending edits. For plugins, it lists every
-installed agent's (with the same two `list` commands, for each agent whose CLI
+instruction files that give your agents different instructions
+(`instructions-split`, once for each agent out of step with the others); skills
+[Antigravity sees](#which-agents) though they are Codex's; hooks only one of
+Claude Code and Codex runs; and sources with pending edits. For plugins, it lists
+Claude Code's and Codex's (with the same two `list` commands, for each whose CLI
 is on `PATH`), whether or not the manifest selects any; `--projects-only` runs
 neither. A finding about an agent's plugins names the agent:
 
@@ -346,20 +364,21 @@ clone included, and `--global-only` leaves projects out.
 
 | Id | What is wrong | Fix |
 |---|---|---|
-| `agents-md-missing` | Codex gets no instructions: `CLAUDE.md` has some, but there is no `AGENTS.md`. | `agents-md` |
+| `agents-md-missing` | Codex and Antigravity get no instructions: `CLAUDE.md` has some, but there is no `AGENTS.md`. | `agents-md` |
 | `claude-md-no-import` | `CLAUDE.md` doesn't import `AGENTS.md`, so the two will drift. | `agents-md` |
 | `local-md-suppresses-agents` | Claude Code reads `CLAUDE.local.md` but not `AGENTS.md`, which nothing imports. | `agents-md` |
 | `instructions-untracked` | One instruction file is committed and the other isn't. | |
-| `codex-skills-dir`, `claude-only-skills`, `codex-only-skills` | One agent can't see a skill. | `skills-dir` |
-| `duplicate-skill-copies` | Each agent loads its own copy of a skill. | `skills-dir` |
-| `hook-one-harness`, `hook-mismatch` | A hook runs in one agent only, or differently in each. | `hooks` |
+| `codex-skills-dir`, `claude-only-skills`, `codex-only-skills` | An agent can't see a skill. | `skills-dir` |
+| `duplicate-skill-copies` | Claude Code and the others load separate copies of a skill. | `skills-dir` |
+| `hook-one-harness`, `hook-mismatch` | A hook runs in only one of Claude Code and Codex, or differently in each. | `hooks` |
 | `hook-hardcoded-home` | A hook names a home directory, so it breaks elsewhere. | |
-| `plugin-one-harness` | A plugin is turned on or off for one agent only. | |
+| `plugin-one-harness` | A plugin is turned on or off for only one of Claude Code and Codex. | |
 | `unreadable-file` | A hook or plugin settings file doesn't parse. | |
 
 `agents-md` makes `CLAUDE.md` import `AGENTS.md`, `skills-dir` makes
 `.claude/skills` a link to `.agents/skills`, and `hooks` registers each hook for
-both agents.
+both Claude Code and Codex. Antigravity reads a project's `AGENTS.md` and
+`.agents/skills`, as Codex does; its own hooks file isn't read or written.
 
 `plugin-one-harness` compares the plugin settings a project commits:
 `enabledPlugins` in `.claude/settings.json` against `enabled` in each
@@ -446,13 +465,15 @@ written). Neither syncs or auto-commits: when the change affects what is
 deployed, a note names the command that applies it, `tack sync`, or `tack
 update <source>` for a `ref`.
 
-Built-in harnesses need no table; `[harness.claude-code]` or
-`[harness.codex]` appears only to change a setting. Their
-`ignore_marketplaces` lists marketplaces whose plugins belong to the agent or
-to another program, which `doctor` doesn't report as unmanaged; it adds to
-the built-in list (Claude Code's `builtin`, `inline`, `skills-dir` and
-`synced`; Codex's `openai-bundled`, `openai-curated-remote` and
-`openai-primary-runtime`). Only these two harnesses take it:
+Built-in harnesses need no table; `[harness.claude-code]`, `[harness.codex]` or
+`[harness.antigravity]` appears only to change a setting. `instructions` is the
+user instructions file the agent reads, or a list when it reads several, as
+Antigravity does. Claude Code's and Codex's `ignore_marketplaces` lists
+marketplaces whose plugins belong to the agent or to another program, which
+`doctor` doesn't report as unmanaged; it adds to the built-in list (Claude
+Code's `builtin`, `inline`, `skills-dir` and `synced`; Codex's
+`openai-bundled`, `openai-curated-remote` and `openai-primary-runtime`). Only
+these two harnesses take it:
 
 ```toml
 [harness.claude-code]
@@ -504,17 +525,17 @@ commits nothing.
 
 - **Offers it** while the manifest doesn't have it: the TUI at each start, a
   command at most once a day. "Don't ask again" sets `[plugin] offer = false`,
-  as does `tack remove tack`. It doesn't ask when neither agent is installed
-  or another source already uses the name `tack`.
+  as does `tack remove tack`. It doesn't ask when neither Claude Code nor Codex is
+  installed or another source already uses the name `tack`.
 - **Switches to it** a manifest that takes the skills from this repository
   (`tack add https://github.com/chocs-cat/tack.git`), without asking, and says
   so in one line. The plugin is installed first; if that fails, the old source
   stays as it was. A source that also targets a harness without plugins is
   left alone.
-- **Refreshes it** after you upgrade tack, in each installed agent; one you
-  turned off in an agent stays off. Only the tack that last deployed the
-  plugin does this, so trying a second copy of tack doesn't replace your
-  skills; its own `tack sync` takes the plugin over.
+- **Refreshes it** after you upgrade tack, in Claude Code and Codex where
+  installed; one you turned off in an agent stays off. Only the tack that last
+  deployed the plugin does this, so trying a second copy of tack doesn't
+  replace your skills; its own `tack sync` takes the plugin over.
 
 A failure is one line on stderr (a notification in the TUI), the command runs
 as usual, and tack tries again next time. Scripts and agents never trigger any

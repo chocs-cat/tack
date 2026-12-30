@@ -30,7 +30,9 @@ def test_codex_skills_dir(home: Path) -> None:
     skill(p / ".codex" / "skills", "a")
     (f,) = project_skills.check(load(home), p)
     assert (f.id, f.severity, f.fix) == ("codex-skills-dir", "error", "skills-dir")
-    assert f.message == "Codex can't see 1 skill in .codex/skills, which it doesn't read: a"
+    assert f.message == (
+        "Codex and Antigravity can't see 1 skill in .codex/skills, which no agent reads: a"
+    )
 
 
 def test_codex_skills_dir_linked_to_agents_is_harmless(home: Path) -> None:

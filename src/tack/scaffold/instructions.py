@@ -19,13 +19,15 @@ from tack.scaffold.writer import Refusal, Writer
 
 _FENCE = re.compile(r"\s*(```|~~~)")
 # An agent named in prose, not in a path like `.claude/skills` or `CLAUDE.md`.
-_AGENT = re.compile(r"(?<![\w./-])(Claude|Codex)(?![\w-])")
+_AGENT = re.compile(r"(?<![\w./-])(Claude|Codex|Antigravity)(?![\w-])")
 
 
 def fix(cfg: Config, w: Writer, source: str | None) -> None:
     claude = cfg.harnesses["claude-code"].project_instructions
     agents = cfg.harnesses["codex"].project_instructions
     claude_md, agents_md = w.project / claude, w.project / agents
+    others = cfg.also_reading("project_instructions")
+    dont, need = ("don't", "need") if " and " in others else ("doesn't", "needs")
     token = os.path.relpath(agents_md, claude_md.parent)
     line = f"@{token}\n"
 
@@ -37,7 +39,7 @@ def fix(cfg: Config, w: Writer, source: str | None) -> None:
             if _AGENT.search(text_line):
                 w.note(f"{agents}:{n} names one agent: {text_line.strip()}")
         for n, imported in import_tokens(text):
-            w.note(f"{agents}:{n} imports {imported}, which Codex doesn't follow")
+            w.note(f"{agents}:{n} imports {imported}, which {others} {dont} follow")
     elif not claude_md.exists():
         w.write(claude, line)
     elif not reads(claude_md, agents_md):
@@ -48,7 +50,9 @@ def fix(cfg: Config, w: Writer, source: str | None) -> None:
         for p in kept:
             end = n + p.count("\n") - 1
             where = f"{n}" if end == n else f"{n}-{end}"
-            w.note(f"{claude}:{where} is for Claude Code only; move what Codex needs to {agents}")
+            w.note(
+                f"{claude}:{where} is for Claude Code only; move what {others} {need} to {agents}"
+            )
             n = end + 2
 
     local = w.project / LOCAL_MD

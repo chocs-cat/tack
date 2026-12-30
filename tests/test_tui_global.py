@@ -164,6 +164,7 @@ def test_each_states_status() -> None:
         **dict.fromkeys(("linked", "installed"), "ok"),
         **dict.fromkeys(("missing", "stale", "disabled"), "warn"),
         **dict.fromkeys(("conflict", "collision", "unavailable"), "error"),
+        "shared": "muted",
     }
 
     # A source's, by its kind; with what the fetch found, and while it runs.

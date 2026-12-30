@@ -18,10 +18,10 @@ from tack.config import Config, UsageError
 from tack.doctor.findings import Finding
 from tack.installed import installed_harnesses
 from tack.tui.app import TackApp
-from tests.helpers import folder_only, ids, load, market, repo, skill, tree, write
+from tests.helpers import folder_only, ids, link, load, market, repo, skill, tree, write
 from tests.standin import Standins
 from tests.test_autopath import GITHUB
-from tests.test_tui import drive, rows
+from tests.test_tui import attention, drive, rows, settle
 
 MINE = '[[source]]\nname = "mine"\npath = "~/mine"\n'
 SKILLS = ".gemini/config/skills"
@@ -138,6 +138,163 @@ def test_a_skill_for_it_alone(home: Path, mine: Path, standins: Standins) -> Non
     assert [f.path for f in left] == [home / SKILLS / "a"]
     sync.sync(cfg)
     assert links(home) == {"b"}
+
+
+# --- a skill it reads from Codex's directory ------------------------------------------
+
+FOR_CODEX = MINE + 'skills = [{ name = "a", harnesses = ["codex"] }]\n'
+THEIRS = '[[source]]\nname = "two"\npath = "~/two"\nharnesses = ["antigravity"]\n'
+
+
+@pytest.mark.parametrize(
+    ("manifest", "prepare", "synced", "shared"),
+    [
+        (FOR_CODEX, "", True, True),
+        (FOR_CODEX, "", False, False),  # not there yet
+        (FOR_CODEX, "a foreign skill for codex", False, False),
+        (FOR_CODEX, "a dangling link of its own", True, True),
+        (FOR_CODEX, "no antigravity", True, False),
+        (FOR_CODEX + THEIRS, "", True, False),  # its own wins
+        (FOR_CODEX + THEIRS, "", False, False),
+        ('[harness.codex]\nskills_dir = "~/moved"\n' + FOR_CODEX, "", True, False),
+        (MINE, "", True, False),  # it goes to both
+        (MINE + 'harnesses = ["claude-code"]\n', "", True, False),
+    ],
+)
+def test_a_skill_it_sees_without_being_meant_to(
+    home: Path,
+    mine: Path,
+    standins: Standins,
+    capsys: pytest.CaptureFixture[str],
+    manifest: str,
+    prepare: str,
+    synced: bool,
+    shared: bool,
+) -> None:
+    """`status` and `doctor` agree on it, and neither calls it a problem."""
+    skill(home / "two" / "skills", "a")
+    if prepare != "no antigravity":
+        standins.add_agy()
+    if prepare == "a foreign skill for codex":
+        skill(home / ".agents" / "skills", "a")
+    if prepare == "a dangling link of its own":
+        link(home / SKILLS / "a", home / "gone")
+    cfg = load(home, manifest)
+    if synced:
+        assert sync.sync(cfg).problems == []
+
+    states = {(k.source, k.name): k.harnesses for k in status.status(cfg).skills}
+    assert (states["mine", "a"].get(ANTIGRAVITY) == "shared") is shared
+    found = [f for f in audit(cfg) if f.id == "shared-skill"]
+    assert [(f.severity, f.harness, f.about) for f in found] == (
+        [("info", ANTIGRAVITY, (("mine", "a"),))] if shared else []
+    )
+    if shared and not prepare:
+        code, out = said(capsys, "doctor", "--global-only")
+        assert (code, out["counts"]) == (0, {"error": 0, "warn": 0, "info": 1})
+        assert sync.sync(cfg).changes == []
+
+
+def test_a_skill_not_linked_in_either_yet_is_shared_once_codex_has_it(
+    home: Path, mine: Path, standins: Standins
+) -> None:
+    """Another source's skill of that name wins only once it is there."""
+    skill(home / "two" / "skills", "a")
+    standins.add_agy()
+    assert sync.sync(load(home, FOR_CODEX)).problems == []
+    cfg = load(home, FOR_CODEX + THEIRS)
+    for state, ids_ in ("shared", ["not-synced", "shared-skill"]), (None, []):
+        states = {k.source: k.harnesses for k in status.status(cfg).skills}
+        assert states["mine"].get(ANTIGRAVITY) == state
+        assert sorted(ids(audit(cfg))) == ids_
+        sync.sync(cfg)
+
+
+# --- the instructions it reads --------------------------------------------------------
+
+CLAUDE, CODEX = ".claude/CLAUDE.md", ".codex/AGENTS.md"
+ITS = (".gemini/AGENTS.md", ".gemini/GEMINI.md", ".gemini/config/AGENTS.md",
+       ".gemini/config/GEMINI.md")  # fmt: skip
+IMPORTS = {CLAUDE: "@~/.codex/AGENTS.md\n", CODEX: "shared\n"}  # as many keep them
+
+
+@pytest.mark.parametrize(
+    ("files", "out"),
+    [
+        *[({**IMPORTS, f: "-> " + CODEX}, []) for f in ITS],
+        *[({**IMPORTS, f: "shared\n"}, []) for f in ITS],
+        # Claude Code's imports Codex's, and Antigravity's is a copy of that one.
+        ({**IMPORTS, ITS[1]: "\nshared\n\n"}, []),
+        ({**IMPORTS, ITS[0]: "@[the rest](~/.codex/AGENTS.md)\n"}, []),
+        ({**IMPORTS, ITS[2]: "See @[it](../../.codex/AGENTS.md).\n"}, []),
+        ({**IMPORTS, ITS[0]: "`@[it](~/.codex/AGENTS.md)`\n"}, [ANTIGRAVITY]),
+        ({**IMPORTS, ITS[0]: "@~/.codex/AGENTS.md\n"}, [ANTIGRAVITY]),  # only a reference
+        ({**IMPORTS, ITS[0]: "its own\n", ITS[3]: "shared\n"}, []),  # any one of them
+        ({**IMPORTS, ITS[0]: "its own\n", ITS[3]: "more\n"}, [ANTIGRAVITY]),
+        ({**IMPORTS, ITS[0]: ""}, [ANTIGRAVITY]),
+        (IMPORTS, [ANTIGRAVITY]),
+        (
+            {CODEX: "@[it](~/x.md)\n", CLAUDE: "-> " + CODEX, ITS[0]: "-> " + CODEX, "x.md": "x"},
+            [ANTIGRAVITY],
+        ),
+        # They agree only through Claude Code's file.
+        ({CODEX: "x\n", CLAUDE: "x\n@~/.gemini/GEMINI.md\n", ITS[1]: "y\n"}, ["codex"]),
+        ({CODEX: "@[c](~/.claude/CLAUDE.md)\n", CLAUDE: "x\n", ITS[1]: "x\n"}, ["codex"]),
+        ({CLAUDE: "x\n", CODEX: "y\n", ITS[0]: "y\n"}, ["claude-code"]),
+        # Antigravity's two files are all that ties the others together.
+        ({CLAUDE: "x\n", CODEX: "y\n", ITS[0]: "x\n", ITS[1]: "y\n"}, []),
+        ({ITS[0]: "x\n"}, ["claude-code", "codex"]),
+        # All different: held against the first, and there is no telling which is wrong.
+        ({CLAUDE: "x\n", CODEX: "y\n", ITS[0]: "z\n"}, [None, None]),
+        ({CLAUDE: "", CODEX: "\n", ITS[0]: ""}, []),
+        ({}, []),
+    ],
+)
+def test_instructions_split(
+    home: Path, standins: Standins, files: dict[str, str], out: list[str | None]
+) -> None:
+    standins.add_agy()
+    for file, text in files.items():
+        if text.startswith("-> "):
+            link(home / file, home / text.removeprefix("-> "))
+        else:
+            write(home / file, text)
+    found = [f for f in audit(load(home)) if f.id == "instructions-split"]
+    assert [f.harness for f in found] == out
+    assert all(ANTIGRAVITY in f.message for f in found if f.harness == ANTIGRAVITY)
+
+
+def test_two_agents_out_of_step_are_named_together(home: Path, standins: Standins) -> None:
+    """Whichever two are installed."""
+    write(home / CLAUDE, "x\n")
+    write(home / CODEX, "y\n")
+    write(home / ITS[1], "z\n")
+    standins.remove("codex")
+    (home / CODEX).unlink()
+    (home / ".codex").rmdir()
+    standins.add_agy()
+    (found,) = audit(load(home))
+    assert (found.id, found.harness, found.path) == ("instructions-split", None, home / CLAUDE)
+    assert found.message.startswith(
+        "claude-code and antigravity get different instructions: ~/.claude/CLAUDE.md and "
+        "~/.gemini/GEMINI.md differ"
+    )
+
+
+# --- in a project ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_project_findings_name_it_where_it_reads_what_codex_reads(home: Path, moved: bool) -> None:
+    """On every machine, whichever agents it has."""
+    table = 'project_skills_dir = ".gemini/skills"\nproject_instructions = "GEMINI.md"\n'
+    cfg = load(home, "[harness.antigravity]\n" + table if moved else "")
+    p = repo(home / "p", {"CLAUDE.md": "x\n"})
+    skill(p / ".claude" / "skills", "a")
+    found = {f.id: f.message for f in doctor.check_project(cfg, p)}
+    who = "Codex" if moved else "Codex and Antigravity"
+    assert found["agents-md-missing"].startswith(f"{who} get{'s' if moved else ''} no instructions")
+    assert found["claude-only-skills"].startswith(f"{who} can't see 1 skill in .claude/skills")
 
 
 # --- what still leaves it out -----------------------------------------------------------
@@ -270,5 +427,19 @@ def test_a_skill_in_three_agents_fits_80_columns(home: Path, standins: Standins)
         assert rows(app, "skills")[1][1:] == ["linked", "linked", "linked"]
         table = app.query_one("#skills-table", DataTable)
         assert table.virtual_size.width <= table.size.width
+
+        # One Codex has and it wasn't meant to see: shown, and no problem.
+        load(home, MINE + 'harnesses = ["codex"]\n')
+        await pilot.press("r")
+        await settle(pilot)
+        await pilot.press("s")
+        await settle(pilot)
+        await pilot.press("y")
+        await settle(pilot)
+        await pilot.press("escape")
+        await settle(pilot)
+        source, row = rows(app, "skills")
+        assert (source[1:], row[1:]) == (["", "", ""], ["-", "linked", "shared"])
+        assert attention(app, "global") == "Global: nothing needs attention"
 
     drive(scenario)
