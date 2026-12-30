@@ -10,6 +10,10 @@ uv run ruff format --check .
 uv run ty check
 ```
 
+The tests run in up to four processes; add `-n0` to run a few in one, or to
+use a debugger. CI doesn't run the checks on a draft pull request: they start
+when it is marked ready, and a new push cancels the run before it.
+
 [docs/design.md](docs/design.md) holds the contracts: change it first when one
 changes.
 

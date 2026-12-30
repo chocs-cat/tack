@@ -12,7 +12,9 @@ project until the maintainer has approved its design and it is active.
 Checks, all of which must pass: `uv run pytest`, `uv run ruff check .`,
 `uv run ruff format --check .`, `uv run ty check`. Tests build everything in a
 temporary directory with a scratch `HOME` (see `tests/conftest.py`); never
-let one touch the real home directory. CI runs them on Linux with Python 3.11
+let one touch the real home directory. They run in up to four processes;
+`-n0` runs in one, for a test or two. CI runs the checks on pull requests that
+aren't drafts, on Linux with Python 3.11
 and 3.14 (macOS is checked by local runs); change the matrix in
 `[repokit.ci]` in `.agents/repokit.toml`, and keep it small: a job needs a
 reason there.
@@ -151,8 +153,15 @@ the code site and in the doc that carries the rule.
 - **Gate:** the command AGENTS.md's *Commands* section gives for running
   every check, until it has one: `uv run pytest && uv run ruff check . && uv
   run ruff format --check . && uv run ty check`, which runs the tests, the
-  linter, the format check and the type checker. It passes before every unit
-  commit and push.
+  linter, the format check and the type checker. It passes once on the
+  finished change, before its pull request is marked ready, or before the push
+  when it opens ready (`relay:quick`, a rework). It isn't run for a change to
+  docs or instructions only.
+- **Unit checks:** what passes before every other unit commit, in place of the
+  gate: the tests of the modules the unit touches and of what calls them, and
+  the three other commands. The commit's last line says so (`unit checks:
+  green`), and the last unit's gives the gate's line. After the gate has
+  passed, a fix to the tests alone needs only those tests and the linters.
 - **Gate budget:** 11 minutes. A change that pushes the gate past it makes its
   tests cheaper first.
 - **Risky changes:** stored data, job handling, anything that could interrupt

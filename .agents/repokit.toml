@@ -48,7 +48,7 @@ name = "test"
 system = "macos"
 versions = ["3.14"]
 where = "local"
-reason = "tack ships to macOS through Homebrew (python@3.14); the maintainer runs the gate there before every push, and no macOS job has failed alone"
+reason = "tack ships to macOS through Homebrew (python@3.14); the full gate runs there before a pull request is marked ready, and no macOS job has failed alone"
 
 [[repokit.ci.job]]
 name = "lint"
