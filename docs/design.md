@@ -713,8 +713,9 @@ Some plugins are **kept** exactly as they are, not copied, installed,
 reinstalled or uninstalled (DEC-12): those that a source `sync` holds, a source
 whose root isn't there or one whose catalog is broken selects or is recorded as
 supplying; a collided name; a plugin whose copy fails; one from another
-repository whose clone isn't `ok`; and one that an agent [passed
-over](#installed-agents) has and no other agent gets. So an unreachable remote,
+repository whose clone isn't `ok`; one that an agent [passed
+over](#installed-agents) has and no other agent gets; and, in Antigravity
+alone, one that [no longer fits](#plugins-in-antigravity) there. So an unreachable remote,
 an upstream typo or a shorter `PATH` never uninstalls anything.
 
 tack never enables or disables a plugin (DEC-5). Turning one off in an agent
