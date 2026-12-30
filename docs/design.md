@@ -745,9 +745,9 @@ Code plugin's commands and hooks as it goes. So there:
   first one it reads (see [Harness facts](#harness-facts-tack-relies-on)) must
   have a name, the catalog's. A selected plugin that doesn't fit is reported for
   Antigravity as one tack can't deploy, and still goes to the other agents;
-  limiting its `harnesses` settles it. One that fitted when tack installed it
-  and no longer does is uninstalled there, as any plugin tack can no longer
-  deploy is.
+  limiting its `harnesses` settles it. Its state is `missing`; or, when tack
+  installed a version that did fit, `stale`: that one is kept there as it is, so
+  an upstream typo doesn't uninstall it (DEC-12).
 - **A plugin can start turned off**, when it has settings to fill in. It then
   reads `disabled` until the user turns it on in Antigravity (DEC-5).
 
@@ -946,7 +946,9 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   nothing to switch to yet, so tack leaves the source alone and says nothing.
   A source that also targets a harness that takes no plugins
   is left alone, since the switch would take the skills away there. So is one
-  in a manifest that already has the shipped source: `doctor` reports the
+  that goes to Antigravity where only its folder is there: its app and IDE read
+  the linked skills, and without `agy` nothing can install the plugin. And so is
+  one in a manifest that already has the shipped source: `doctor` reports the
   skills deployed twice, and `tack remove` drops the old source. `offer`
   doesn't matter here.
 - **Refresh.** When tack's copy of the plugin, or Codex's or Antigravity's,
