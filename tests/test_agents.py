@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
@@ -582,6 +583,73 @@ def test_stand_ins_answer_only_plugin_json_commands(standins: Standins) -> None:
         assert r.returncode == 2
         assert "stand-in" in r.stderr
     assert len(standins.calls("claude")) == 2
+
+
+# --- the stand-in agy -------------------------------------------------------------------
+
+
+def agy(*args: str) -> tuple[int, str, str]:
+    r = subprocess.run(["agy", "plugin", *args], capture_output=True, text=True, check=False)
+    return r.returncode, r.stdout, r.stderr
+
+
+def agy_list() -> dict[str, bool]:
+    code, out, _ = agy("list", "--json")
+    assert code == 0
+    return {p["name"]: p["enabled"] for p in json.loads(out)}
+
+
+def test_agy_is_there_only_when_a_test_asks(home: Path, standins: Standins) -> None:
+    assert shutil.which("agy") is None
+    standins.add_agy()
+    assert shutil.which("agy") == str(standins.bin_dir / "agy")
+    assert not (home / ".gemini").exists()
+    assert agy_list() == {}
+    assert (home / ".gemini" / "config").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("manifests", "name"),
+    [
+        ({rel: "first", later: "later"}, "first")
+        for rel, later in itertools.pairwise(standin.AGY_MANIFESTS)
+    ]
+    + [
+        ({"plugin.json": None, ".claude-plugin/plugin.json": "good"}, None),
+        ({"plugin.json": "", ".claude-plugin/plugin.json": "good"}, None),
+        ({".codex-plugin/plugin.json": "good"}, None),
+        ({}, None),
+    ],
+)
+def test_agy_names_a_plugin_by_its_first_manifest(
+    tmp_path: Path, standins: Standins, manifests: dict[str, str | None], name: str | None
+) -> None:
+    standins.add_agy()
+    write(tmp_path / "p" / "README.md")
+    for rel, said in manifests.items():
+        write(tmp_path / "p" / rel, "not JSON" if said is None else json.dumps({"name": said}))
+    code, _, err = agy("install", str(tmp_path / "p"))
+    assert (code, err.startswith("Error: ")) == ((0, False) if name else (1, True))
+    assert list(agy_list()) == ([name] if name else [])
+
+
+def test_agy_replaces_whatever_has_the_name(tmp_path: Path, standins: Standins) -> None:
+    standins.add_agy()
+    theirs = standins.agy_plugin("foo")
+    write(theirs / "theirs.md")
+    write(tmp_path / "p" / ".claude-plugin" / "plugin.json", '{"name": "foo"}')
+    write(tmp_path / "p" / "mine.md")
+    standins.agy_switch("foo", on=False)
+
+    assert agy("install", str(tmp_path / "p"))[0] == 0
+    assert (theirs / "mine.md").exists()
+    assert not (theirs / "theirs.md").exists()
+    assert agy_list() == {"foo": False}  # it stays off, until it is uninstalled
+
+    assert agy("uninstall", "foo")[0] == 0
+    assert agy("uninstall", "foo")[0] == 1
+    assert agy("install", str(tmp_path / "p"))[0] == 0
+    assert agy_list() == {"foo": True}
 
 
 def test_codex_commands_take_no_scope(paths: Paths, standins: Standins) -> None:

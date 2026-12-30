@@ -1,6 +1,6 @@
 """Antigravity, the third built-in agent: installed or not, what it gets from
 `sync`, and what still leaves it out (design.md *Harness fields*, *Installed
-agents*). No test gives it a CLI that answers: tack has no reason to run it."""
+agents*). Its plugins are in test_antigravity_plugins.py."""
 
 from __future__ import annotations
 

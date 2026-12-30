@@ -1642,7 +1642,8 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   check.
 
 Antigravity, verified 2026-12-29 against its CLI, `agy` 1.6.4: the plugin
-facts in a scratch `HOME`, the rest from its documentation and changelog, as
+facts in a scratch `HOME` (checked by `tools/agent_facts.py`, 2026-12-30, all
+but the conversions and a plugin that starts turned off), the rest from its documentation and changelog, as
 loading skills, rules or hooks needs a signed-in session. The Antigravity app
 and IDE share `~/.gemini/config`.
 
@@ -1686,8 +1687,9 @@ and IDE share `~/.gemini/config`.
   and converts its hooks. Installing again, or over a plugin of that name from
   anywhere else, replaces it whole without asking, an edited `mcp_config.json`
   included, and leaves it turned off if it was; a refused install leaves the old
-  one. `uninstall` forgets that it was off. On macOS, `uninstall` takes the name
-  in any case. A plugin whose MCP servers have variables to fill in starts
+  one. `uninstall` forgets that it was off. Where the file system ignores case,
+  as on macOS, so does it: `install` replaces a plugin whose name differs only in
+  case, and `uninstall` takes the name in any. A plugin whose MCP servers have variables to fill in starts
   turned off, by its changelog: `list` gave `enabled` for each one tried, signed
   out. Whether a plugin is on is kept in `~/.gemini/config/config.json`, by its
   name.
