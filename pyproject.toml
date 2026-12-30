@@ -47,6 +47,9 @@ include = ["src", "tests", "docs", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# In parallel, on four processes at most, so a run leaves room on the machine.
+# `-n0` runs in one process, for a single test or a debugger.
+addopts = "-n auto --maxprocesses=4"
 
 [tool.ty.environment]
 python-version = "3.11"
@@ -64,6 +67,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PT", "C4", "PERF", "PTH"
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.16.9",
     "ty==1.5.0",
 ]
