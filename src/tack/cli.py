@@ -71,7 +71,7 @@ CHECK = "upgrade.check"
 WHAT = """\
 tack makes your coding agents interchangeable: whether you start Claude Code,
 Codex or Antigravity, you get the same skills and instructions, globally and in
-your projects. Claude Code and Codex share plugins and hooks as well."""
+your projects, and the same plugins. Claude Code and Codex share hooks as well."""
 GLOBAL = "Global: what your agents have everywhere, managed by tack from tack.toml"
 PROJECTS = "Projects: what a repository gives any agent, checked by tack, fixed on request"
 ITSELF = "tack itself"

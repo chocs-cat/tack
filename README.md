@@ -5,7 +5,7 @@
 
 tack makes your coding agents interchangeable: whether you start Claude Code,
 Codex or Antigravity, you get the same skills and instructions, globally and in
-your projects. Claude Code and Codex share plugins and hooks as well.
+your projects, and the same plugins. Claude Code and Codex share hooks as well.
 
 It works at two scopes:
 
@@ -171,7 +171,7 @@ Each `[[source]]` selects skills and, optionally, plugins:
 | `ref` | remote's default branch | The branch or tag a git source follows. |
 | `subdir` | `skills` | The skills directory, relative to the source root. |
 | `skills` | `"*"` | All skills, or a list of names and `{ name = "a", harnesses = ["codex"] }` tables. `[]` selects none and needs no skills directory, only the source root. |
-| `plugins` | `[]` | Plugins from the source's catalog: `"*"`, or a list shaped like `skills`. Only `claude-code` and `codex` take plugins. |
+| `plugins` | `[]` | Plugins from the source's catalog: `"*"`, or a list shaped like `skills`. Only the built-in agents, `claude-code`, `codex` and `antigravity`, take plugins. |
 | `harnesses` | every installed agent | The agents the whole source goes to; a skill or plugin entry may limit itself further. Naming one [requires it](#which-agents). An empty list is an error. |
 | `autocommit` / `autopush` | `false` | Commit a path source's skill edits when tack changes things, and optionally push them. |
 
@@ -199,8 +199,8 @@ list.
 | Codex | `codex` | `~/.agents/skills` | `~/.codex/AGENTS.md` |
 | Antigravity | `antigravity` | `~/.gemini/config/skills` | `AGENTS.md` and `GEMINI.md`, in `~/.gemini` and `~/.gemini/config` |
 
-Antigravity gets skills, and has its instructions checked. tack doesn't install
-plugins there or check its hooks yet.
+Antigravity gets skills and [plugins](#plugins-in-antigravity), and has its
+instructions checked. tack doesn't check its hooks yet.
 
 Antigravity also reads Codex's skills directory, so it sees a skill you limited
 to Codex. tack can't prevent that: `tack status` shows the skill as `shared`
@@ -235,12 +235,13 @@ install for a plugin not yet cloned.
 
 `sync` copies selected plugins into a local marketplace named `tack`, then
 registers it and installs `<name>@tack` through `claude plugin` and `codex
-plugin`. `claude` or `codex` is needed on `PATH` only when a selected plugin
+plugin`; [Antigravity](#plugins-in-antigravity) installs each copy by itself.
+An agent's CLI is needed on `PATH` only when a selected plugin
 targets that agent; a missing CLI or a failed command is an `agent` problem
-(exit `1`), and skills and the other agent's plugins still deploy. When a
+(exit `1`), and skills and the other agents' plugins still deploy. When a
 source's plugins go to no agent here, `sync` says so in a note, with the CLI
-that is missing. Changed files are copied again, with Codex reinstalled; Claude
-Code loads tack's copy in place. A plugin turned off in Codex is reinstalled
+that is missing. Changed files are copied again, with Codex and Antigravity
+reinstalled; Claude Code loads tack's copy in place. A plugin turned off in Codex is reinstalled
 only once you turn it on, since reinstalling would turn it on. Deselected
 plugins are uninstalled, including through `tack remove`.
 
@@ -268,17 +269,19 @@ edited by hand. The TUI's Skills & Plugins tab shows each selected plugin's
 state in each agent, and what is wrong with it.
 
 `tack status` shows each selected plugin's state in each agent it targets,
-read through `claude plugin list` and `codex plugin list` (and their
-`marketplace list`), which it runs only for an agent a selected plugin
+read through `claude plugin list`, `codex plugin list` (and their
+`marketplace list`) and `agy plugin list`, which it runs only for an agent a selected plugin
 targets; it changes nothing. A plugin is in the first of these that applies:
 
 - `collision`: two sources select the name; tack deploys neither.
 - `unavailable`: the agent's CLI isn't on `PATH`, or listing its plugins fails or
   takes more than 15 seconds.
-- `conflict`: the agent has a marketplace named `tack` that isn't tack's.
+- `conflict`: the agent has a marketplace named `tack` that isn't tack's, or
+  Antigravity has a plugin of that name that tack didn't install.
 - `missing`: not installed.
 - `disabled`: installed, but turned off in the agent; tack leaves it off.
-- `stale`: tack's copy, or Codex's, predates the plugin's files; `sync` refreshes it.
+- `stale`: tack's copy, or Codex's or Antigravity's, predates the plugin's files;
+  `sync` refreshes it.
 - `installed`: installed from tack's marketplace, enabled, and current.
 
 Plugins are read from their source as it is now: for a source whose own
@@ -309,7 +312,27 @@ end leaves the plugins uncompared and says why. `--json` gives each source `plug
 as `{"from", "to"}`) and `plugins_error` (null unless the catalog is
 broken), and each commit `plugins`. A source that selects no plugins is
 reported as before. `tack update` then takes the change: tack's copy is
-refreshed and the plugin reinstalled in Codex.
+refreshed and the plugin reinstalled in Codex and Antigravity.
+
+#### Plugins in Antigravity
+
+Antigravity registers no marketplace, so tack runs `agy plugin install` on its
+copy of each plugin. What differs there:
+
+- **No `@tack`.** A plugin is just `<name>`, and only tack's own record
+  (`~/.local/state/tack/state.json`) says that tack installed it.
+- **A plugin you installed there yourself is never replaced.** If you select one
+  of the same name, `sync` reports a `conflict` and leaves yours alone. Uninstall
+  it (`agy plugin uninstall NAME`) and sync again to get tack's. If `state.json`
+  is lost, tack's own plugins there become conflicts too, cleared the same way.
+- **Not every plugin fits.** Antigravity goes by the first manifest it finds of
+  `.antigravity-plugin/plugin.json`, `.gemini-plugin/plugin.json`, `plugin.json`,
+  `gemini-extension.json` and `.claude-plugin/plugin.json`, which has to give the
+  plugin the name its catalog does. `sync` reports one that doesn't fit, and still
+  installs it in the other agents; limit its `harnesses` to those to settle it.
+  One that used to fit is left there as it was.
+- **A plugin you turned off there** is still brought up to date, and stays off.
+  One with settings to fill in may start turned off, until you turn it on.
 
 ### What `tack doctor` checks globally
 
@@ -318,14 +341,14 @@ instruction files that give your agents different instructions
 (`instructions-split`, once for each agent out of step with the others); skills
 [Antigravity sees](#which-agents) though they are Codex's; hooks only one of
 Claude Code and Codex runs; and sources with pending edits. For plugins, it lists
-Claude Code's and Codex's (with the same two `list` commands, for each whose CLI
+each agent's (with the same `list` commands, for each whose CLI
 is on `PATH`), whether or not the manifest selects any; `--projects-only` runs
-neither. A finding about an agent's plugins names the agent:
+none. A finding about an agent's plugins names the agent:
 
 - `not-synced` (warn): a selected plugin that is `missing`, `disabled` or
   `stale` in an agent, or that an agent can't take (`unavailable`,
   `conflict`); a listed plugin the source's catalog lacks, one tack can't
-  deploy, a broken catalog, a plugin whose files can't be read, so that
+  deploy, or can't deploy [to Antigravity](#plugins-in-antigravity), a broken catalog, a plugin whose files can't be read, so that
   `sync` can't copy it (at its directory, with the reason `sync` gives), or
   one whose clone is in the way or has local changes (at the clone); one
   of tack's plugins that `sync` would uninstall.
@@ -334,18 +357,19 @@ neither. A finding about an agent's plugins names the agent:
   installed there from another marketplace, so the agent loads both.
 - `duplicate-plugin-skill` (warn): a plugin tack deploys to an agent carries
   a skill tack also links there, so the agent loads it twice (`wrangler` and
-  `cf:wrangler`). It is located at the plugin's directory and reads only the
+  `cf:wrangler`). For Antigravity, a skill linked for Codex counts too. It is located at the plugin's directory and reads only the
   manifest and files, so it needs no agent CLI. The fix is a manifest edit:
   `skills = []` for the source, or deselect the plugin or the skill.
 - `unmanaged-plugin` (info): a plugin installed from another marketplace, by
   hand or by another manager; selecting it from its source keeps it the same
-  across agents and machines.
+  across agents and machines. In Antigravity, any plugin tack didn't install:
+  uninstall it there before you select it.
 
 An agent's problem is a finding wherever `sync` reports it: a CLI that isn't
 on `PATH` when a selected plugin targets that agent, a failing `list`
 whenever `sync` would run that agent at all (a selected plugin targets it,
-tack has recorded installs there, or tack's marketplace exists), and a
-foreign `tack` marketplace when a selected plugin targets the agent or tack
+tack has recorded installs there, or, but for Antigravity, tack's marketplace
+exists), and a foreign `tack` marketplace when a selected plugin targets the agent or tack
 has recorded installs there. Its finding names the plugins it stops that
 have no finding of their own, or says only what is wrong with the agent.
 
@@ -507,7 +531,7 @@ name = "tack"
 shipped = true
 ```
 
-Claude Code and Codex install it as `tack@tack`, straight from the installed
+Claude Code and Codex install it as `tack@tack`, and Antigravity as `tack`, straight from the installed
 tack, so the skills always describe the commands you have. It has no pin and
 `outdated` and `update` don't take it: upgrading tack is what updates it. The
 entry takes only `name` and `harnesses` beside `shipped`, and a manifest has at
@@ -525,14 +549,14 @@ commits nothing.
 
 - **Offers it** while the manifest doesn't have it: the TUI at each start, a
   command at most once a day. "Don't ask again" sets `[plugin] offer = false`,
-  as does `tack remove tack`. It doesn't ask when neither Claude Code nor Codex is
-  installed or another source already uses the name `tack`.
+  as does `tack remove tack`. It doesn't ask when none of `claude`, `codex` and
+  `agy` is on `PATH`, or when another source already uses the name `tack`.
 - **Switches to it** a manifest that takes the skills from this repository
   (`tack add https://github.com/chocs-cat/tack.git`), without asking, and says
   so in one line. The plugin is installed first; if that fails, the old source
-  stays as it was. A source that also targets a harness without plugins is
-  left alone.
-- **Refreshes it** after you upgrade tack, in Claude Code and Codex where
+  stays as it was. A source that also targets a harness without plugins, or
+  Antigravity where `agy` isn't on `PATH`, is left alone.
+- **Refreshes it** after you upgrade tack, in each agent where it is
   installed; one you turned off in an agent stays off. Only the tack that last
   deployed the plugin does this, so trying a second copy of tack doesn't
   replace your skills; its own `tack sync` takes the plugin over.

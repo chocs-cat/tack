@@ -607,7 +607,7 @@ the source's other plugins and exits `1`, and `add` refuses it.
 
 A plugin's **version** is the first string `version` in its
 `.claude-plugin/plugin.json`, `plugin.json` or `.codex-plugin/plugin.json`,
-else its catalog entry's, else none: both agents prefer `plugin.json` to the
+else its catalog entry's, else none: Claude Code and Codex prefer `plugin.json` to the
 entry. Its **description** is read the same way.
 
 ### Selecting plugins
@@ -1515,7 +1515,7 @@ skills, and symlinked plugin directories:
   succeeds whether or not the plugin is installed, and `marketplace remove`
   leaves the marketplace's plugins installed. Codex rewrites `config.toml`
   itself.
-- **Symlinked plugin directories.** Both agents installed a plugin whose
+- **Symlinked plugin directories.** Claude Code and Codex installed a plugin whose
   directory in a local marketplace is a symlink to a directory outside it, but
   Claude Code's `plugin validate` says it dereferences only symlinks that stay
   inside the marketplace; tack doesn't rely on it (DEC-2).

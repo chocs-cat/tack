@@ -537,7 +537,7 @@ def test_codex_list_hides_plugins_its_catalog_lacks(paths: Paths, standins: Stan
         ok(agents.run(agents.register(h, mkt), paths))
         for n in ("foo", "bar"):
             ok(agents.run(agents.install(h, n, paths), paths))
-    # bar's catalog entry goes; neither agent uninstalls it.
+    # bar's catalog entry goes; neither uninstalls it.
     src = paths.data_dir.parent / "src" / "foo"
     plugins.update(paths, [plugins.Wanted("foo", src, {"name": "foo", "source": "./foo"})])
     standins.plugin("claude", "lost@gone")
