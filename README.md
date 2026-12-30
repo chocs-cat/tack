@@ -191,7 +191,8 @@ since gone stays until you deselect it.
 
 Naming an agent in `harnesses` requires it: tack deploys there and checks it
 whether or not it is installed. So a list of every agent isn't the same as no
-list.
+list. tack 0.12 and older refuse a manifest that names `antigravity`, so upgrade
+every machine that shares one.
 
 | Agent | Name in `harnesses` | Skills are linked into | Instructions file |
 |---|---|---|---|
@@ -414,15 +415,6 @@ that stands beside another instructions file, since it can't tell which text sho
 win: put what every agent needs in `AGENTS.md`, move what is for Antigravity only to
 a rule in `.agents/rules/`, and delete `GEMINI.md`.
 
-#### Hooks in Antigravity
-
-`tack fix` never writes Antigravity's hook file, `.agents/hooks.json`. A hook copied
-there would look like protection and give none: its events, tool names (`run_command`
-for `Bash`) and payload (`toolCall.name`, `toolCall.args`) are its own. To block a
-command there, a hook script has to print `{"decision": "deny"}` and exit `0`; one
-that exits with an error, as it may in Claude Code and Codex, blocks nothing. Once
-your script does that, register it by hand.
-
 `plugin-one-harness` compares the plugin settings a project commits:
 `enabledPlugins` in `.claude/settings.json` against `enabled` in each
 `[plugins."<name>@<marketplace>"]` table of `.codex/config.toml`, matching
@@ -433,6 +425,15 @@ naming that agent, with what to add to the other file. It reads only those
 two files and runs no agent. There is no `tack fix` for it: only you know the other agent's name for the
 marketplace. A settings file that can't be parsed is `unreadable-file`, and
 the project's plugin settings go unchecked until it is fixed.
+
+#### Hooks in Antigravity
+
+`tack fix` never writes Antigravity's hook file, `.agents/hooks.json`. A hook copied
+there would look like protection and give none: its events, tool names (`run_command`
+for `Bash`) and payload (`toolCall.name`, `toolCall.args`) are its own. To block a
+command there, a hook script has to print `{"decision": "deny"}` and exit `0`; one
+that exits with an error, as it may in Claude Code and Codex, blocks nothing. Once
+your script does that, register it by hand.
 
 ### Fixing a project
 
