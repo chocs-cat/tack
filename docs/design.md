@@ -1680,7 +1680,8 @@ and IDE share `~/.gemini/config`.
   plugin into `~/.gemini/config/plugins/<name>/`, by the `name` in its manifest:
   the first there is of `.antigravity-plugin/plugin.json`,
   `.gemini-plugin/plugin.json`, `plugin.json`, `gemini-extension.json` and
-  `.claude-plugin/plugin.json`. One without a name, or that isn't valid JSON, is
+  `.claude-plugin/plugin.json`. The key counts in any case (`Name`), and the last
+  one wins (tried by hand, 2026-12-30). One without a name, or that isn't valid JSON, is
   refused, even with a good one after it, as is a directory with only
   `.codex-plugin/plugin.json` or no manifest (re-checked 2026-12-30). It turns a
   Claude Code plugin's `commands/` into skills named `<plugin>-cmd-<command>`
