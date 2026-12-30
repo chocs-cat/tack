@@ -30,7 +30,7 @@ Issues = "https://github.com/chocs-cat/tack/issues"
 tack = "tack.cli:main"
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
@@ -68,6 +68,6 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PT", "C4", "PERF", "PTH"
 dev = [
     "pytest>=9.1.1",
     "pytest-xdist>=3.9.0",
-    "ruff>=0.16.9",
+    "ruff>=0.17.8",
     "ty==1.5.0",
 ]
