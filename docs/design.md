@@ -472,7 +472,8 @@ clones it, then refuses (exit `2`, nothing written, a fresh clone removed):
   read, and a skill or plugin that would collide with another source's
   (DEC-11). A plugin from
   [another repository](#plugins-from-other-repositories) is checked by its
-  catalog entry alone.
+  catalog entry alone. One that only [Antigravity can't
+  take](#plugins-in-antigravity) is added, and the sync reports it.
 
 Otherwise it appends the table and syncs. A git source it can't reach is
 reported (exit `1`) with nothing written. A new source is always pinned
@@ -693,9 +694,10 @@ is the command line it runs. `--dry-run` runs only the agents' `list` commands
 and writes nothing. `--adopt` doesn't apply to plugins.
 
 `sync` runs a harness's CLI only when a selected plugin targets the harness,
-the record lists a plugin there, or tack's marketplace directory exists, so a
-manifest without plugins never needs an agent installed (DEC-3). Problems
-(exit `1`) leave everything else to carry on:
+the record lists a plugin there, or tack's marketplace directory exists (not a
+reason in Antigravity, which has nothing to unregister), so a manifest without
+plugins never needs an agent installed (DEC-3). Problems (exit `1`) leave
+everything else to carry on:
 
 - `agent`: a CLI that isn't on `PATH` in a harness a selected plugin targets,
   or a command that fails, with the agent's message. A failing `list` stops
@@ -704,7 +706,8 @@ manifest without plugins never needs an agent installed (DEC-3). Problems
 - `source`: a broken catalog, a plugin tack can't deploy, one whose copy
   fails, or one whose clone can't be brought to its commit.
 - `collision`: a plugin name two sources select.
-- `conflict`: a foreign marketplace named `tack` (below).
+- `conflict`: a foreign marketplace named `tack` (below), or in Antigravity a
+  foreign plugin with a selected one's name.
 
 Some plugins are **kept** exactly as they are, not copied, installed,
 reinstalled or uninstalled (DEC-12): those that a source `sync` holds, a source
@@ -729,18 +732,22 @@ Code plugin's commands and hooks as it goes. So there:
 - **tack installs each plugin from its copy** in tack's marketplace, and
   reinstalls it the same way. Nothing is registered. Reinstalling keeps a plugin
   the user turned off turned off, so one that is off is brought up to date too.
+  It replaces the installed files whole, edits made there included.
 - **A plugin has no marketplace in its name**, so there is one plugin per name,
   and only the ownership record says that tack installed it. A plugin with a
   selected plugin's name that the record doesn't list is a `conflict`: `sync`
   leaves it alone, since installing would replace it, and the message says to
   uninstall it first. That includes tack's own installs after `state.json` is
-  lost.
-- **Not every plugin can go there.** Antigravity needs a manifest it reads
-  (`plugin.json` or `.claude-plugin/plugin.json`, not Codex's alone or only a
-  catalog entry), and names the plugin by it, so that name, when there is one,
-  must be the catalog's. A selected plugin that doesn't fit is reported for
+  lost, but not one that was cut short, however tack ended: that one is tack's,
+  and the next `sync` finishes it.
+- **Not every plugin can go there.** Antigravity needs a manifest it reads (not
+  Codex's alone or only a catalog entry), and names the plugin by it, so the
+  first one it reads (see [Harness facts](#harness-facts-tack-relies-on)) must
+  have a name, the catalog's. A selected plugin that doesn't fit is reported for
   Antigravity as one tack can't deploy, and still goes to the other agents;
-  limiting its `harnesses` settles it.
+  limiting its `harnesses` settles it. One that fitted when tack installed it
+  and no longer does is uninstalled there, as any plugin tack can no longer
+  deploy is.
 - **A plugin can start turned off**, when it has settings to fill in. It then
   reads `disabled` until the user turns it on in Antigravity (DEC-5).
 
@@ -1034,7 +1041,7 @@ output and the TUI word the problem instead.
 | `dangling-link` | error | A skill link whose target is gone. |
 | `not-synced` | warn | A selected skill missing from a harness it targets, or a link pointing somewhere other than the manifest says — including a tack link to a skill no longer selected, a listed skill its source doesn't have, and a source that isn't there (a missing `path`, a git source not yet checked out). Also a selected plugin that isn't `installed` in a harness it targets (any other [state](#plugin-states)), a tack plugin no longer selected, a listed or selected plugin its source's catalog doesn't have or tack can't deploy, and whatever else `sync` would report about plugins (DEC-7, DEC-19). |
 | `name-collision` | error | Two sources select the same skill name for the same harness, or the same plugin name for any harnesses (DEC-11). |
-| `unmanaged-plugin` | info | A plugin installed in a harness at user scope from a marketplace other than tack's and not in `ignore_marketplaces`: installed by hand or by another manager, so nothing keeps it the same across agents and machines. Selecting it from its source does. In Antigravity, any plugin the record doesn't list. |
+| `unmanaged-plugin` | info | A plugin installed in a harness at user scope from a marketplace other than tack's and not in `ignore_marketplaces`: installed by hand or by another manager, so nothing keeps it the same across agents and machines. Selecting it from its source does. In Antigravity, any plugin the record doesn't list and that isn't a `conflict`; there it has to be uninstalled before it is selected, or it becomes one. |
 | `duplicate-plugin` | warn | A plugin tack deploys to a harness is also installed there, under the same name, from another marketplace: the agent loads both. One from Codex's `openai-curated-remote` isn't seen, as tack lists Codex's plugins without its remote catalog. In Antigravity a name holds one plugin, so there it is a `conflict`, reported as `not-synced`. |
 | `duplicate-plugin-skill` | warn | A plugin tack deploys to a harness carries a skill tack also links there: the agent loads it twice, as `<skill>` and as `<plugin>:<skill>` (DEC-27). For Antigravity, a skill it reads from Codex's directory counts too. |
 | `shared-skill` | info | A skill selected for Codex and not for Antigravity, which [reads it anyway](#skills-antigravity-reads-from-codexs-directory). |
@@ -1053,7 +1060,8 @@ They count only user-scope installs, and read each source as it is now
 - **What `sync` would report.** Every plugin problem a `sync` dry run would
   report has a finding (DEC-19), and a plugin is named once: a problem with
   its source or clone is reported there instead of per harness, and
-  `unavailable` and `conflict` once per harness.
+  `unavailable` and `conflict` once per harness. In Antigravity a `conflict`,
+  and a plugin that doesn't fit, is one plugin's, and reported once for each.
 - **Leftovers.** `not-synced` for each of tack's plugins that `sync` would
   uninstall (step 4 of [Deploying](#deploying)), so never a kept one.
 - **Others' plugins.** A plugin that is a `duplicate-plugin` isn't also
@@ -1664,15 +1672,21 @@ and IDE share `~/.gemini/config`.
 - **Plugins** are managed by `agy plugin` (`install`, `uninstall`, `list`,
   `enable`, `disable`, `validate`, `import`). It knows only Google's own two
   marketplaces, with no command to add one. `install <directory>` copies a
-  plugin with a `plugin.json` or a `.claude-plugin/plugin.json` into
-  `~/.gemini/config/plugins/<name>/`, by the manifest's `name`, else the
-  directory's; it turns a Claude Code plugin's `commands/` into skills named
-  `<plugin>-cmd-<command>` and converts its hooks. Installing again, or over a
-  plugin of that name from anywhere else, replaces it whole without asking, and
-  leaves it turned off if it was. A directory with only
-  `.codex-plugin/plugin.json`, or no manifest, is refused. A plugin whose MCP
-  servers have variables to fill in starts turned off. Whether a plugin is on is
-  kept in `~/.gemini/config/config.json`, by its name.
+  plugin into `~/.gemini/config/plugins/<name>/`, by the `name` in its manifest:
+  the first there is of `.antigravity-plugin/plugin.json`,
+  `.gemini-plugin/plugin.json`, `plugin.json`, `gemini-extension.json` and
+  `.claude-plugin/plugin.json`. One without a name, or that isn't valid JSON, is
+  refused, even with a good one after it, as is a directory with only
+  `.codex-plugin/plugin.json` or no manifest (re-checked 2026-12-30). It turns a
+  Claude Code plugin's `commands/` into skills named `<plugin>-cmd-<command>`
+  and converts its hooks. Installing again, or over a plugin of that name from
+  anywhere else, replaces it whole without asking, an edited `mcp_config.json`
+  included, and leaves it turned off if it was; a refused install leaves the old
+  one. `uninstall` forgets that it was off. On macOS, `uninstall` takes the name
+  in any case. A plugin whose MCP servers have variables to fill in starts
+  turned off, by its changelog: `list` gave `enabled` for each one tried, signed
+  out. Whether a plugin is on is kept in `~/.gemini/config/config.json`, by its
+  name.
 - **`agy plugin list --json`** prints an array, one object per plugin with
   `name`, `enabled`, `version` when it has one, `source` (`claude-code` or
   `antigravity`, the kind of manifest, not where it came from), `path`, and the
