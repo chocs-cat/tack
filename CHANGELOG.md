@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.0](https://github.com/chocs-cat/tack/compare/v0.12.0...v0.13.0) (2026-12-30)
+
+
+### Features
+
+* check a project's GEMINI.md and Antigravity's hooks ([#209](https://github.com/chocs-cat/tack/issues/209)) ([266546d](https://github.com/chocs-cat/tack/commit/266546d1018cfc68ade62ee3b1a94e6a5126c640))
+* deploy plugins to Antigravity ([#203](https://github.com/chocs-cat/tack/issues/203)) ([9d33264](https://github.com/chocs-cat/tack/commit/9d332644c86a75208a84cd5a831e6fddecae3e18))
+* deploy skills to Antigravity, and show it beside the other agents ([#195](https://github.com/chocs-cat/tack/issues/195)) ([e3b87b4](https://github.com/chocs-cat/tack/commit/e3b87b4161174b13ff9191bcd5769986c7462e81)), refs [#192](https://github.com/chocs-cat/tack/issues/192) [#193](https://github.com/chocs-cat/tack/issues/193)
+* deploy to the agents that are installed ([#189](https://github.com/chocs-cat/tack/issues/189)) ([46d5745](https://github.com/chocs-cat/tack/commit/46d5745868ac772a2d72463b190c55d7b0367b79)), refs [#132](https://github.com/chocs-cat/tack/issues/132)
+
 ## [0.12.0](https://github.com/chocs-cat/tack/compare/v0.11.0...v0.12.0) (2026-12-28)
 
 
