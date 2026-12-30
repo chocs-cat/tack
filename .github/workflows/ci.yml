@@ -4,9 +4,17 @@ on:
   push:
     branches: [master]
   pull_request:
+    # The checks wait until a draft is marked ready, so that has to start a run.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of the commit before it. Each
+# push to master keeps its own run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   changes:
@@ -14,6 +22,7 @@ jobs:
     # workflow-level paths-ignore: a skipped workflow never reports `CI
     # passed`, so a pull request it skips would wait on it forever.
     name: changes
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,7 +65,7 @@ jobs:
     needs: changes
     # Anything but an explicit `false` runs it, so a failed `changes` job
     # still runs the checks instead of skipping them.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -69,7 +78,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     # Written from [repokit.ci] in .agents/repokit.toml: change the matrix
     # there first, and keep it small (a job needs a reason there).
@@ -94,7 +103,7 @@ jobs:
     # the tests, which run from the source tree, can't see.
     name: package
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -123,8 +132,10 @@ jobs:
   ok:
     # The one check branch protection requires, so the matrix can change
     # without editing the protection rule. Rename it only together with the
-    # protection rule.
-    name: CI passed
+    # protection rule. A draft runs none of the checks, so there this job has
+    # another name: `CI passed` stays missing, and the pull request can't merge,
+    # until the run that marking it ready starts.
+    name: ${{ github.event.pull_request.draft && 'draft, checks not run' || 'CI passed' }}
     # Without always(), a failed check skips this job, and a skipped job
     # reports success.
     if: always()
@@ -139,7 +150,8 @@ jobs:
       # job added to `needs` is covered with no other edit. Don't rewrite it
       # as a shell loop of `test … || …`: under `bash -e` only the last
       # iteration's status counts, so an earlier failure passes (#84).
-      - env:
+      - if: ${{ !github.event.pull_request.draft }}
+        env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -e '(.changes.outputs.code == "false") as $docs

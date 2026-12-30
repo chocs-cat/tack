@@ -43,7 +43,8 @@ def _job(name: str) -> list[str]:
     """The lines of the job with that name, from its `name:` line to the next
     job or the end of the file."""
     lines = WORKFLOW.read_text().splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == f"name: {name}"), None)
+    names = (f"name: {name}", f"|| '{name}' }}}}")  # the second, but for drafts
+    start = next((i for i, line in enumerate(lines) if line.strip().endswith(names)), None)
     assert start is not None, f"no job named `{name}`"
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].strip() and _indent(lines[i]) <= 2),
@@ -125,6 +126,19 @@ def test_the_script_reads_the_results_the_workflow_passes() -> None:
     }
     env = dict(re.findall(r"^\s+([A-Z]+): \$\{\{ (.+?) \}\}$", "\n".join(job), re.M))
     assert env == {"NEEDS": "toJSON(needs)"}
+
+
+def test_a_draft_runs_no_check_and_never_reports_ci_passed() -> None:
+    """A skipped job reports success, so the required check must be missing instead."""
+    draft = "github.event.pull_request.draft"
+    for name in ("changes", "lint (ruff, ty)", "package"):
+        (condition,) = [line for line in _job(name) if line.startswith("    if:")]
+        assert f"!{draft}" in condition
+    (test,) = [line for line in _job("test (${{ matrix.os }}, py${{ matrix.python }})")
+               if line.startswith("    if:")]  # fmt: skip
+    assert f"!{draft}" in test
+    assert _job("CI passed")[0].strip().startswith(f"name: ${{{{ {draft} && '")
+    assert "ready_for_review" in WORKFLOW.read_text()
 
 
 # --- which changes skip the checks ---------------------------------------------------
