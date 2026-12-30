@@ -607,7 +607,7 @@ the source's other plugins and exits `1`, and `add` refuses it.
 
 A plugin's **version** is the first string `version` in its
 `.claude-plugin/plugin.json`, `plugin.json` or `.codex-plugin/plugin.json`,
-else its catalog entry's, else none: both agents prefer `plugin.json` to the
+else its catalog entry's, else none: Claude Code and Codex prefer `plugin.json` to the
 entry. Its **description** is read the same way.
 
 ### Selecting plugins
@@ -948,8 +948,8 @@ never triggers it; there, `tack sync` deploys the plugin as it does any other.
   nothing to switch to yet, so tack leaves the source alone and says nothing.
   A source that also targets a harness that takes no plugins
   is left alone, since the switch would take the skills away there. So is one
-  that goes to Antigravity where only its folder is there: its app and IDE read
-  the linked skills, and without `agy` nothing can install the plugin. And so is
+  that goes to Antigravity, by its folder or by name, where `agy` isn't on `PATH`:
+  its app and IDE read the linked skills, and nothing can install the plugin. And so is
   one in a manifest that already has the shipped source: `doctor` reports the
   skills deployed twice, and `tack remove` drops the old source. `offer`
   doesn't matter here.
@@ -1515,7 +1515,7 @@ skills, and symlinked plugin directories:
   succeeds whether or not the plugin is installed, and `marketplace remove`
   leaves the marketplace's plugins installed. Codex rewrites `config.toml`
   itself.
-- **Symlinked plugin directories.** Both agents installed a plugin whose
+- **Symlinked plugin directories.** Claude Code and Codex installed a plugin whose
   directory in a local marketplace is a symlink to a directory outside it, but
   Claude Code's `plugin validate` says it dereferences only symlinks that stay
   inside the marketplace; tack doesn't rely on it (DEC-2).
@@ -1642,7 +1642,8 @@ codex-cli 0.160.1 as above, all but the stdin wait:
   check.
 
 Antigravity, verified 2026-12-29 against its CLI, `agy` 1.6.4: the plugin
-facts in a scratch `HOME`, the rest from its documentation and changelog, as
+facts in a scratch `HOME` (checked by `tools/agent_facts.py`, 2026-12-30, all
+but the conversions and a plugin that starts turned off), the rest from its documentation and changelog, as
 loading skills, rules or hooks needs a signed-in session. The Antigravity app
 and IDE share `~/.gemini/config`.
 
@@ -1679,15 +1680,17 @@ and IDE share `~/.gemini/config`.
   plugin into `~/.gemini/config/plugins/<name>/`, by the `name` in its manifest:
   the first there is of `.antigravity-plugin/plugin.json`,
   `.gemini-plugin/plugin.json`, `plugin.json`, `gemini-extension.json` and
-  `.claude-plugin/plugin.json`. One without a name, or that isn't valid JSON, is
+  `.claude-plugin/plugin.json`. The key counts in any case (`Name`), and the last
+  one wins (tried by hand, 2026-12-30). One without a name, or that isn't valid JSON, is
   refused, even with a good one after it, as is a directory with only
   `.codex-plugin/plugin.json` or no manifest (re-checked 2026-12-30). It turns a
   Claude Code plugin's `commands/` into skills named `<plugin>-cmd-<command>`
   and converts its hooks. Installing again, or over a plugin of that name from
   anywhere else, replaces it whole without asking, an edited `mcp_config.json`
   included, and leaves it turned off if it was; a refused install leaves the old
-  one. `uninstall` forgets that it was off. On macOS, `uninstall` takes the name
-  in any case. A plugin whose MCP servers have variables to fill in starts
+  one. `uninstall` forgets that it was off. Where the file system ignores case,
+  as on macOS, so does it: `install` replaces a plugin whose name differs only in
+  case, and `uninstall` takes the name in any. A plugin whose MCP servers have variables to fill in starts
   turned off, by its changelog: `list` gave `enabled` for each one tried, signed
   out. Whether a plugin is on is kept in `~/.gemini/config/config.json`, by its
   name.

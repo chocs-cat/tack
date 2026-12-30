@@ -1,8 +1,9 @@
-"""Stand-ins for the `claude` and `codex` CLIs, which no test may run.
+"""Stand-ins for the `claude`, `codex` and `agy` CLIs, which no test may run.
 
 `tests/conftest.py` writes two executables, `claude` and `codex`, first on
-PATH; both run this script, which answers their `plugin … --json` commands
-as design.md *Harness facts tack relies on* (its plugin facts) describes.
+PATH, and `agy` beside them when a test asks for it (`add_agy`), as having it
+is what makes Antigravity installed. All run this script, which answers their
+`plugin …` commands as design.md *Harness facts tack relies on* (its plugin facts) describes.
 It keeps what each agent has registered and installed in `state.json`, and
 appends every call to `calls.jsonl`, both in the directory the environment
 variable STANDIN_AGENTS_DIR names. Only this script reads that variable:
@@ -25,9 +26,18 @@ where `uninstall`, `enable` and `disable` at a scope without one fail.
 `state.json` keeps installs by plugin id, then by scope (Codex's are all
 `user`).
 
-Outside pytest: `python tests/standin.py bin <dir>` writes the two
+`agy` keeps its plugins where the real one does, in `~/.gemini/config`: a
+directory each, and in `config.json` which are off. It names a plugin by the
+first manifest it reads, and refuses it when that one is broken or nameless,
+whatever comes after it; it replaces a plugin of the same name without asking,
+wherever that came from, and leaves it off if it was; `uninstall` forgets that,
+and fails for a plugin that isn't there; `list` alone takes `--json`, and makes
+`~/.gemini/config`. Its conversions of commands and hooks aren't copied.
+
+Outside pytest: `python tests/standin.py bin <dir>` writes the three
 executables into `<dir>`; set STANDIN_AGENTS_DIR and put `<dir>` first on
-PATH (or pass them to `tools/agent_facts.py` as `--claude` and `--codex`).
+PATH (or pass them to `tools/agent_facts.py` as `--claude`, `--codex` and
+`--agy`).
 
 This file is also imported by the tests, for `Standins`, the helpers that
 seed the state, script an answer, take a stand-in away and read the log.
@@ -38,17 +48,25 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
+import signal
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 ENV = "STANDIN_AGENTS_DIR"
 CLIS = ("claude", "codex")
-HIDDEN = (*CLIS, "agy")  # the real agents no test may find on PATH
+AGY = "agy"
+HIDDEN = (*CLIS, AGY)  # the real agents no test may find on PATH
 STATE = "state.json"
 CALLS = "calls.jsonl"
-VERSIONS = {"claude": "2.1.289 (Claude Code; stand-in)", "codex": "codex-cli 0.157.1 (stand-in)"}
+VERSIONS = {
+    "claude": "2.1.289 (Claude Code; stand-in)",
+    "codex": "codex-cli 0.157.1 (stand-in)",
+    AGY: "1.6.4 (stand-in)",
+}
 
 # Where each agent looks for a directory marketplace's catalog, in order.
 CATALOGS = {
@@ -56,15 +74,24 @@ CATALOGS = {
     "codex": (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"),
 }
 
+# The manifests Antigravity reads, in order, and what `list` calls each kind.
+AGY_MANIFESTS = {
+    ".antigravity-plugin/plugin.json": "antigravity",
+    ".gemini-plugin/plugin.json": "antigravity",
+    "plugin.json": "antigravity",
+    "gemini-extension.json": "antigravity",
+    ".claude-plugin/plugin.json": "claude-code",
+}
+
 
 # --- the executables and PATH ---------------------------------------------------
 
 
-def write_bin(bin_dir: Path) -> None:
-    """Write the `claude` and `codex` stand-ins into `bin_dir`, to put first on PATH."""
+def write_bin(bin_dir: Path, clis: tuple[str, ...] = CLIS) -> None:
+    """Write the stand-ins for `clis` into `bin_dir`, to put first on PATH."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     python, script = shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve()))
-    for cli in CLIS:
+    for cli in clis:
         exe = bin_dir / cli
         exe.write_text(f'#!/bin/sh\nexec {python} {script} {cli} "$@"\n')
         exe.chmod(0o755)
@@ -176,15 +203,30 @@ class Standins:
         (self.bin_dir / cli).unlink()
 
     def add_agy(self) -> None:
-        """Put an `agy` on PATH, which makes Antigravity installed. tack has no
-        reason to run it yet, so it answers nothing and logs that it ran."""
-        exe, ran = self.bin_dir / "agy", self.directory / "agy-ran"
-        exe.write_text(f"#!/bin/sh\nmkdir -p {self.directory} && echo ran >> {ran}\nexit 1\n")
-        exe.chmod(0o755)
+        """Put `agy` on PATH, which makes Antigravity installed."""
+        write_bin(self.bin_dir, (AGY,))
 
     @property
     def agy_ran(self) -> bool:
-        return (self.directory / "agy-ran").exists()
+        return bool(self.calls(AGY))
+
+    def agy_plugin(self, name: str, text: str = "by hand") -> Path:
+        """Install a plugin in Antigravity as if by hand; its directory."""
+        d = _agy_dir() / "plugins" / name
+        d.mkdir(parents=True)
+        (d / "plugin.json").write_text(json.dumps({"name": name, "description": text}))
+        return d
+
+    def agy_switch(self, name: str, *, on: bool) -> None:
+        """Turn a plugin on or off there, as its user would."""
+        _agy_switch(name, on=on)
+
+    def cut_short(self, cli: str, args: list[str], *, after: bool, tack: bool = False) -> None:
+        """Have the next command `args` die, before or after doing its work, or
+        with `tack`, kill the process that ran it, as a closed terminal does."""
+        state = _load(self.directory)
+        state["cut"] = {"cli": cli, "args": args, "after": after, "tack": tack}
+        _save(self.directory, state)
 
     def calls(self, cli: str | None = None) -> list[Call]:
         try:
@@ -448,6 +490,93 @@ def codex(agent: Agent, args: list[str]) -> Any:
     raise Unknown
 
 
+def _agy_dir() -> Path:
+    return Path.home() / ".gemini" / "config"
+
+
+def _agy_off() -> list[str]:
+    try:
+        plugins = json.loads((_agy_dir() / "config.json").read_text())["plugins"]
+    except (OSError, KeyError):
+        return []
+    return [name for name, v in plugins.items() if v["enabled"] is False]
+
+
+def _agy_switch(name: str, *, on: bool) -> None:
+    off = {*_agy_off(), name} - ({name} if on else set())
+    doc = {"plugins": {n: {"enabled": False} for n in sorted(off)}}
+    _agy_dir().mkdir(parents=True, exist_ok=True)
+    (_agy_dir() / "config.json").write_text(json.dumps(doc))
+
+
+def _agy_manifest(directory: Path) -> tuple[str, dict[str, Any]]:
+    """The first manifest there is, and what it holds."""
+    if not directory.is_dir():
+        raise Failed(f"install target must be a directory: {directory}")
+    rel = next((rel for rel in AGY_MANIFESTS if (directory / rel).exists()), None)
+    if rel is None:
+        raise Failed(f"could not detect plugin structure at {directory}")
+    try:
+        doc = json.loads((directory / rel).read_bytes())
+    except ValueError as e:
+        raise Failed(f"parsing manifest: {e}") from e
+    if not isinstance(doc, dict) or not isinstance(doc.get("name", ""), str):
+        raise Failed("parsing manifest: json: cannot unmarshal")
+    if not doc.get("name"):
+        raise Failed("validating plugin name: invalid plugin name: name must not be empty")
+    return rel, doc
+
+
+def agy(args: list[str], *, as_json: bool) -> str:
+    """`agy plugin <args>`: the text it prints on success; Failed otherwise."""
+    home = _agy_dir()
+    plugins = home / "plugins"
+    match args:
+        case ["list"] if as_json:
+            home.mkdir(parents=True, exist_ok=True)
+            out = []
+            off = _agy_off()
+            for d in sorted(plugins.iterdir()) if plugins.is_dir() else []:
+                if d.name.startswith(".") or not (d / "plugin.json").is_file():
+                    continue
+                doc = json.loads((d / "plugin.json").read_text())
+                entry = {"name": d.name, "enabled": d.name not in off}
+                if "version" in doc:
+                    entry["version"] = doc["version"]
+                claude_code = (d / ".claude-plugin").exists()
+                entry["source"] = "claude-code" if claude_code else "antigravity"
+                out.append({**entry, "path": str(d)})
+            return json.dumps(out, indent=2)
+        case ["install", directory]:
+            _, doc = _agy_manifest(Path(directory))
+            dest = plugins / doc["name"]
+            plugins.mkdir(parents=True, exist_ok=True)
+            staged = Path(tempfile.mkdtemp(prefix=".install-", dir=plugins)) / "plugin"
+            shutil.copytree(directory, staged)
+            kept = {k: v for k, v in doc.items() if k in ("name", "version", "description")}
+            (staged / "plugin.json").write_text(json.dumps(kept))
+            replaced = dest.exists()
+            if replaced:
+                shutil.rmtree(dest)
+            staged.rename(dest)
+            staged.parent.rmdir()
+            more = " (replaced existing installation)" if replaced else ""
+            return f"  [ok]    {doc['name']}\n          Installed to {dest}{more}"
+        case ["uninstall", name]:
+            if not (plugins / name / "plugin.json").is_file():
+                raise Failed(f'error uninstalling plugin: plugin "{name}" is not installed')
+            shutil.rmtree(plugins / name)
+            if name in _agy_off():
+                _agy_switch(name, on=True)
+            return f'Uninstalled plugin "{name}"'
+        case ["enable" | "disable" as verb, name]:
+            if not (plugins / name).is_dir():
+                raise Failed(f'plugin "{name}" is not installed')
+            _agy_switch(name, on=verb == "enable")
+            return f'{verb.capitalize()}d plugin "{name}"'
+    raise Unknown
+
+
 class Unknown(Exception):
     """A command the stand-in doesn't know."""
 
@@ -455,7 +584,7 @@ class Unknown(Exception):
 def main(argv: list[str]) -> int:
     cli, args = argv[0], argv[1:]
     if cli == "bin":
-        write_bin(Path(args[0]))
+        write_bin(Path(args[0]), HIDDEN)
         return 0
     directory = os.environ.get(ENV)
     if not directory:
@@ -487,6 +616,31 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(a["stdout"])
             sys.stderr.write(a["stderr"])
             return a["code"]
+    cut = state.get("cut")
+    if cut and (cut["cli"], cut["args"]) == (cli, plain[: len(cut["args"])]):
+        del state["cut"]
+        _save(state_dir, state)
+        if cut["after"]:
+            answer(cli, args, state_dir, state)
+        os.kill(os.getppid() if cut["tack"] else os.getpid(), signal.SIGKILL)
+        return 0
+    return answer(cli, args, state_dir, state)
+
+
+def answer(cli: str, args: list[str], state_dir: Path, state: dict[str, Any]) -> int:
+    plain = [a for a in args if a != "--json"]
+    if cli == AGY:
+        try:
+            if plain[:1] != ["plugin"]:
+                raise Unknown
+            print(agy(plain[1:], as_json="--json" in args))
+        except Unknown:
+            print(f"Error: stand-in agy doesn't know `{shlex.join(args)}`", file=sys.stderr)
+            return 1
+        except Failed as e:
+            print(f"Error: {e.message}", file=sys.stderr)
+            return 1
+        return 0
     if plain[:1] != ["plugin"] or "--json" not in args:
         print(f"stand-in {cli} only answers `plugin … --json`: {shlex.join(args)}", file=sys.stderr)
         return 2

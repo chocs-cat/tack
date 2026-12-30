@@ -1,18 +1,19 @@
-"""The agents' plugin CLIs: `claude plugin …` and `codex plugin …`.
+"""The agents' plugin CLIs: `claude plugin …`, `codex plugin …` and `agy plugin …`.
 
 Only the built-in harnesses take plugins (DEC-8). tack never edits an
 agent's files (principle 5): it reads what each agent has, and registers,
 installs and uninstalls, only through that agent's own CLI, found on PATH,
-with `--json` and stdin closed, run in tack's data directory (or an empty
+with `--json` (where it has it) and stdin closed, run in tack's data directory (or an empty
 temporary one when that doesn't exist yet) so that no project's plugin
 settings apply, and in a session of its own, so that a tool watching the
 terminal's foreground processes doesn't take tack for a running agent
 (DEC-25). It never enables or disables a plugin (DEC-5).
 
 design.md *Harness facts tack relies on* records what each command prints.
-A command fails when it exits non-zero or doesn't print the JSON it should;
-the agent's message is Claude Code's `message`, else the last line either
-agent wrote to stderr (without Codex's `Error: ` prefix). A CLI that isn't on
+A command fails when it exits non-zero or doesn't print the JSON it should
+(`agy`'s `install` and `uninstall` print none);
+the agent's message is Claude Code's `message`, else the last line the
+agent wrote to stderr (without the `Error: ` prefix of Codex and `agy`). A CLI that isn't on
 PATH is an outcome of its own, which `sync` reports as an `agent` problem.
 A `list` that hasn't answered in `LIST_TIMEOUT_S` is ended and has failed; a
 command that changes the agent has no limit, as one cut short could leave the
@@ -35,7 +36,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from tack import config, deploy, plugins
-from tack.config import Paths
+from tack.config import ANTIGRAVITY, Paths
 
 # The harnesses that take plugins, and their CLIs (DEC-8): config.PLUGIN_HARNESSES.
 CLIS = config.PLUGIN_CLIS
@@ -65,7 +66,8 @@ class Command:
 
 
 def _command(harness: str, kind: Kind, *args: str) -> Command:
-    return Command(harness, kind, (CLIS[harness], "plugin", *args, "--json"))
+    as_json = () if harness == ANTIGRAVITY and kind != "list" else ("--json",)
+    return Command(harness, kind, (CLIS[harness], "plugin", *args, *as_json))
 
 
 def _user(harness: str) -> tuple[str, ...]:
@@ -88,13 +90,18 @@ def register(harness: str, directory: Path) -> Command:
     return _command(harness, "register", "marketplace", "add", str(directory), *_user(harness))
 
 
-def install(harness: str, name: str) -> Command:
-    """Install `<name>@tack`; in Codex, again reinstalls it."""
+def install(harness: str, name: str, paths: Paths) -> Command:
+    """Install `<name>@tack`, or in Antigravity tack's copy of it; there and in
+    Codex, again reinstalls it."""
+    if harness == ANTIGRAVITY:
+        return _command(harness, "install", "install", str(plugins.copy_of(paths, name)))
     verb = "install" if harness == "claude-code" else "add"
     return _command(harness, "install", verb, f"{name}@{plugins.NAME}", *_user(harness))
 
 
 def uninstall(harness: str, name: str) -> Command:
+    if harness == ANTIGRAVITY:
+        return _command(harness, "uninstall", "uninstall", name)
     verb = "uninstall" if harness == "claude-code" else "remove"
     return _command(harness, "uninstall", verb, f"{name}@{plugins.NAME}", *_user(harness))
 
@@ -142,6 +149,8 @@ def run(command: Command, paths: Paths) -> Outcome:
         said = output.get("message") if claude and isinstance(output, dict) else None
         message = said if isinstance(said, str) and said else _stderr(command, r.stderr)
         return Outcome(command, error=message or f"`{command}` exited {r.returncode}")
+    if "--json" not in command.args:
+        return Outcome(command)
     if command.kind in ("list", "marketplace-list"):
         well_formed = output is not None
     elif claude:
@@ -193,7 +202,7 @@ def _stderr(command: Command, stderr: str) -> str | None:
     if not lines:
         return None
     last = lines[-1]
-    return last.removeprefix("Error: ") if command.harness == "codex" else last
+    return last if command.harness == "claude-code" else last.removeprefix("Error: ")
 
 
 def _garbled(command: Command, stderr: str) -> str:
@@ -207,13 +216,14 @@ def _garbled(command: Command, stderr: str) -> str:
 @dataclass(frozen=True)
 class Installed:
     name: str
-    marketplace: str
+    marketplace: str | None  # None in Antigravity, which doesn't say
     enabled: bool
-    scope: str  # Claude Code's `user`, `project`, `local` or `synced`; Codex's are `user`
+    scope: str  # Claude Code's `user`, `project`, `local` or `synced`; the others' are `user`
+    path: Path | None = None  # where Antigravity keeps it
 
     @property
     def id(self) -> str:
-        return f"{self.name}@{self.marketplace}"
+        return self.name if self.marketplace is None else f"{self.name}@{self.marketplace}"
 
 
 @dataclass(frozen=True)
@@ -226,7 +236,7 @@ class Marketplace:
 @dataclass(frozen=True)
 class Inventory:
     plugins: tuple[Installed, ...]
-    marketplaces: tuple[Marketplace, ...]
+    marketplaces: tuple[Marketplace, ...] = ()
 
     def marketplace(self, name: str) -> Marketplace | None:
         return next((m for m in self.marketplaces if m.name == name), None)
@@ -243,15 +253,36 @@ def is_tack(harness: str, m: Marketplace, paths: Paths) -> bool:
     )
 
 
-def tack_plugins(harness: str, inv: Inventory) -> dict[str, bool]:
+def tack_plugins(harness: str, inv: Inventory, record: deploy.Record) -> dict[str, bool]:
     """The plugins the harness has from tack's marketplace, enabled or not
     (DEC-5): name -> enabled. Claude Code's only at user scope, where tack
-    installs them. `sync`'s step 2 and `status` both read installs here."""
+    installs them; Antigravity's are those the record lists. `sync`'s step 2
+    and `status` both read installs here."""
+    if harness == ANTIGRAVITY:
+        mine = record.plugins.get(harness, {})
+        return {p.name: p.enabled for p in inv.plugins if p.name in mine}
     return {
         p.name: p.enabled
         for p in inv.plugins
         if p.marketplace == plugins.NAME and (harness != "claude-code" or p.scope == "user")
     }
+
+
+def in_the_way(harness: str, inv: Inventory, record: deploy.Record, name: str) -> Installed | None:
+    """The plugin Antigravity has, not from tack, that installing `name` would
+    replace: one of that name, or of one the file system takes for it."""
+    if harness != ANTIGRAVITY:
+        return None
+    mine = record.plugins.get(harness, {})
+    theirs = [p for p in inv.plugins if p.name not in mine]
+    return next((p for p in theirs if p.name == name or _same_directory(p.path, name)), None)
+
+
+def _same_directory(path: Path | None, name: str) -> bool:
+    try:
+        return path is not None and path.samefile(path.with_name(name))
+    except (OSError, ValueError):
+        return False
 
 
 def inventories(paths: Paths, harnesses: Iterable[str]) -> dict[str, Inventory | Outcome]:
@@ -261,16 +292,17 @@ def inventories(paths: Paths, harnesses: Iterable[str]) -> dict[str, Inventory |
 
 def inventory(harness: str, paths: Paths) -> Inventory | Outcome:
     """What the harness has installed and registered, from its `plugin list`
-    and `plugin marketplace list`; or the outcome of the one that failed.
+    and `plugin marketplace list` (Antigravity has only the first); or the
+    outcome of the one that failed.
 
     Codex's list leaves out a plugin whose marketplace or catalog entry is
     gone, though it is still installed.
     """
     found: list[Any] = []
-    for command, read in (
-        (list_plugins(harness), _plugins),
-        (list_marketplaces(harness), _marketplaces),
-    ):
+    reads = [(list_plugins(harness), _plugins)]
+    if harness in config.MARKETPLACE_HARNESSES:
+        reads.append((list_marketplaces(harness), _marketplaces))
+    for command, read in reads:
         out = run(command, paths)
         if not out.ok:
             return out
@@ -289,6 +321,10 @@ def _plugins(harness: str, output: Any) -> tuple[Installed, ...]:
             if not at or not name:
                 raise ValueError(p["id"])
             out.append(Installed(name, market, _bool(p["enabled"]), _str(p["scope"])))
+    elif harness == ANTIGRAVITY:
+        for p in _list(output):
+            where = Path(_str(p["path"]))
+            out.append(Installed(_str(p["name"]), None, _bool(p["enabled"]), "user", where))
     else:
         for p in _list(_dict(output)["installed"]):
             name, market = _str(p["name"]), _str(p["marketplaceName"])

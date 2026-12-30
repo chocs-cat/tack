@@ -29,14 +29,25 @@ without `enabled` and an untrusted project's file changing nothing. Trust is
 granted as Codex records it, a `[projects."<path>"]` table in the user's
 `config.toml`.
 
+For Antigravity it verifies the facts of `agy plugin` that tack rests on:
+`install` naming a plugin by the first manifest it reads, and refusing a
+directory whose first is nameless or broken, or that has only Codex's or none;
+it replacing a plugin of that name from anywhere without asking, whole, and
+leaving it off if it was, where a refused one leaves the old; `uninstall`
+forgetting that, and failing for a plugin that isn't there; a name in another
+case being the same plugin where the file system says so; `list --json`'s
+fields, from inside a project too, and it making `~/.gemini/config`; and
+`install` and `uninstall` answering in plain text, `Error: ` first on failure.
+
 What it does not verify: anything about loading a plugin in a session, the
 plugin caches' layout, project-scope marketplaces, git marketplaces, or
 fields tack doesn't read (extra fields are fine; a missing one fails). It doesn't check the
 stdin wait either (that takes a pipe held open); every command here runs with
 stdin closed and in a session of its own, as tack runs them (DEC-25).
 
-How to run: `uv run python tools/agent_facts.py`, or with `--claude PATH`
-and `--codex PATH` to check other executables. To check the test suite's
+How to run: `uv run python tools/agent_facts.py`, or with `--claude PATH`,
+`--codex PATH` and `--agy PATH` to check other executables. One that isn't
+there is skipped, and said to be. To check the test suite's
 stand-ins, write them with `python tests/standin.py bin <dir>` and set
 STANDIN_AGENTS_DIR to an empty directory for their state; they fail only the
 checks that read Codex's `config.toml`, which a stand-in doesn't write (its
@@ -44,12 +55,12 @@ state file says the same, and `tests/test_agents.py` checks it there), and
 the project scope checks, which need real config files: a stand-in writes no
 `settings.json` and reads no project `config.toml`. It
 never touches the real HOME: it sets HOME to a temporary directory and
-removes it afterwards. Exit 0 when every fact holds, 1 when one doesn't, 2
-when a CLI is missing.
+removes it afterwards. Exit 0 when every fact checked holds, 1 when one
+doesn't, 2 when none of the CLIs is there.
 
 Why it isn't in the gate: it runs the real agents, which CI doesn't have and
 no test may start, and their behavior changes with their releases. Run it
-when either agent updates, and when the stand-ins change.
+when an agent updates, and when the stand-ins change.
 """
 
 from __future__ import annotations
@@ -78,12 +89,14 @@ class Agent:
     def __init__(self, exe: str, home: Path, cwd: Path) -> None:
         self.exe, self.home, self.cwd = exe, home, cwd
 
-    def run(self, *args: str, cwd: Path | None = None) -> tuple[int, str, str]:
+    def run(
+        self, *args: str, cwd: Path | None = None, as_json: bool = True
+    ) -> tuple[int, str, str]:
         env = {**os.environ, "HOME": str(self.home)}
         for var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
             env.pop(var, None)
         r = subprocess.run(
-            [self.exe, "plugin", *args, "--json"],
+            [self.exe, "plugin", *args, *(["--json"] if as_json else [])],
             cwd=cwd or self.cwd,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -446,28 +459,133 @@ def codex_project_facts(a: Agent, mkt: Path) -> None:
               got is user, got)  # fmt: skip
 
 
+def agy_facts(a: Agent, mkt: Path) -> None:
+    print("# agy")
+    base = mkt.parent
+    config = a.home / ".gemini" / "config"
+
+    def plugin(at: str, *manifests: tuple[str, str], **files: str) -> Path:
+        d = base / "src" / at
+        for rel, text in (*manifests, *files.items()):
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(text)
+        return d
+
+    def named(name: str, **more: Any) -> str:
+        return json.dumps({"name": name, **more})
+
+    def listed(label: str, cwd: Path | None = None) -> dict[str, dict[str, Any]]:
+        out = a.json(label, "list", cwd=cwd)
+        check(f"{label}: an array of objects",
+              isinstance(out, list) and all(isinstance(p, dict) for p in out), out)  # fmt: skip
+        return {p.get("name", ""): p for p in out or []}
+
+    def says(label: str, *args: str, ok: bool) -> None:
+        rc, out, err = a.run(*args, as_json=False)
+        if ok:
+            check(f"{label}: exits 0", rc == 0, (rc, err))
+            return
+        last = (err.strip().splitlines() or [""])[-1]
+        check(f"{label}: exits 1 with `Error: …` on stderr",
+              rc == 1 and last.startswith("Error: "), (rc, out[:100], last))  # fmt: skip
+
+    check("list is [] at first", listed("list") == {})
+    check("list makes ~/.gemini/config", config.is_dir())
+
+    order = (".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json",
+             "gemini-extension.json", ".claude-plugin/plugin.json")  # fmt: skip
+    for i, rel in enumerate(order):
+        name = f"first-{i}"
+        after = [(later, named("later")) for later in order[i + 1 :]]
+        says(f"install by {rel}", "install", str(plugin(name, (rel, named(name)), *after)), ok=True)
+    found = listed("list after them")
+    check("each plugin has the name in the first manifest there is",
+          set(found) == {f"first-{i}" for i in range(len(order))}, set(found))  # fmt: skip
+    for name in found:
+        says(f"uninstall {name}", "uninstall", name, ok=True)
+
+    claude, good = ".claude-plugin/plugin.json", (".claude-plugin/plugin.json", named("bad"))
+    for label, d in (
+        ("nameless", plugin("nameless", ("plugin.json", "{}"), good)),
+        ("broken", plugin("broken", ("plugin.json", "not JSON"), good)),
+        ("a name that isn't a string", plugin("number", (claude, '{"name": 5}'))),
+        ("only Codex's manifest", plugin("codexs", (".codex-plugin/plugin.json", named("bad")))),
+        ("no manifest", plugin("none", ("README.md", "hello"))),
+        ("no directory", base / "src" / "nowhere"),
+    ):
+        says(f"install refuses {label}", "install", str(d), ok=False)
+    check("nothing is installed from them", listed("list after the refusals") == {})
+
+    foo = plugin("foo", (claude, named("foo", version="1.3.0")), ("one.md", "one"))
+    says("install foo", "install", str(foo), ok=True)
+    where = config / "plugins" / "foo"
+    has("list entry foo", listed("list with foo").get("foo"),
+        {"enabled": lambda v: v is True, "version": lambda v: v == "1.3.0",
+         "source": lambda v: v == "claude-code",
+         "path": lambda v: Path(v).resolve() == where.resolve()})  # fmt: skip
+    project = base / "project"
+    (project / ".agents" / "plugins" / "local").mkdir(parents=True)
+    (project / ".agents" / "plugins" / "local" / "plugin.json").write_text(named("local"))
+    check("a project's plugins aren't listed",
+          set(listed("list in a project", cwd=project)) == {"foo"})  # fmt: skip
+
+    says("disable foo", "disable", "foo", ok=True)
+    check("foo is off", listed("list with foo off").get("foo", {}).get("enabled") is False)
+    (where / "mine.md").write_text("an edit")
+    other = plugin("other", ("plugin.json", named("foo")), ("two.md", "two"))
+    says("install another foo", "install", str(other), ok=True)
+    names = {p.name for p in where.iterdir()}
+    check("it replaces foo whole", "two.md" in names and not {"one.md", "mine.md"} & names, names)
+    check("foo is still off", listed("list after it").get("foo", {}).get("enabled") is False)
+    says("install a broken foo", "install", str(plugin("broken-foo", ("plugin.json", "{"))),
+         ok=False)  # fmt: skip
+    check("a refused install leaves the old one", (where / "two.md").exists())
+    says("uninstall foo", "uninstall", "foo", ok=True)
+    says("uninstall foo again", "uninstall", "foo", ok=False)
+    says("install foo once more", "install", str(foo), ok=True)
+    check("uninstalling forgot it was off",
+          listed("list once more").get("foo", {}).get("enabled") is True)  # fmt: skip
+
+    upper = plugin("upper", (claude, named("FOO")))
+    same = (config / "plugins" / "FOO").exists()  # whether this file system ignores case
+    says("install FOO", "install", str(upper), ok=True)
+    want = {"FOO"} if same else {"foo", "FOO"}
+    found = listed("list with FOO")
+    check(f"FOO {'replaces' if same else 'is beside'} foo", set(found) == want, set(found))
+    says("uninstall foo, where FOO is", "uninstall", "foo", ok=True)
+    check("which is gone", "foo" not in listed("list at the end"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--claude", default=shutil.which("claude"))
     parser.add_argument("--codex", default=shutil.which("codex"))
+    parser.add_argument("--agy", default=shutil.which("agy"))
     args = parser.parse_args()
-    if not args.claude or not args.codex:
-        print("needs both `claude` and `codex` (on PATH, or --claude/--codex)", file=sys.stderr)
+    exes = {"claude": args.claude, "codex": args.codex, "agy": args.agy}
+    if not any(exes.values()):
+        print("needs `claude`, `codex` or `agy` (on PATH, or by its option)", file=sys.stderr)
         return 2
-    for exe in (args.claude, args.codex):
+    for exe in filter(None, exes.values()):
         print(subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.strip())
+    skipped = [f"`{cli}`" for cli, exe in exes.items() if not exe]
     with tempfile.TemporaryDirectory(prefix="tack-agent-facts-") as tmp:
         base = Path(tmp)
         for name, exe, facts in (("claude", args.claude, claude_facts),
                                  ("claude-project", args.claude, claude_project_facts),
                                  ("codex", args.codex, codex_facts),
-                                 ("codex-project", args.codex, codex_project_facts)):  # fmt: skip
+                                 ("codex-project", args.codex, codex_project_facts),
+                                 ("agy", args.agy, agy_facts)):  # fmt: skip
+            if not exe:
+                continue
             home, cwd, mkt = base / name / "home", base / name / "data", base / name / "mkt"
             for d in (home, cwd):
                 d.mkdir(parents=True)
             marketplace(mkt, ["foo", "bar"])
             facts(Agent(exe, home, cwd), mkt)
-    print(f"\n{len(failures)} fact(s) failed" if failures else "\nevery fact holds")
+    if skipped:
+        print(f"\nskipped, as it isn't there: {', '.join(skipped)}")
+    print(f"\n{len(failures)} fact(s) failed" if failures else "\nevery fact checked holds")
     return 1 if failures else 0
 
 

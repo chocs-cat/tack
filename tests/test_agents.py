@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
@@ -151,7 +152,7 @@ def test_command_arguments(paths: Paths) -> None:
     for h, lines in expected.items():
         commands = [
             agents.register(h, d),
-            agents.install(h, "foo"),
+            agents.install(h, "foo", paths),
             agents.uninstall(h, "foo"),
             agents.unregister(h),
         ]
@@ -250,12 +251,12 @@ def _alive(pid: int) -> bool:
 
 def test_failure_messages(paths: Paths, standins: Standins) -> None:
     # Claude Code's message comes from its JSON, not its `✘` line.
-    out = agents.run(agents.install("claude-code", "foo"), paths)
+    out = agents.run(agents.install("claude-code", "foo", paths), paths)
     assert not out.ok
     assert not out.missing
     assert out.error == 'Plugin "foo" not found in marketplace "tack"'
     # Codex's is its last stderr line, without `Error: `.
-    out = agents.run(agents.install("codex", "foo"), paths)
+    out = agents.run(agents.install("codex", "foo", paths), paths)
     assert out.error == "plugin `foo` was not found in marketplace `tack`"
 
     standins.answer("claude", ["plugin", "uninstall"], stderr="warming up\nno JSON here\n", code=1)
@@ -306,7 +307,7 @@ def test_a_cli_that_is_not_there(paths: Paths, standins: Standins, harness: str)
     cli = agents.CLIS[harness]
     standins.remove(cli)
     assert not agents.available(harness)
-    out = agents.run(agents.install(harness, "foo"), paths)
+    out = agents.run(agents.install(harness, "foo", paths), paths)
     assert out.missing
     assert out.error == f"`{cli}` isn't on PATH"
     found = agents.inventory(harness, paths)
@@ -320,7 +321,7 @@ def test_a_cli_that_is_not_there(paths: Paths, standins: Standins, harness: str)
 def test_reading_claude_code(paths: Paths, standins: Standins) -> None:
     mkt = marketplace(paths, "foo")
     ok(agents.run(agents.register("claude-code", mkt), paths))
-    ok(agents.run(agents.install("claude-code", "foo"), paths))
+    ok(agents.run(agents.install("claude-code", "foo", paths), paths))
     standins.marketplace("claude", "elsewhere", "owner/elsewhere", kind="github", plugins=["x"])
     standins.plugin("claude", "hand@elsewhere")
     standins.plugin("claude", "off@elsewhere", enabled=False)
@@ -347,7 +348,7 @@ def test_reading_claude_code(paths: Paths, standins: Standins) -> None:
 def test_reading_codex(paths: Paths, standins: Standins) -> None:
     mkt = marketplace(paths, "foo")
     ok(agents.run(agents.register("codex", mkt), paths))
-    ok(agents.run(agents.install("codex", "foo"), paths))
+    ok(agents.run(agents.install("codex", "foo", paths), paths))
     url = "https://example.com/elsewhere.git"
     standins.marketplace("codex", "elsewhere", url, kind="git", plugins=["hand", "off"])
     standins.plugin("codex", "hand@elsewhere")
@@ -457,8 +458,8 @@ def test_installing_an_installed_plugin(paths: Paths) -> None:
     mkt = marketplace(paths, "foo")
     for h in HARNESSES:
         ok(agents.run(agents.register(h, mkt), paths))
-        ok(agents.run(agents.install(h, "foo"), paths))
-        ok(agents.run(agents.install(h, "foo"), paths))
+        ok(agents.run(agents.install(h, "foo", paths), paths))
+        ok(agents.run(agents.install(h, "foo", paths), paths))
         assert ids(inv(h, paths)) == ["foo@tack"]
 
 
@@ -472,7 +473,7 @@ def test_claude_code_holds_one_install_per_scope(paths: Paths, standins: Standin
     for verb in ("uninstall", "disable"):
         code, out, _ = raw("claude", verb, "foo@tack", "--scope", "user")
         assert (code, out["outcome"]) == (1, "failed")
-    ok(agents.run(agents.install("claude-code", "foo"), paths))
+    ok(agents.run(agents.install("claude-code", "foo", paths), paths))
     assert scopes() == ["project", "user"]
     ok(agents.run(agents.uninstall("claude-code", "foo"), paths))
     assert scopes() == ["project"]
@@ -509,7 +510,7 @@ def test_removing_a_marketplace(paths: Paths, standins: Standins) -> None:
     for h in HARNESSES:
         ok(agents.run(agents.register(h, mkt), paths))
         for n in ("foo", "bar"):
-            ok(agents.run(agents.install(h, n), paths))
+            ok(agents.run(agents.install(h, n, paths), paths))
     standins.marketplace("claude", "elsewhere", "owner/elsewhere", kind="github", plugins=["x"])
     standins.plugin("claude", "x@elsewhere")
     for h in HARNESSES:
@@ -535,8 +536,8 @@ def test_codex_list_hides_plugins_its_catalog_lacks(paths: Paths, standins: Stan
     for h in HARNESSES:
         ok(agents.run(agents.register(h, mkt), paths))
         for n in ("foo", "bar"):
-            ok(agents.run(agents.install(h, n), paths))
-    # bar's catalog entry goes; neither agent uninstalls it.
+            ok(agents.run(agents.install(h, n, paths), paths))
+    # bar's catalog entry goes; neither uninstalls it.
     src = paths.data_dir.parent / "src" / "foo"
     plugins.update(paths, [plugins.Wanted("foo", src, {"name": "foo", "source": "./foo"})])
     standins.plugin("claude", "lost@gone")
@@ -582,6 +583,73 @@ def test_stand_ins_answer_only_plugin_json_commands(standins: Standins) -> None:
         assert r.returncode == 2
         assert "stand-in" in r.stderr
     assert len(standins.calls("claude")) == 2
+
+
+# --- the stand-in agy -------------------------------------------------------------------
+
+
+def agy(*args: str) -> tuple[int, str, str]:
+    r = subprocess.run(["agy", "plugin", *args], capture_output=True, text=True, check=False)
+    return r.returncode, r.stdout, r.stderr
+
+
+def agy_list() -> dict[str, bool]:
+    code, out, _ = agy("list", "--json")
+    assert code == 0
+    return {p["name"]: p["enabled"] for p in json.loads(out)}
+
+
+def test_agy_is_there_only_when_a_test_asks(home: Path, standins: Standins) -> None:
+    assert shutil.which("agy") is None
+    standins.add_agy()
+    assert shutil.which("agy") == str(standins.bin_dir / "agy")
+    assert not (home / ".gemini").exists()
+    assert agy_list() == {}
+    assert (home / ".gemini" / "config").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("manifests", "name"),
+    [
+        ({rel: "first", later: "later"}, "first")
+        for rel, later in itertools.pairwise(standin.AGY_MANIFESTS)
+    ]
+    + [
+        ({"plugin.json": None, ".claude-plugin/plugin.json": "good"}, None),
+        ({"plugin.json": "", ".claude-plugin/plugin.json": "good"}, None),
+        ({".codex-plugin/plugin.json": "good"}, None),
+        ({}, None),
+    ],
+)
+def test_agy_names_a_plugin_by_its_first_manifest(
+    tmp_path: Path, standins: Standins, manifests: dict[str, str | None], name: str | None
+) -> None:
+    standins.add_agy()
+    write(tmp_path / "p" / "README.md")
+    for rel, said in manifests.items():
+        write(tmp_path / "p" / rel, "not JSON" if said is None else json.dumps({"name": said}))
+    code, _, err = agy("install", str(tmp_path / "p"))
+    assert (code, err.startswith("Error: ")) == ((0, False) if name else (1, True))
+    assert list(agy_list()) == ([name] if name else [])
+
+
+def test_agy_replaces_whatever_has_the_name(tmp_path: Path, standins: Standins) -> None:
+    standins.add_agy()
+    theirs = standins.agy_plugin("foo")
+    write(theirs / "theirs.md")
+    write(tmp_path / "p" / ".claude-plugin" / "plugin.json", '{"name": "foo"}')
+    write(tmp_path / "p" / "mine.md")
+    standins.agy_switch("foo", on=False)
+
+    assert agy("install", str(tmp_path / "p"))[0] == 0
+    assert (theirs / "mine.md").exists()
+    assert not (theirs / "theirs.md").exists()
+    assert agy_list() == {"foo": False}  # it stays off, until it is uninstalled
+
+    assert agy("uninstall", "foo")[0] == 0
+    assert agy("uninstall", "foo")[0] == 1
+    assert agy("install", str(tmp_path / "p"))[0] == 0
+    assert agy_list() == {"foo": True}
 
 
 def test_codex_commands_take_no_scope(paths: Paths, standins: Standins) -> None:

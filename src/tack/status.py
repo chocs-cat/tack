@@ -193,16 +193,20 @@ class _Harness:
 
     unavailable: bool = False  # its CLI isn't on PATH, or a `list` failed (DEC-16)
     conflict: bool = False  # a `tack` marketplace that isn't tack's
+    # Antigravity's, for the plugins there that aren't tack's
+    inventory: agents.Inventory | None = None
     tack: dict[str, bool] = field(default_factory=dict)  # tack's plugins: name -> enabled
 
 
-def _harness(h: str, inv: agents.Inventory | agents.Outcome, paths: config.Paths) -> _Harness:
+def _harness(
+    h: str, inv: agents.Inventory | agents.Outcome, paths: config.Paths, record: deploy.Record
+) -> _Harness:
     if isinstance(inv, agents.Outcome):
         return _Harness(unavailable=True)
     market = inv.marketplace(plugins.NAME)
     if market is not None and not agents.is_tack(h, market, paths):
         return _Harness(conflict=True)
-    return _Harness(tack=agents.tack_plugins(h, inv))
+    return _Harness(inventory=inv, tack=agents.tack_plugins(h, inv, record))
 
 
 def _plugins(
@@ -228,7 +232,7 @@ def plugin_states(
     *Plugin states*), sorted by name and then source. `inventories` holds
     each targeted harness's inventory, read once by the caller: `status` reads
     the targeted harnesses, `doctor` every one (DEC-18). Runs nothing."""
-    seen = {h: _harness(h, inv, cfg.paths) for h, inv in inventories.items()}
+    seen = {h: _harness(h, inv, cfg.paths, record) for h, inv in inventories.items()}
     out: list[PluginStatus] = []
     for sel in (sel for state in plan.sources for sel in state.selected):
         digest = plugin_digest(sel.directory)
@@ -238,17 +242,21 @@ def plugin_states(
         harnesses: dict[str, PluginState] = {}
         for h in sel.harnesses:
             has = seen[h].tack
-            # In Codex, what `sync` would reinstall: an install whose files
-            # the record doesn't know, or knows to be older (DEC-6).
+            # Where the agent keeps a copy of its own, what `sync` would
+            # reinstall: an install whose files the record doesn't know, or
+            # knows to be older (DEC-6).
             was = record.plugins.get(h, {}).get(sel.name)
-            reinstall = h == "codex" and (was is None or was.hash != digest)
+            reinstall = h != "claude-code" and (was is None or was.hash != digest)
+            theirs = (inv := seen[h].inventory) and agents.in_the_way(h, inv, record, sel.name)
+            # What Antigravity has is kept while the plugin doesn't fit there.
+            unfit = h == config.ANTIGRAVITY and sel.unfit is not None
             harnesses[h] = plugin_state(
                 collision=sel.name in plan.collisions,
                 unavailable=seen[h].unavailable,
-                conflict=seen[h].conflict,
+                conflict=seen[h].conflict or theirs is not None,
                 installed=sel.name in has,
                 enabled=has.get(sel.name, False),
-                stale=digest is not None and (copy_stale or reinstall),
+                stale=unfit or (digest is not None and (copy_stale or reinstall)),
             )
         read = catalog.files(sel.directory) if sel.directory else lambda _: None
         version = catalog.version(sel.plugin.entry, read)

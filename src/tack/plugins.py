@@ -10,7 +10,8 @@ The marketplace lives in `<data>/marketplace`, and only tack writes it:
   starting a session meanwhile never reads half a copy.
 - `.claude-plugin/marketplace.json` is tack's catalog: an entry for each
   wanted plugin with a copy, its upstream entry with `source` pointing at the
-  copy, and each kept plugin's entry as it was. Claude Code and Codex read it.
+  copy, and each kept plugin's entry as it was. Claude Code and Codex read it;
+  Antigravity installs from the copies.
 
 Updating the marketplace never deletes a copy: `sync` drops a deselected
 plugin's copy only after uninstalling it.
@@ -22,6 +23,7 @@ import errno
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -183,6 +185,11 @@ def copies(paths: Paths) -> dict[str, Path]:
         for e in entries
         if not e.name.startswith(".") and e.is_dir(follow_symlinks=False)
     }
+
+
+def copy_of(paths: Paths, name: str) -> Path:
+    """Where a plugin's copy is, or would be."""
+    return paths.marketplace_dir / "plugins" / name
 
 
 def drop(paths: Paths, name: str) -> bool:
@@ -383,6 +390,8 @@ class Selected:
     clone_state: sources.CloneState | None = None
     # The harnesses it would go to if they were installed (DEC-47).
     passed_over: tuple[str, ...] = ()
+    # Why Antigravity, one of `harnesses`, can't take it, though others can.
+    unfit: str | None = None
 
     @property
     def name(self) -> str:
@@ -412,7 +421,8 @@ class SourceState:
 class Plan:
     sources: list[SourceState]  # the sources that select plugins
     # harness -> plugin -> the one deployable plugin it gets, for each harness
-    # that takes plugins; collided names and undeployable plugins left out
+    # that takes plugins; collided names and undeployable plugins left out,
+    # and in Antigravity those that don't fit there
     plugins: dict[str, dict[str, Selected]]
     # plugin -> (harnesses, sources) where two or more sources select it,
     # deployable or not, whatever harnesses each targets (DEC-11): every
@@ -444,8 +454,36 @@ def plan(cfg: Config) -> Plan:
         (sel,) = sels
         if sel.deployable:
             for h in sel.harnesses:
-                wanted[h][name] = sel
+                if h != config.ANTIGRAVITY or sel.unfit is None:
+                    wanted[h][name] = sel
     return Plan(states, wanted, collisions)
+
+
+def misfits(plan: Plan) -> dict[str, Selected]:
+    """The selected plugins Antigravity can't take, by name (design.md
+    *Plugins in Antigravity*). One it has from tack is kept there as it is:
+    in the other agents they are plugins like any other."""
+    return {
+        sel.name: sel
+        for state in plan.sources
+        for sel in state.selected
+        if sel.unfit is not None and sel.name not in plan.collisions
+    }
+
+
+def misfit(sel: Selected) -> str:
+    """What `sync` and `doctor` say of one, to follow its name."""
+    return f"can't be deployed to {config.ANTIGRAVITY}: {sel.unfit}"
+
+
+def in_the_way(name: str, theirs: str) -> str:
+    """What `sync` and `doctor` say of a plugin `name` where Antigravity has
+    `theirs`, one of that name that tack didn't install."""
+    return (
+        f"{config.ANTIGRAVITY} has a plugin {theirs!r} that tack didn't install, and installing "
+        f"{name!r} would replace it; uninstall it there "
+        f"(`{shlex.join([config.PLUGIN_CLIS[config.ANTIGRAVITY], 'plugin', 'uninstall', theirs])}`)"
+    )
 
 
 def undeployable(plugin: catalog.Plugin) -> str | None:
@@ -581,22 +619,62 @@ def _source_state(src: Source, cfg: Config) -> SourceState:
             for s in listed
             if s.name in first
         ]
-    selected = [
-        Selected(
-            src,
-            p,
-            _take_plugins(goes),
-            *_files(cfg.paths, src, root, p),
-            passed_over=_take_plugins(passed),
+    selected: list[Selected] = []
+    for p, goes, passed in chosen:
+        directory, clone, state = _files(cfg.paths, src, root, p)
+        unfit = None
+        if config.ANTIGRAVITY in goes and directory is not None:
+            unfit = _unfit(directory, p.name)
+        selected.append(
+            Selected(
+                src, p, _take_plugins(goes), directory, clone, state, _take_plugins(passed), unfit
+            )
         )
-        for p, goes, passed in chosen
-    ]
     missing = [s.name for s in listed if s.name not in first]
     return SourceState(src, root, "found", None, selected, missing, found.ignored)
 
 
 def _take_plugins(harnesses: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(h for h in harnesses if h in config.PLUGIN_HARNESSES)  # DEC-8
+
+
+# The manifests Antigravity reads, the first there is alone (design.md *Harness
+# facts*).
+_MANIFESTS = (
+    ".antigravity-plugin/plugin.json",
+    ".gemini-plugin/plugin.json",
+    "plugin.json",
+    "gemini-extension.json",
+    ".claude-plugin/plugin.json",
+)
+
+
+def _unfit(directory: Path, name: str) -> str | None:
+    """Why Antigravity can't take the plugin at `directory` as `name`; None
+    when it can, or when its files can't be read, which fails its copy."""
+    if not directory.is_dir():
+        return None
+    rel = next((m for m in _MANIFESTS if os.path.lexists(directory / m)), None)
+    if rel is None:
+        return "it has no manifest that agent reads, such as `.claude-plugin/plugin.json`"
+    try:
+        doc = json.loads((directory / rel).read_bytes(), parse_constant=_not_json)
+    except OSError:
+        return None
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        return f"its `{rel}`, which that agent reads first, isn't a JSON object"
+    named = [v for k, v in doc.items() if k.lower() == "name"]  # agy ignores the case
+    if not named or not isinstance(named[-1], str) or not named[-1]:
+        return f"its `{rel}`, which that agent reads first, has no `name`"
+    if named[-1] != name:
+        return f"its `{rel}`, which that agent reads first, names it {named[-1]!r}"
+    return None
+
+
+def _not_json(constant: str) -> None:
+    raise ValueError(constant)  # NaN and the infinities, which only Python takes
 
 
 def _files(

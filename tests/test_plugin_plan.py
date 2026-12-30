@@ -22,6 +22,8 @@ hooks = ["~/.pi/hooks.json"]
 project_hooks = [".pi/hooks.json"]
 """
 
+NOWHERE = {"claude-code": {}, "codex": {}, "antigravity": {}}
+
 
 def names(state: plugins.SourceState) -> list[str]:
     return [s.name for s in state.selected]
@@ -68,7 +70,7 @@ def test_a_source_limited_to_codex(home: Path) -> None:
     market(home / "m", "a")
     plan = plugins.plan(configure(home, "m:codex", m="*"))
     assert plan.sources[0].selected[0].harnesses == ("codex",)
-    assert plan.plugins == {"claude-code": {}, "codex": {"a": plan.sources[0].selected[0]}}
+    assert plan.plugins == {**NOWHERE, "codex": {"a": plan.sources[0].selected[0]}}
 
 
 def test_only_built_in_harnesses_get_plugins(home: Path) -> None:
@@ -80,7 +82,7 @@ def test_only_built_in_harnesses_get_plugins(home: Path) -> None:
     both, every = plan.sources
     assert both.selected[0].harnesses == ("codex",)
     assert every.selected[0].harnesses == ("claude-code", "codex")
-    assert set(plan.plugins) == {"claude-code", "codex"}
+    assert set(plan.plugins) == set(NOWHERE)
     assert list(plan.plugins["codex"]) == ["a", "b"]
     assert list(plan.plugins["claude-code"]) == ["b"]
 
@@ -167,7 +169,7 @@ def test_plugins_for_different_harnesses_collide(home: Path) -> None:
         )
     )
     assert plan.collisions == {"x": (["claude-code", "codex"], ["one", "two"])}
-    assert plan.plugins == {"claude-code": {}, "codex": {}}
+    assert plan.plugins == NOWHERE
 
 
 def test_collisions_take_every_harness_either_source_targets(home: Path) -> None:
@@ -175,7 +177,7 @@ def test_collisions_take_every_harness_either_source_targets(home: Path) -> None
     market(home / "two", "x")
     plan = plugins.plan(configure(home, "one", "two:codex", one="*", two="*"))
     assert plan.collisions == {"x": (["claude-code", "codex"], ["one", "two"])}
-    assert plan.plugins == {"claude-code": {}, "codex": {}}
+    assert plan.plugins == NOWHERE
 
     # Both limited to codex: a collision there only.
     plan = plugins.plan(configure(home, "one:codex", "two:codex", one="*", two="*"))
@@ -204,7 +206,7 @@ def test_an_undeployable_plugin_collides_too(home: Path) -> None:
     market(home / "two", "x")
     plan = plugins.plan(configure(home, "one", "two", one=["x"], two=["x"]))
     assert plan.collisions == {"x": (["claude-code", "codex"], ["one", "two"])}
-    assert plan.plugins == {"claude-code": {}, "codex": {}}
+    assert plan.plugins == NOWHERE
 
 
 # --- catalogs -------------------------------------------------------------------------
@@ -221,7 +223,7 @@ def test_a_source_without_a_catalog(home: Path) -> None:
             [],
             missing,
         )
-        assert plan.plugins == {"claude-code": {}, "codex": {}}
+        assert plan.plugins == NOWHERE
 
 
 def test_a_source_whose_root_is_not_there(home: Path) -> None:
@@ -288,7 +290,7 @@ def test_a_source_selecting_no_plugins_is_not_read(
     plan = plugins.plan(configure(home, "quiet", "loud"))
     assert (plan.sources, plan.plugins, plan.collisions) == (
         [],
-        {"claude-code": {}, "codex": {}},
+        NOWHERE,
         {},
     )
     assert read == []

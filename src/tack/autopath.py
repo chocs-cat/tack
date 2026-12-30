@@ -158,8 +158,10 @@ def _switchable(cfg: Config) -> Source | None:
             for s in cfg.sources
             if s.git is not None
             and _REPOSITORY.fullmatch(s.git)
-            # A harness that takes no plugins would lose the skills.
-            and _reaches(cfg, s) <= set(config.PLUGIN_HARNESSES)
+            # A harness that takes no plugins would lose the skills, and so
+            # would Antigravity's app and IDE where there is no `agy`.
+            and (reaches := _reaches(cfg, s)) <= set(config.PLUGIN_HARNESSES)
+            and (config.ANTIGRAVITY not in reaches or agents.available(config.ANTIGRAVITY))
         ),
         None,
     )
@@ -195,8 +197,8 @@ def _refresh(cfg: Config) -> tuple[str, list[str]] | None:
     visit: list[str] = []
     for h in harnesses:
         install = record.plugins.get(h, {}).get(config.SHIPPED_PLUGIN)
-        # Claude Code loads tack's copy in place; Codex keeps one of its own.
-        if install is None or (h == "codex" and install.hash != digest):
+        # Claude Code loads tack's copy in place; the others keep their own.
+        if install is None or (h != "claude-code" and install.hash != digest):
             visit.append(h)
     copy_ = cfg.paths.marketplace_dir / "plugins" / config.SHIPPED_PLUGIN
     if not visit and plugins.copy_hash(copy_) == digest:

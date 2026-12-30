@@ -1,6 +1,6 @@
 """Antigravity, the third built-in agent: installed or not, what it gets from
 `sync`, and what still leaves it out (design.md *Harness fields*, *Installed
-agents*). No test gives it a CLI that answers: tack has no reason to run it."""
+agents*). Its plugins are in test_antigravity_plugins.py."""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def test_it_gets_skills_where_it_is_installed_or_named(
     )
     if how == "absent" and not named:
         assert not (home / ".gemini").exists()
-    assert not standins.agy_ran
+    assert standins.agy_ran is (how == "cli")  # `doctor` lists its plugins
 
 
 def test_a_skill_for_it_alone(home: Path, mine: Path, standins: Standins) -> None:
@@ -456,20 +456,7 @@ def test_project_findings_name_it_where_it_reads_what_codex_reads(home: Path, mo
     assert found["claude-only-skills"].startswith(f"{who} can't see 1 skill in .claude/skills")
 
 
-# --- what still leaves it out -----------------------------------------------------------
-
-
-def test_plugins_go_to_the_other_two(home: Path, standins: Standins) -> None:
-    write(market(home / "mine", "p") / "plugins" / "p" / "README.md", "p\n")
-    standins.add_agy()
-    for harnesses in ("", f"harnesses = {json.dumps(ALL)}\n"):
-        cfg = load(home, MINE + 'skills = []\nplugins = ["p"]\n' + harnesses)
-        result = sync.sync(cfg)
-        assert (result.problems, result.notes) == ([], [])
-        (p,) = status.status(cfg).plugins
-        assert p.harnesses == {"claude-code": "installed", "codex": "installed"}
-        assert audit(cfg) == []
-    assert not standins.agy_ran
+# --- plugins that go nowhere ------------------------------------------------------------
 
 
 SHIPPED = '[[source]]\nname = "tack"\nshipped = true\n'
@@ -479,8 +466,8 @@ SHIPPED = '[[source]]\nname = "tack"\nshipped = true\n'
     ("here", "source", "clis"),
     [
         ("folder", "shipped", "`codex` isn't"),
-        (ANTIGRAVITY, "shipped", "`claude` and `codex` aren't"),
-        (ANTIGRAVITY, "path", "`claude` and `codex` aren't"),
+        ("its folder", "shipped", "`agy` isn't"),
+        ("defined", "path", "`claude`, `codex` and `agy` aren't"),
         ("claude", "shipped", None),
         ("nothing", "shipped", None),  # there, the note that there is no agent covers it
     ],
@@ -500,9 +487,13 @@ def test_sync_says_when_plugins_go_nowhere(
         folder_only(home, standins, "codex")
     else:
         standins.remove("codex")
-    if here == ANTIGRAVITY:
-        standins.add_agy()
-    load(home, SHIPPED if source == "shipped" else MINE + 'skills = []\nplugins = "*"\n')
+    if here == "its folder":
+        there(home, standins, "folder")
+    table = COMPLETE.replace(ANTIGRAVITY, "mine") if here == "defined" else ""
+    load(
+        home,
+        table + SHIPPED if source == "shipped" else table + MINE + 'skills = []\nplugins = "*"\n',
+    )
     for args in (["sync", "--dry-run"], ["sync"]):
         code, out = said(capsys, *args)
         assert (code, out["problems"]) == (0, [])
@@ -518,9 +509,10 @@ def test_sync_says_when_plugins_go_nowhere(
     ("how", "harnesses", "skills", "switches"),
     [
         ("absent", None, '"*"', True),
-        ("cli", None, '"*"', False),
+        ("cli", None, '"*"', True),
         ("folder", None, '"*"', False),
         ("cli", ["claude-code", "codex"], '"*"', True),
+        ("cli", ALL, '"*"', True),
         ("absent", ALL, '"*"', False),
         ("absent", None, '[{ name = "tack", harnesses = ["antigravity"] }]', False),
     ],

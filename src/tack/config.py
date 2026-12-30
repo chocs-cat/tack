@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from tack.text import tilde
+from tack.text import listed, tilde
 
 MANIFEST = "tack.toml"
 LOCKFILE = "tack.lock"
@@ -86,8 +86,10 @@ HARNESS_FOLDERS = {
     ANTIGRAVITY: "~/.gemini/config",
 }
 # The harnesses that take plugins, whose CLIs tack drives (DEC-8), with those CLIs.
-PLUGIN_HARNESSES = ("claude-code", "codex")
+PLUGIN_HARNESSES = ("claude-code", "codex", ANTIGRAVITY)
 PLUGIN_CLIS = {h: HARNESS_CLIS[h] for h in PLUGIN_HARNESSES}
+# Those that say which marketplace a plugin came from.
+MARKETPLACE_HARNESSES = ("claude-code", "codex")
 # The plugin tack's package carries (design.md *tack's own plugin*, DEC-34).
 SHIPPED_PLUGIN = "tack"
 THEMES = ("dark", "light")  # the TUI's (DEC-45)
@@ -364,10 +366,10 @@ def _harnesses(tables: dict[str, Any], file: Path) -> dict[str, Harness]:
         if not isinstance(table, dict):
             raise ConfigError(f"{file}: {where} must be a table")
         _no_unknown(table, _HARNESS_KEYS, file, where)
-        if "ignore_marketplaces" in table and name not in PLUGIN_HARNESSES:
+        if "ignore_marketplaces" in table and name not in MARKETPLACE_HARNESSES:
             raise ConfigError(
                 f"{file}: {where} ignore_marketplaces applies only to "
-                f"{' and '.join(PLUGIN_HARNESSES)} (DEC-8)"
+                f"{' and '.join(MARKETPLACE_HARNESSES)} (DEC-8)"
             )
         builtin = BUILTIN_HARNESSES.get(name)
         if builtin is None:
@@ -510,14 +512,14 @@ def parse_plugins(
         if others := [h for h in spec.harnesses or () if h not in PLUGIN_HARNESSES]:
             label = f"{where} plugin {spec.name!r} harnesses"
             raise ConfigError(
-                f"{file}: {label}: only {' and '.join(PLUGIN_HARNESSES)} take plugins, "
+                f"{file}: {label}: only {listed(PLUGIN_HARNESSES)} take plugins, "
                 f"not {', '.join(map(repr, others))}"
             )
     selects = specs is None or bool(specs)
     if selects and source_harnesses and not set(source_harnesses) & set(PLUGIN_HARNESSES):
         raise ConfigError(
-            f"{file}: {where} selects plugins but targets neither "
-            f"{' nor '.join(PLUGIN_HARNESSES)}, the harnesses that take them"
+            f"{file}: {where} selects plugins but targets none of "
+            f"{listed(PLUGIN_HARNESSES)}, the harnesses that take them"
         )
     return specs
 
