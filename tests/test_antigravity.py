@@ -15,6 +15,7 @@ from textual.widgets import DataTable
 from tack import autopath, doctor, scaffold, status, sync
 from tack.cli import main
 from tack.config import Config, UsageError
+from tack.doctor import instructions
 from tack.doctor.findings import Finding
 from tack.installed import installed_harnesses
 from tack.tui.app import TackApp
@@ -233,6 +234,18 @@ IMPORTS = {CLAUDE: "@~/.codex/AGENTS.md\n", CODEX: "shared\n"}  # as many keep t
         ({**IMPORTS, ITS[0]: "its own\n", ITS[3]: "more\n"}, [ANTIGRAVITY]),
         ({**IMPORTS, ITS[0]: ""}, [ANTIGRAVITY]),
         (IMPORTS, [ANTIGRAVITY]),
+        # Claude Code's file is only an import, which Antigravity doesn't follow.
+        ({**IMPORTS, ITS[0]: "-> " + CLAUDE}, [ANTIGRAVITY]),
+        ({**IMPORTS, ITS[0]: "@[c](~/.claude/CLAUDE.md)\n"}, [ANTIGRAVITY]),
+        ({CLAUDE: "@R.md\n", ".claude/R.md": "r", ITS[0]: "@[c](~/.claude/CLAUDE.md)"}, [None]),
+        (
+            {
+                CLAUDE: "@R.md\n",
+                ".claude/R.md": "r",
+                ITS[0]: "@[c](~/.claude/CLAUDE.md) @[r](~/.claude/R.md)\n",
+            },
+            [],
+        ),
         (
             {CODEX: "@[it](~/x.md)\n", CLAUDE: "-> " + CODEX, ITS[0]: "-> " + CODEX, "x.md": "x"},
             [ANTIGRAVITY],
@@ -254,14 +267,95 @@ def test_instructions_split(
     home: Path, standins: Standins, files: dict[str, str], out: list[str | None]
 ) -> None:
     standins.add_agy()
+    lay(home, files)
+    if ".claude/R.md" in files:
+        no_codex(home, standins)
+    found = split(home)
+    assert [f.harness for f in found] == out
+    assert all(ANTIGRAVITY in f.message for f in found if f.harness == ANTIGRAVITY)
+
+
+def lay(home: Path, files: dict[str, str]) -> None:
     for file, text in files.items():
+        (home / file).unlink(missing_ok=True)
         if text.startswith("-> "):
             link(home / file, home / text.removeprefix("-> "))
         else:
             write(home / file, text)
-    found = [f for f in audit(load(home)) if f.id == "instructions-split"]
-    assert [f.harness for f in found] == out
-    assert all(ANTIGRAVITY in f.message for f in found if f.harness == ANTIGRAVITY)
+
+
+def no_codex(home: Path, standins: Standins) -> None:
+    standins.remove("codex")
+    if (home / ".codex").exists():
+        (home / ".codex").rmdir()
+
+
+def split(home: Path) -> list[Finding]:
+    return list(instructions.check_global(load(home)))  # without the rest of doctor's checks
+
+
+RTK = {CLAUDE: "mine\n@RTK.md\n", ".claude/RTK.md": "@more.md\n", ".claude/more.md": "more\n"}
+EACH = "@[c](~/.claude/CLAUDE.md)\n@[r](~/.claude/RTK.md)\n@[m](~/.claude/more.md)\n"
+
+
+@pytest.mark.parametrize(
+    "there", [None, "-> " + CLAUDE, "@[c](~/.claude/CLAUDE.md)\n", "mine\n@RTK.md\n"]
+)
+@pytest.mark.parametrize(
+    ("files", "says", "does"),
+    [
+        (IMPORTS, "~/.codex/AGENTS.md", ["-> " + CODEX, "@[a](~/.codex/AGENTS.md)"]),
+        (RTK, "each of these", [EACH]),
+    ],
+)
+def test_doing_what_the_split_says_ends_it(
+    home: Path,
+    standins: Standins,
+    files: dict[str, str],
+    says: str,
+    does: list[str],
+    there: str | None,
+) -> None:
+    """Whether Antigravity has nothing yet, or already has Claude Code's file, by
+    link, include or copy."""
+    standins.add_agy()
+    lay(home, files | ({ITS[0]: there} if there else {}))
+    if CODEX not in files:
+        no_codex(home, standins)
+    (found,) = split(home)
+    assert says in found.message
+    if files is RTK:
+        assert "~/.claude/CLAUDE.md, ~/.claude/RTK.md, ~/.claude/more.md" in found.message
+    assert "a link to ~/.claude/CLAUDE.md" not in found.message
+    if files is RTK:
+        assert "differ," not in found.message
+    for text in does:
+        lay(home, {ITS[0]: text})
+        assert split(home) == []
+
+
+def test_the_split_names_the_direction_that_works(home: Path, standins: Standins) -> None:
+    """With words of its own in each, Claude Code can take Antigravity's file; not
+    the other way round."""
+    standins.add_agy()
+    lay(home, {**RTK, ITS[0]: "z\n"})
+    no_codex(home, standins)
+    (found,) = split(home)
+    assert "make ~/.claude/CLAUDE.md a link to ~/.gemini/AGENTS.md, or import" in found.message
+    for text in "-> " + ITS[0], "@~/.gemini/AGENTS.md\n":
+        lay(home, {CLAUDE: text})
+        assert split(home) == []
+
+
+def test_text_moves_where_no_link_or_include_works(home: Path, standins: Standins) -> None:
+    """Codex follows no includes, so Antigravity's would never reach it."""
+    standins.add_agy()
+    lay(home, {CODEX: "@[it](~/x.md)\n", ITS[0]: "-> " + CODEX, "x.md": "x\n"})
+    standins.remove("claude")
+    (found,) = [f for f in split(home) if f.harness is None]
+    assert "put the text of ~/x.md in ~/.gemini/AGENTS.md itself" in found.message
+    lay(home, {CODEX: "x\n"})
+    assert not [f for f in split(home) if f.harness is None]
 
 
 def test_two_agents_out_of_step_are_named_together(home: Path, standins: Standins) -> None:

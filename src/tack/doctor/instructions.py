@@ -89,8 +89,11 @@ def reads(src: Path, dst: Path, follow: Callable[[Path], list[Path]] = imports) 
     if not src.is_file() or not dst.is_file():
         return False
     target = dst.resolve()
-    if src.resolve() == target:
-        return True
+    return src.resolve() == target or target in _brought(src, follow)
+
+
+def _brought(src: Path, follow: Callable[[Path], list[Path]]) -> set[Path]:
+    """Every file `src` brings in, directly or transitively, resolved."""
     seen = {src.resolve()}
     frontier = [src]
     for _ in range(MAX_DEPTH):
@@ -98,13 +101,11 @@ def reads(src: Path, dst: Path, follow: Callable[[Path], list[Path]] = imports) 
         for f in frontier:
             for imp in follow(f):
                 r = imp.resolve()
-                if r == target:
-                    return True
                 if r not in seen and r.is_file():
                     seen.add(r)
                     nxt.append(r)
         frontier = nxt
-    return False
+    return seen - {src.resolve()}
 
 
 def _text(file: Path) -> str | None:
@@ -126,25 +127,63 @@ class _Reader:
         found = imports(file) if self.h.imports else []
         return found + (includes(file) if self.h.name == ANTIGRAVITY else [])
 
+    @property
+    def syntax(self) -> str | None:
+        """How a file of this harness brings in another, if it can."""
+        if self.h.name == ANTIGRAVITY:
+            return "`@[label](path)`"
+        return "`@path`" if self.h.imports else None
+
+    @property
+    def first(self) -> Path:
+        """The file to name: one that says something, else one that is there,
+        else the one to create."""
+        there = (f for f in self.h.instructions if _text(f) is not None)
+        return self.files[0] if self.files else next(there, self.h.instructions[0])
+
+    def brings(self, file: Path) -> set[Path]:
+        return _brought(file, self.follows)
+
+    def reach(self) -> set[Path]:
+        """Every file this harness gets."""
+        return {f.resolve() for f in self.files}.union(*map(self.brings, self.files))
+
     def agrees(self, other: _Reader) -> bool:
         """Whether a file of one is, brings in, or says the same as one of the
         other's; two that both read nothing agree as well."""
         if not self.files or not other.files:
             return not self.files and not other.files
-        return any(self._match(a, other, b) for a in self.files for b in other.files)
+        return any(not any(self.lost(x, other, y)) for x, y in self.ties(other))
 
-    def _match(self, a: Path, other: _Reader, b: Path) -> bool:
-        if a.resolve() == b.resolve() or (_text(a) or "").strip() == (_text(b) or "").strip():
-            # The same words are the same instructions, unless they bring in a file
-            # for one and not for the other: Claude Code's `@path` is only a
-            # reference to Antigravity.
-            if ANTIGRAVITY not in (self.h.name, other.h.name):
-                return True
-            return self._brings(a) == other._brings(b)
-        return reads(a, b, self.follows) or reads(b, a, other.follows)
+    def ties(self, other: _Reader) -> Iterator[tuple[Path, Path]]:
+        """What the two have in common: a file each reads, or two that say the
+        same, as this one reads it and as the other does."""
+        for a in self.files:
+            for b in other.files:
+                if (
+                    a.resolve() == b.resolve()
+                    or (_text(a) or "").strip() == (_text(b) or "").strip()
+                ):
+                    yield a, b
+                    continue
+                if reads(a, b, self.follows):
+                    yield b, b
+                if reads(b, a, other.follows):
+                    yield a, a
 
-    def _brings(self, file: Path) -> set[Path]:
-        return {f.resolve() for f in self.follows(file) if f.is_file()}
+    def lost(
+        self, x: Path, other: _Reader, y: Path, adding: frozenset[Path] = frozenset()
+    ) -> tuple[set[Path], set[Path]]:
+        """What the same words bring in for one of the two only: for `other`, from
+        `y`, and for this one, from `x`. `adding` is what this one would get as well.
+
+        Claude Code's `@path` is only a reference to Antigravity, and Antigravity's
+        `@[label](path)` is one to the others. Without Antigravity, the same words
+        are the same instructions.
+        """
+        if ANTIGRAVITY not in (self.h.name, other.h.name):
+            return set(), set()
+        return other.brings(y) - self.reach() - adding, self.brings(x) - other.reach()
 
 
 def check_global(cfg: Config) -> Iterator[Finding]:
@@ -178,56 +217,127 @@ def check_global(cfg: Config) -> Iterator[Finding]:
 def _split(r: _Reader, main: list[_Reader], order: dict[str, int]) -> Finding:
     """`r` is out of step with the harnesses in `main`."""
     theirs = main[0]
-    if not any(_text(f) is not None for f in r.h.instructions):
-        first = r.h.instructions[0]
-        how = "include it as `@[label](path)`" if r.h.name == ANTIGRAVITY else "import it"
-        return Finding(
-            "instructions-split",
-            "warn",
-            f"{r.h.name} gets none of the instructions in {_named(theirs)}: "
-            f"{tilde(first)} doesn't exist; make it a link to that file, or {how}",
-            path=first,
-            harness=r.h.name,
-            area="instructions",
-        )
-    if len(main) > 1:  # the others agree, so this is the one to change
-        names = " and ".join(o.h.name for o in main)
-        return Finding(
-            "instructions-split",
-            "warn",
-            f"{r.h.name} gets different instructions from {names}: {_named(r)} and "
-            f"{_named(theirs)} differ, and neither imports the other; make one import or link "
-            f"to the other{_how(r)}",
-            path=_first(r),
-            harness=r.h.name,
-            area="instructions",
-        )
+    missing = not any(_text(f) is not None for f in r.h.instructions)
+    alone = not missing and len(main) == 1  # nothing tells which of the two is wrong
     a, b = sorted((r, theirs), key=lambda x: order[x.h.name])
+    path = a.first if alone else r.first
+
+    if ANTIGRAVITY in (r.h.name, *(o.h.name for o in main)):
+        change = _change(r, main)
+        if alone:
+            back, lack = _change(theirs, [r]), _lack(r, main)
+            if lack:  # the one that lacks a file is the one to change
+                change = change if lack[0] is r else back
+            elif change.cost == back.cost == 0:
+                either = "make one import or link to the other"
+                if ANTIGRAVITY in (a.h.name, b.h.name):
+                    either += f" ({ANTIGRAVITY} includes a file with `@[label](path)`, not `@path`)"
+                change = _Change(0, change.file, either)
+            elif back.cost < change.cost:
+                change = back
+        file, how = tilde(change.file), change.how
+    else:
+        file, how = _named(theirs), "make one import or link to the other"
+        if missing:
+            how = "make it a link to that file, or import it"
+
+    if missing:
+        message = (
+            f"{r.h.name} gets none of the instructions in {file}: "
+            f"{tilde(r.first)} doesn't exist; {how}"
+        )
+    elif alone:
+        why = _why(a, [b], _named(b))
+        message = f"{a.h.name} and {b.h.name} get different instructions: {why}; {how}"
+    else:  # the others agree, so this is the one to change
+        names = " and ".join(o.h.name for o in main)
+        why = _why(r, main, file)
+        message = f"{r.h.name} gets different instructions from {names}: {why}; {how}"
     return Finding(
         "instructions-split",
         "warn",
-        f"{a.h.name} and {b.h.name} get different instructions: {_named(a)} and "
-        f"{_named(b)} differ, and neither imports the other; make one import or link "
-        f"to the other{_how(a, b)}",
-        path=_first(a),
+        message,
+        path=path,
+        harness=None if alone else r.h.name,
         area="instructions",
     )
 
 
-def _how(*readers: _Reader) -> str:
-    if not any(r.h.name == ANTIGRAVITY for r in readers):
-        return ""
-    return f" ({ANTIGRAVITY} includes a file with `@[label](path)`, not `@path`)"
+@dataclass(frozen=True)
+class _Change:
+    """A way to put a harness in step with others."""
+
+    cost: int  # 0 for one link or include, 1 for several includes, 2 for moving text
+    file: Path  # the file of theirs it is about
+    how: str
 
 
-def _first(r: _Reader) -> Path:
-    """The file to name: one that says something, else one that is there."""
-    there = (f for f in r.h.instructions if _text(f) is not None)
-    return r.files[0] if r.files else next(there)
+def _change(r: _Reader, main: list[_Reader]) -> _Change:
+    """The least that puts `r` in step with `main`, all of which agree."""
+    theirs = [(o, f) for o in main for f in o.files]
+    # Not a file that brings in the one to change: the two would go in a circle.
+    usable = [(o, f) for o, f in theirs if r.first.resolve() not in o.brings(f)]
+    first, linked = r.first, r.first.is_symlink()
+    it = tilde(first) if _text(first) is not None else "it"
+    for o, f in usable:
+        if f.resolve() == first.resolve() or any(r.lost(f, o, f, frozenset({f.resolve()}))):
+            continue
+        how = f"make {it} a link to {tilde(f) if it != 'it' else 'that file'}"
+        if linked and it != "it":  # an include would be written to the file it links to
+            how += " instead"
+        elif r.syntax:
+            how += f", or {_verb(r)} it as {r.syntax}"
+        return _Change(0, f, how)
+    for o, f in usable:
+        brought = o.brings(f)
+        if (
+            not r.syntax
+            or (f.resolve() == first.resolve() and not linked)
+            or any(r.lost(f, o, f, frozenset({f.resolve(), *brought})))
+        ):
+            continue
+        files = ", ".join(map(tilde, (f, *sorted(brought))))
+        start = f"replace the link {it} with" if linked and it != "it" else f"make {it}"
+        return _Change(
+            1,
+            f,
+            f"{start} a file that {_verb(r)}s each of these as {r.syntax}, as {r.h.name} "
+            f"doesn't follow {o.syntax}: {files}",
+        )
+    o, f = theirs[0]
+    files = ", ".join(map(tilde, sorted(o.brings(f) | r.brings(f))))
+    how = f"put the text of {files} in {tilde(f)} itself, as not every agent follows what it says"
+    if f.resolve() != first.resolve():
+        how += f", and make {it if it != 'it' else tilde(first)} a link to it"
+    return _Change(2, f, how)
+
+
+def _verb(r: _Reader) -> str:
+    return "include" if r.h.name == ANTIGRAVITY else "import"
+
+
+def _lack(r: _Reader, main: list[_Reader]) -> tuple[_Reader, set[Path], Path] | None:
+    """Where `r` and one of `main` have the same words, but not all they bring in:
+    who goes without, which files, and the file that brings them in."""
+    for o in main:
+        for x, y in r.ties(o):
+            for who, lost, file in zip((r, o), r.lost(x, o, y), (y, x), strict=True):
+                if lost:
+                    return who, lost, file
+    return None
+
+
+def _why(r: _Reader, main: list[_Reader], theirs: str) -> str:
+    """How `r`, which has a file, is out of step with `main`."""
+    if lack := _lack(r, main):
+        who, lost, file = lack
+        files = ", ".join(map(tilde, sorted(lost)))
+        return f"{who.h.name} doesn't get {files}, which {tilde(file)} brings in"
+    return f"{_named(r)} and {theirs} differ, and neither imports the other"
 
 
 def _named(r: _Reader) -> str:
-    return ", ".join(map(tilde, r.files or (_first(r),)))
+    return ", ".join(map(tilde, r.files or (r.first,)))
 
 
 def check_project(cfg: Config, project: Path) -> Iterator[Finding]:

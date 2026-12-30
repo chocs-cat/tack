@@ -354,7 +354,10 @@ what the agents read:
   others', once for each agent out of step; `harness` is null when nothing tells
   which one that is. A link, an import (`@path` in Claude Code,
   `@[label](path)` in Antigravity) or the same text keeps two in step, and
-  Antigravity is in step when any of its files is.
+  Antigravity is in step when any of its files is. Neither follows the other's
+  way of writing one, so a `CLAUDE.md` that only imports `~/.codex/AGENTS.md`
+  gives Antigravity nothing, linked or included: link the file the message
+  names.
 - `shared-skill` (info): a skill limited to Codex that Antigravity sees too (the
   `shared` state). Nothing to fix; add `antigravity` to its `harnesses` if it is
   meant to have it.
