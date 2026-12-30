@@ -34,7 +34,7 @@ INVITATION = (
 DOES = {
     "agents-md": "keep the instructions in AGENTS.md, and have CLAUDE.md import it",
     "skills-dir": "keep the skills in .agents/skills, and make .claude/skills a link to it",
-    "hooks": "register each hook for every agent, the same way",
+    "hooks": "register each hook for both Claude Code and Codex, the same way",
 }
 
 

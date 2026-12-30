@@ -200,7 +200,9 @@ list.
 | Antigravity | `antigravity` | `~/.gemini/config/skills` | `AGENTS.md` and `GEMINI.md`, in `~/.gemini` and `~/.gemini/config` |
 
 Antigravity gets skills and [plugins](#plugins-in-antigravity), and has its
-instructions checked. tack doesn't check its hooks yet.
+instructions checked. Its hooks are checked but never copied: `tack doctor` notes
+each one that runs there and in no other agent, or the other way round, and
+[making it work](#hooks-in-antigravity) is up to you.
 
 Antigravity also reads Codex's skills directory, so it sees a skill you limited
 to Codex. tack can't prevent that: `tack status` shows the skill as `shared`
@@ -339,8 +341,8 @@ copy of each plugin. What differs there:
 It reports skills that are missing, broken, out of date or installed by hand;
 instruction files that give your agents different instructions
 (`instructions-split`, once for each agent out of step with the others); skills
-[Antigravity sees](#which-agents) though they are Codex's; hooks only one of
-Claude Code and Codex runs; and sources with pending edits. For plugins, it lists
+[Antigravity sees](#which-agents) though they are Codex's; hooks that don't
+run in every agent; and sources with pending edits. For plugins, it lists
 each agent's (with the same `list` commands, for each whose CLI
 is on `PATH`), whether or not the manifest selects any; `--projects-only` runs
 none. A finding about an agent's plugins names the agent:
@@ -388,21 +390,38 @@ clone included, and `--global-only` leaves projects out.
 
 | Id | What is wrong | Fix |
 |---|---|---|
-| `agents-md-missing` | Codex and Antigravity get no instructions: `CLAUDE.md` has some, but there is no `AGENTS.md`. | `agents-md` |
+| `agents-md-missing` | Codex gets no instructions, and neither does Antigravity unless a `GEMINI.md` gives it some: `CLAUDE.md` has some, but there is no `AGENTS.md`. | `agents-md` |
+| `gemini-md-only` | Claude Code and Codex get no instructions: only `GEMINI.md` has some. | `agents-md` |
+| `gemini-md-split` | `GEMINI.md` says something `AGENTS.md` or `CLAUDE.md` doesn't, so another agent misses it. | |
 | `claude-md-no-import` | `CLAUDE.md` doesn't import `AGENTS.md`, so the two will drift. | `agents-md` |
 | `local-md-suppresses-agents` | Claude Code reads `CLAUDE.local.md` but not `AGENTS.md`, which nothing imports. | `agents-md` |
 | `instructions-untracked` | One instruction file is committed and the other isn't. | |
 | `codex-skills-dir`, `claude-only-skills`, `codex-only-skills` | An agent can't see a skill. | `skills-dir` |
 | `duplicate-skill-copies` | Claude Code and the others load separate copies of a skill. | `skills-dir` |
-| `hook-one-harness`, `hook-mismatch` | A hook runs in only one of Claude Code and Codex, or differently in each. | `hooks` |
+| `hook-one-harness`, `hook-mismatch` | A hook runs in only one of Claude Code and Codex, or differently in each. With Antigravity installed, `hook-one-harness` also notes a hook that runs there and in neither of the others, or the other way round; that one is information only, with no fix. | `hooks` |
 | `hook-hardcoded-home` | A hook names a home directory, so it breaks elsewhere. | |
 | `plugin-one-harness` | A plugin is turned on or off for only one of Claude Code and Codex. | |
 | `unreadable-file` | A hook or plugin settings file doesn't parse. | |
 
-`agents-md` makes `CLAUDE.md` import `AGENTS.md`, `skills-dir` makes
+`agents-md` makes `CLAUDE.md` import `AGENTS.md`, moving the instructions there
+from `CLAUDE.md`, or from a `GEMINI.md` that is the only file with any. `skills-dir` makes
 `.claude/skills` a link to `.agents/skills`, and `hooks` registers each hook for
 both Claude Code and Codex. Antigravity reads a project's `AGENTS.md` and
-`.agents/skills`, as Codex does; its own hooks file isn't read or written.
+`.agents/skills`, as Codex does.
+
+Antigravity also reads `GEMINI.md`, which the others don't. tack doesn't merge one
+that stands beside another instructions file, since it can't tell which text should
+win: put what every agent needs in `AGENTS.md`, move what is for Antigravity only to
+a rule in `.agents/rules/`, and delete `GEMINI.md`.
+
+#### Hooks in Antigravity
+
+`tack fix` never writes Antigravity's hook file, `.agents/hooks.json`. A hook copied
+there would look like protection and give none: its events, tool names (`run_command`
+for `Bash`) and payload (`toolCall.name`, `toolCall.args`) are its own. To block a
+command there, a hook script has to print `{"decision": "deny"}` and exit `0`; one
+that exits with an error, as it may in Claude Code and Codex, blocks nothing. Once
+your script does that, register it by hand.
 
 `plugin-one-harness` compares the plugin settings a project commits:
 `enabledPlugins` in `.claude/settings.json` against `enabled` in each

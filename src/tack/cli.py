@@ -66,7 +66,7 @@ from tack.text import tilde
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 CHECK = "upgrade.check"
 
-# What tack is, as design.md defines it (short of what Antigravity doesn't get yet),
+# What tack is, as design.md defines it (short of what Antigravity doesn't get),
 # and its commands' groups (DEC-37).
 WHAT = """\
 tack makes your coding agents interchangeable: whether you start Claude Code,

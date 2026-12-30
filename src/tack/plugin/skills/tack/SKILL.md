@@ -1,6 +1,6 @@
 ---
 name: tack
-description: "Run the `tack` CLI, which makes your coding agents interchangeable: whether you start Claude Code, Codex or Antigravity, you get the same skills and instructions, globally and in your projects. Global: deploy skills and plugins from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, change a setting, see what is deployed where, take upstream changes. Projects: check that every agent sees the same instructions (AGENTS.md / CLAUDE.md), and skills (.agents/skills / .claude/skills), and Claude Code and Codex the same hooks and plugins, and fix it. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so its agents read the same instructions, skills and hooks."
+description: "Run the `tack` CLI, which makes your coding agents interchangeable: whether you start Claude Code, Codex or Antigravity, you get the same skills and instructions, globally and in your projects. Global: deploy skills and plugins from one manifest (`~/.config/tack/tack.toml`) of sources (your own directories and pinned git repos), add or remove a source, change a setting, see what is deployed where, take upstream changes. Projects: check that every agent sees the same instructions (AGENTS.md / CLAUDE.md / GEMINI.md), and skills (.agents/skills / .claude/skills), and Claude Code and Codex the same hooks and plugins, and fix it. Use this whenever the user wants to install, deploy, add, remove, update or sync skills or plugins, asks why a skill doesn't show up in one agent, what skills are installed or where one comes from, creates a new skill in a skills repo tack deploys, mentions tack.toml or tack.lock, or wants a repo checked or fixed so its agents read the same instructions, skills and hooks."
 ---
 
 # tack
@@ -13,7 +13,7 @@ works at two scopes:
 - **Global**, what the user's agents have everywhere. tack *manages* it: it
   installs, updates and removes **skills** and **plugins** as one manifest of
   **sources** says, in each agent (a *harness*: `claude-code`, `codex` and
-  `antigravity` are built in). tack doesn't check Antigravity's hooks yet.
+  `antigravity` are built in). Antigravity's hooks are checked, never copied.
 - **Projects**, what a repository gives any agent that opens it. The
   repository's own committed files decide that; tack *checks* them, and changes
   them only through `tack fix`, never committing.
@@ -383,7 +383,9 @@ what the agents read:
   `shared` state). Nothing to fix; add `antigravity` to its `harnesses` if it is
   meant to have it.
 
-Hooks are compared between Claude Code and Codex only. `doctor` reads every
+`hook-one-harness` (info) is a hook that doesn't run in every agent. Antigravity's
+hooks compare by the script they run, whatever the event, and have
+`harness` `antigravity`. `doctor` reads every
 built-in agent's plugins (`plugin list` and `plugin marketplace list`, once each
 for each whose CLI is on `PATH`; `agy` has only the first) whether or not the manifest selects any;
 `--projects-only` runs no agent. A finding about an agent's plugins names it in
@@ -459,7 +461,8 @@ terminal. Afterwards `tack sync` refreshes tack's plugin.
 The conventions `doctor` checks: `AGENTS.md` is the project's instructions and
 `CLAUDE.md` imports it (`@AGENTS.md`); `.agents/skills` is the one real
 skills directory and `.claude/skills` a symlink to it (Codex and Antigravity read
-`AGENTS.md` and `.agents/skills`); every project hook is
+`AGENTS.md` and `.agents/skills`); no `GEMINI.md` says something the others miss
+(only Antigravity reads it); every project hook is
 registered for both Claude Code and Codex (`.claude/settings.json` and
 `.codex/hooks.json`); and a plugin the project turns on or off is turned on
 or off for both (`enabledPlugins` in `.claude/settings.json`,
@@ -475,6 +478,21 @@ under `--projects-only` too. `tack fix` has none for it: the user adds the
 entry, naming the marketplace the other agent knows the plugin from. A
 plugin settings file that can't be parsed is `unreadable-file`, and the
 project gets no `plugin-one-harness` finding until it is fixed.
+
+Two findings are about `GEMINI.md`. `gemini-md-only` (error): it is the only file
+with instructions, and `agents-md` moves it to `AGENTS.md`. `gemini-md-split`
+(warn): it says something the `AGENTS.md` or `CLAUDE.md` beside it doesn't. No fix:
+with the user, put what every agent needs in `AGENTS.md`, move what is for
+Antigravity only to a rule in `.agents/rules/` (a Markdown file with frontmatter),
+and delete `GEMINI.md`.
+
+Where Antigravity is installed, a hook that runs there and in neither of the others,
+or the other way round, is a `hook-one-harness` with `harness` `antigravity`, `info`
+and no fix; `tack fix` never touches `.agents/hooks.json`. Don't just copy the
+registration: the events, tool names (`run_command` for `Bash`) and payload
+(`toolCall.name`, `toolCall.args`) differ, and a script that blocks a command by
+exiting with an error blocks nothing there. It has to print
+`{"decision": "deny"}` and exit `0`.
 
 ```sh
 tack fix ~/Code/app --dry-run --json      # the diff of every fix the project needs
