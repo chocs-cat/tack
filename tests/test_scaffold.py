@@ -54,7 +54,7 @@ def test_agents_md_moves_claude_md(home: Path) -> None:
     assert problems == []
     assert notes == [
         "AGENTS.md:4 names one agent: Ask Claude to run the tests.",
-        "AGENTS.md:6 imports docs/style.md, which Codex doesn't follow",
+        "AGENTS.md:6 imports docs/style.md, which Codex and Antigravity don't follow",
     ]
     assert (p / "AGENTS.md").read_text() == CLAUDE
     assert (p / "CLAUDE.md").read_text() == "@AGENTS.md\n"
@@ -81,7 +81,7 @@ def test_agents_md_keeps_what_only_claude_md_has(home: Path) -> None:
     assert changes == [("write", "CLAUDE.md")]
     assert (p / "CLAUDE.md").read_text() == "@AGENTS.md\n\nUse the AskUserQuestion tool.\n"
     assert notes == [
-        "CLAUDE.md:3 is for Claude Code only; move what Codex needs to AGENTS.md",
+        "CLAUDE.md:3 is for Claude Code only; move what Codex and Antigravity need to AGENTS.md",
     ]
     assert staged(p) == ["M\tCLAUDE.md"]
     assert fixes(cfg, p) == []

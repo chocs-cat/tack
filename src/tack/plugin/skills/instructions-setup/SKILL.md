@@ -104,7 +104,7 @@ own commit.
 - Skills: move each entry of `.claude/skills/` and `.codex/skills/` into
   `.agents/skills/` (with `git mv`), drop an entry `.agents/skills` already
   has an identical copy of, and stop to reconcile one that differs. Then
-  remove `.codex/skills`, which Codex doesn't read, and link the Claude Code
+  remove `.codex/skills`, which no agent reads, and link the Claude Code
   directory:
 
 ```sh
@@ -126,8 +126,9 @@ templates.
    rules in a nested AGENTS.md in that package.
 2. **CLAUDE.md** contains `@AGENTS.md` (`templates/CLAUDE.md`), plus any lines
    only Claude Code needs (its hooks, its tool quirks). Move shared guidance
-   left in an existing CLAUDE.md into AGENTS.md. Codex doesn't follow imports,
-   so AGENTS.md itself never imports another file for content an agent needs.
+   left in an existing CLAUDE.md into AGENTS.md. Codex and Antigravity don't
+   follow `@path` imports, so AGENTS.md itself never imports another file for
+   content an agent needs.
 3. **Other agents' files.** Fold `.cursorrules`, `.cursor/rules/`, Copilot,
    and Gemini instructions into AGENTS.md, and replace each with a pointer to
    it or remove it, as the user chose.

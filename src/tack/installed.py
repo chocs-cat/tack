@@ -33,7 +33,7 @@ def seen_harnesses(cfg: Config) -> tuple[str, ...]:
 def _installed(h: Harness) -> bool:
     if h.name not in config.BUILTIN_HARNESSES:
         return True
-    if shutil.which(config.PLUGIN_CLIS[h.name]) is not None:
+    if shutil.which(config.HARNESS_CLIS[h.name]) is not None:
         return True
     return _holds_more(config.expand(config.HARNESS_FOLDERS[h.name]), h.skills_dir)
 

@@ -262,6 +262,31 @@ def test_add_refusals_write_nothing(home: Path, tmp_path: Path) -> None:
     assert tree(home) == before
 
 
+@pytest.mark.parametrize(
+    ("present", "mine"),
+    [
+        (("claude",), ["codex"]),
+        (("claude",), ["antigravity"]),
+        ((), None),
+        (("claude", "codex"), ["antigravity"]),
+        (("claude",), None),
+    ],
+)
+def test_add_refuses_a_skill_that_would_collide_in_an_agent_not_here(
+    home: Path, standins: Standins, present: tuple[str, ...], mine: list[str] | None
+) -> None:
+    for absent in {"claude", "codex"} - set(present):
+        standins.remove(absent)
+    for name in ("mine", "two"):
+        skill(home / name / "skills", "a")
+    skill(home / "two" / "skills", "b")
+    text = '[[source]]\nname = "mine"\npath = "~/mine"\n'
+    cfg = load(home, text + (f"harnesses = {json.dumps(mine)}\n" if mine else ""))
+    with pytest.raises(UsageError, match="skill 'a' already deployed by mine; --skill takes"):
+        run_add(cfg, home / "two")
+    assert run_add(cfg, home / "two", skills=["b"]).problems == []
+
+
 def test_add_to_a_manifest_it_cant_edit_cleanly(home: Path) -> None:
     skill(home / "two" / "skills", "b")
     cfg = load(home, 'source = [{ name = "mine", path = "~/mine" }]\n')

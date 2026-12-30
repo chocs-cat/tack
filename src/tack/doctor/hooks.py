@@ -170,7 +170,7 @@ def _read_all(
 
 
 def check_global(cfg: Config) -> Iterator[Finding]:
-    here = installed_harnesses(cfg)
+    here = [h for h in installed_harnesses(cfg) if h in cfg.hook_harnesses]
     files = {h: list(cfg.harnesses[h].hooks) for h in here}
     hooks, errors = _read_all(files, None)
     yield from errors
@@ -196,7 +196,7 @@ def check_global(cfg: Config) -> Iterator[Finding]:
 
 
 def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
-    files = {h.name: [project / f for f in h.project_hooks] for h in cfg.harnesses.values()}
+    files = {h.name: [project / f for f in h.project_hooks] for h in cfg.hook_harnesses.values()}
     hooks, errors = _read_all(files, project)
     yield from errors
 
@@ -213,7 +213,7 @@ def check_project(cfg: Config, project: Path) -> Iterator[Finding]:
     for by_harness in index.values():
         have = next(iter(by_harness))
         hook = by_harness[have][0]
-        lacking = [n for n in cfg.harnesses if n not in by_harness]
+        lacking = [n for n in cfg.hook_harnesses if n not in by_harness]
         if lacking:
             by_hand = ""
             if errors:

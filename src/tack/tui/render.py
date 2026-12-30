@@ -30,6 +30,7 @@ SEVERITY_STATUS = {"error": "error", "warn": "warn", "info": "muted"}
 STATE_STATUS = {
     "linked": "ok",
     "installed": "ok",
+    "shared": "muted",
     "stale": "warn",
     "disabled": "warn",
     "missing": "warn",

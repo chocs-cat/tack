@@ -1,4 +1,4 @@
-"""A source's plugin catalog: its marketplace file, in either agent's format.
+"""A source's plugin catalog: its marketplace file, in Claude Code's or Codex's format.
 
 A source offers plugins through `.claude-plugin/marketplace.json` (Claude
 Code's format) or, failing that, `.agents/plugins/marketplace.json` (Codex's).

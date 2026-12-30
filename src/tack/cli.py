@@ -66,11 +66,12 @@ from tack.text import tilde
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 CHECK = "upgrade.check"
 
-# What tack is, as design.md defines it, and its commands' groups (DEC-37).
+# What tack is, as design.md defines it (short of what Antigravity doesn't get yet),
+# and its commands' groups (DEC-37).
 WHAT = """\
-tack makes your coding agents interchangeable: whether you start Claude Code
-or Codex, you get the same skills, plugins, instructions and hooks, globally
-and in your projects."""
+tack makes your coding agents interchangeable: whether you start Claude Code,
+Codex or Antigravity, you get the same skills and instructions, globally and in
+your projects. Claude Code and Codex share plugins and hooks as well."""
 GLOBAL = "Global: what your agents have everywhere, managed by tack from tack.toml"
 PROJECTS = "Projects: what a repository gives any agent, checked by tack, fixed on request"
 ITSELF = "tack itself"
@@ -283,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from",
         dest="source",
         metavar="HARNESS",
-        help="for hooks: whose version wins where both harnesses have a hook but differ",
+        help="for hooks: whose version wins where a hook differs between the agents",
     )
 
     p = add(

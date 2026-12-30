@@ -44,7 +44,7 @@ TEMPLATE = """\
 class Tack < Formula
   include Language::Python::Virtualenv
 
-  desc "Deploy agent skills to Claude Code and Codex from one manifest"
+  desc "Deploy agent skills to Claude Code, Codex and Antigravity from one manifest"
   homepage "https://github.com/chocs-cat/tack"
   url "{url}"
   sha256 "{sha256}"

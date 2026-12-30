@@ -199,9 +199,19 @@ def _skill_refusals(cfg: Config, src: Source) -> list[str]:
         out.append(f"{where} has no {_names('skill', state.missing)}")
     elif not state.selected:
         out.append(_with_plugins(f"there are no skills in {where}", cfg, src))
-    collided = sorted(n for n, (_, srcs) in plan.collisions.items() if src.name in srcs)
-    if collided:
-        others = sorted({s for n in collided for s in plan.collisions[n][1]} - {src.name})
+    # Over every agent the two could go to, installed here or not: the manifest
+    # may be another machine's too, and an agent may come later.
+    clashes = [
+        (mine.name, theirs.source.name)
+        for other in plan.sources
+        if other is not state
+        for theirs in other.selected
+        for mine in state.selected
+        if mine.name == theirs.name and mine.could_meet(theirs)
+    ]
+    if clashes:
+        collided = sorted({name for name, _ in clashes})
+        others = sorted({source for _, source in clashes})
         out.append(
             f"{_names('skill', collided)} already deployed by {', '.join(others)}; "
             "--skill takes only the skills you name"

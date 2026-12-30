@@ -72,7 +72,7 @@ def test_the_stand_ins_are_the_agents_on_path(standins: Standins) -> None:
     for cli in standin.CLIS:
         assert shutil.which(cli) == str(standins.bin_dir / cli)
     for d in os.environ["PATH"].split(os.pathsep)[1:]:
-        assert not any((Path(d or ".") / cli).exists() for cli in standin.CLIS)
+        assert not any((Path(d or ".") / cli).exists() for cli in standin.HIDDEN)
     assert subprocess.run(["git", "--version"], capture_output=True, check=False).returncode == 0
 
     standins.remove("claude")
@@ -94,6 +94,7 @@ def test_isolate_mirrors_directories_holding_an_agent(tmp_path: Path) -> None:
     asdf = _exe(agent_dir / "asdf")
     write(agent_dir / "notes.txt", "not a program\n")
     _exe(other_agent / "codex")
+    _exe(other_agent / "agy")
     _exe(git_dir / "git")
     plain.mkdir()
 
@@ -105,7 +106,7 @@ def test_isolate_mirrors_directories_holding_an_agent(tmp_path: Path) -> None:
     assert path.split(os.pathsep) == [str(d) for d in (m0, m1, git_dir, plain, m0)]
     assert sorted(p.name for p in m0.iterdir()) == ["asdf", "git", "notes.txt"]
     assert list(m1.iterdir()) == []
-    for cli in standin.CLIS:
+    for cli in standin.HIDDEN:
         assert shutil.which(cli, path=path) is None
     # Everything else resolves as before, in the same order.
     found = shutil.which("git", path=path)

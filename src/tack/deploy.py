@@ -17,11 +17,22 @@ from pathlib import Path
 from typing import Literal
 
 from tack import sources
-from tack.config import Config, ConfigError, Paths, Source, write_atomic
+from tack.config import (
+    ANTIGRAVITY,
+    Config,
+    ConfigError,
+    Paths,
+    Source,
+    expand,
+    write_atomic,
+)
 from tack.installed import installed_harnesses
 
 RECORD = "state.json"
 RECORD_VERSION = 1
+# Read by Antigravity besides its own skills directory (design.md *Skills
+# Antigravity reads from Codex's directory*, DEC-48).
+ANTIGRAVITY_ALSO_READS = "~/.agents/skills"
 
 
 @dataclass(frozen=True)
@@ -34,6 +45,11 @@ class Selected:
     path: Path  # the skill directory the links point to
     harnesses: tuple[str, ...]
     passed_over: tuple[str, ...] = ()  # those it would go to if they were installed
+
+    def could_meet(self, other: Selected) -> bool:
+        """Whether some machine's agents would get both, though none here may."""
+        mine = {*self.harnesses, *self.passed_over}
+        return not mine.isdisjoint((*other.harnesses, *other.passed_over))
 
 
 @dataclass
@@ -287,6 +303,25 @@ def state(entry: Path, sel: Selected | None, cfg: Config, record: Record) -> Sta
     if entry.is_symlink() and same_path(link_target(entry), sel.path):
         return "ok"
     return "stale" if owned else "conflict"
+
+
+def shared(sel: Selected, cfg: Config, plan: Plan, record: Record) -> bool:
+    """Whether Antigravity, installed here, sees a skill selected for Codex and
+    not for it: Codex's link is there, in the directory both read, and nothing
+    of that name is in Antigravity's own, which would win. It is what is so
+    now, whatever the next `sync` does."""
+    if ANTIGRAVITY in sel.harnesses or ANTIGRAVITY in plan.passed_over:
+        return False
+    if plan.links["codex"].get(sel.name) is not sel:
+        return False
+    codex, own = (cfg.harnesses[h].skills_dir for h in ("codex", ANTIGRAVITY))
+    entry = codex / sel.name
+    return (
+        same_path(codex, expand(ANTIGRAVITY_ALSO_READS))
+        and entry.is_dir()
+        and state(entry, sel, cfg, record) == "ok"
+        and not (own / sel.name).exists()
+    )
 
 
 def make_link(entry: Path, target: Path) -> None:

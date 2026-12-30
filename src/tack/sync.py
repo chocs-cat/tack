@@ -31,9 +31,9 @@ from typing import Literal
 from tack import agents, catalog, config, deploy, plugins, sources
 from tack.config import Config, Harness, LockEntry
 from tack.deploy import Install, Plan, Record, Selected
-from tack.installed import seen_harnesses
+from tack.installed import installed_harnesses, seen_harnesses
 from tack.sources import SourceError
-from tack.text import tilde
+from tack.text import plural, tilde
 
 Action = Literal[
     "pin", "update", "clone", "checkout", "write", "link", "relink", "unlink", "adopt", "delete",
@@ -100,10 +100,10 @@ def sync(
     result = Result(dry_run)
     held = _sources(cfg, result, dry_run=dry_run, now=now, lock=lock)
     if cfg.sources and not seen_harnesses(cfg):
-        clis = " nor ".join(f"`{cli}`" for cli in config.PLUGIN_CLIS.values())
+        clis = ", ".join(f"`{cli}`" for cli in config.HARNESS_CLIS.values())
         result.notes.append(
             Note(
-                f"there is no agent to deploy to: neither {clis} is installed; once one is, "
+                f"there is no agent to deploy to: none of {clis} is installed; once one is, "
                 "the next `tack sync` fills it"
             )
         )
@@ -127,10 +127,38 @@ def sync(
         pass_ = _Plugins(cfg, record, result, held, dry_run=dry_run)
         pass_.run()
         _keep(cfg, record, pass_.deployed)
+        if seen_harnesses(cfg):  # else the note above covers them
+            result.notes += _homeless(cfg, pass_)
     finally:  # after Ctrl-C too: what was made so far is tack's
         if (record.links, _installs(record), record.keeper) != before and not dry_run:
             deploy.save_record(cfg.paths, record)
     return result
+
+
+def _homeless(cfg: Config, plugins_: _Plugins) -> list[Note]:
+    """A note for each source whose plugins go to no agent here, naming the CLI
+    that is missing: that of an agent that is here by its folder alone, else each."""
+    here = installed_harnesses(cfg)
+    clis = [cli for h, cli in config.PLUGIN_CLIS.items() if h in here]
+    clis = clis or list(config.PLUGIN_CLIS.values())
+    lacks = " and ".join(f"`{cli}`" for cli in clis) + (" isn't" if len(clis) == 1 else " aren't")
+    notes = []
+    for state in plugins_.plan.sources:
+        names = [
+            sel.name
+            for sel in state.selected
+            if sel.deployable and not sel.harnesses and sel.name not in plugins_.plan.collisions
+        ]
+        if names:
+            what = f"{plural(len(names), 'plugin')} ({', '.join(names)})"
+            verb = "goes" if len(names) == 1 else "go"
+            message = (
+                f"{what} {verb} to no agent here, as {lacks} on PATH; once "
+                f"{'it is' if len(clis) == 1 else 'one is'}, the next `tack sync` installs "
+                f"{'it' if len(names) == 1 else 'them'}"
+            )
+            notes.append(Note(message, source=state.source.name))
+    return notes
 
 
 def check_lockfile(cfg: Config, pins: dict[str, LockEntry]) -> None:

@@ -42,9 +42,9 @@ _READS_PAYLOAD = re.compile(r"tool_input|file_path")
 
 
 def fix(cfg: Config, w: Writer, source: str | None) -> None:
-    names = list(cfg.harnesses)
+    names = list(cfg.hook_harnesses)
     found: dict[str, list[Hook]] = {}
-    for h in cfg.harnesses.values():
+    for h in cfg.hook_harnesses.values():
         found[h.name] = []
         for f in h.project_hooks:
             try:

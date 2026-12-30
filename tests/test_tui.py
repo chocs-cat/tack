@@ -327,7 +327,7 @@ def test_stays_on_skills_and_applies_a_fix(
         await pilot.press("4")
         assert tab(app) == "projects"
         assert rows(app, "projects") == [["~/Code/p", "1 error", "in step", "in step", "in step"]]
-        assert "Codex gets no instructions" in detail(app, "projects")
+        assert "Codex and Antigravity get no instructions" in detail(app, "projects")
         assert "agents-md" not in detail(app, "projects")  # an id is for scripts
         assert summary(app) == "1 project, 1 needs attention"
         await pilot.press("f")

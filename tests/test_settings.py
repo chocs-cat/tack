@@ -87,6 +87,7 @@ def test_get_json(file: Path, capsys: pytest.CaptureFixture[str]) -> None:
         "projects.owners": ([], False),
         "harness.claude-code.ignore": ([], False),
         "harness.codex.ignore": (["theirs"], True),
+        "harness.antigravity.ignore": ([], False),
         "source.mine.subdir": ("skills", False),
         "source.mine.harnesses": (["claude-code", "codex"], False),
         "source.mine.autocommit": (False, False),

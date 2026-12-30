@@ -10,7 +10,7 @@ The marketplace lives in `<data>/marketplace`, and only tack writes it:
   starting a session meanwhile never reads half a copy.
 - `.claude-plugin/marketplace.json` is tack's catalog: an entry for each
   wanted plugin with a copy, its upstream entry with `source` pointing at the
-  copy, and each kept plugin's entry as it was. Both agents read it.
+  copy, and each kept plugin's entry as it was. Claude Code and Codex read it.
 
 Updating the marketplace never deletes a copy: `sync` drops a deselected
 plugin's copy only after uninstalling it.

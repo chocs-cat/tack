@@ -76,7 +76,8 @@ def test_doctor_json(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
         {
             "id": "agents-md-missing",
             "severity": "error",
-            "message": "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md",
+            "message": "Codex and Antigravity get no instructions: CLAUDE.md has some, but "
+            "there is no AGENTS.md",
             "path": str(machine / "Code" / "bad" / "CLAUDE.md"),
             "harness": None,
             "project": str(machine / "Code" / "bad"),
@@ -95,7 +96,9 @@ def test_doctor_and_status_text(machine: Path, capsys: pytest.CaptureFixture[str
         "codex can't see skill 'a', which the manifest deploys from mine (~/mine/skills/a): "
         "it isn't linked there"
     )
-    unread = "Codex gets no instructions: CLAUDE.md has some, but there is no AGENTS.md"
+    unread = (
+        "Codex and Antigravity get no instructions: CLAUDE.md has some, but there is no AGENTS.md"
+    )
 
     code, out, _ = run(capsys, "doctor")
     assert code == 1

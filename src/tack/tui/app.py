@@ -90,10 +90,10 @@ OWN_PLUGIN = "tack's plugin, in Global"  # the title of what tack does with it
 # go to the harness comes last.
 _STATE_ORDER = {
     "conflict": 0, "collision": 0, "stale": 1, "disabled": 2, "unavailable": 3, "missing": 4,
-    "linked": 5, "installed": 5,
+    "shared": 5, "linked": 6, "installed": 6,
 }  # fmt: skip
 LOOK_POLL_S = 0.2  # how often the app asks whether the look for a release has ended
-_FINE = ("linked", "installed")  # the states a source's row doesn't count
+_FINE = ("linked", "installed", "shared")  # the states a source's row doesn't count
 
 _Item = status.SkillStatus | status.PluginStatus
 
@@ -163,6 +163,12 @@ class TackApp(LookApp[None]):
     .detail { width: 1fr; height: 1fr; }
     .stacked { layout: vertical; }
     .stacked DataTable { height: auto; max-height: 50%; }
+    /* A column each for three agents needs more than half a screen that isn't wide. */
+    .-narrow .many, .-medium .many {
+        layout: vertical;
+        DataTable { height: auto; max-height: 50%; }
+        .detail { border-left: none; border-top: solid $panel; }
+    }
     .dialog .strong { text-style: bold; }
     #invitation { display: none; color: $text-accent; }
     """
@@ -746,6 +752,9 @@ class TackApp(LookApp[None]):
                 if name in keys
                 else next((key for key in keys if key.startswith(f"{name}/")), None)
             )
+        table = self._table("skills")
+        assert table.parent is not None
+        table.parent.set_class(len(self.harnesses) > 2, "many")
         columns = self._columns()
         labels = list(columns)
         if view.sort is not None and view.sort[0] in columns:
@@ -1122,7 +1131,7 @@ class TackApp(LookApp[None]):
                 fixed(source)
 
         question = f"A hook differs between the agents in {where}. Whose version should tack keep?"
-        self.push_screen(ChooseScreen(question, list(cfg.harnesses)), chosen)
+        self.push_screen(ChooseScreen(question, list(cfg.hook_harnesses)), chosen)
 
     def action_settings(self) -> None:
         if self._busy():
