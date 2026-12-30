@@ -4,6 +4,7 @@ agents*). No test gives it a CLI that answers: tack has no reason to run it."""
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -233,6 +234,10 @@ IMPORTS = {CLAUDE: "@~/.codex/AGENTS.md\n", CODEX: "shared\n"}  # as many keep t
         ({**IMPORTS, ITS[0]: "its own\n", ITS[3]: "shared\n"}, []),  # any one of them
         ({**IMPORTS, ITS[0]: "its own\n", ITS[3]: "more\n"}, [ANTIGRAVITY]),
         ({**IMPORTS, ITS[0]: ""}, [ANTIGRAVITY]),
+        # An empty file has nothing to offer the others.
+        ({CLAUDE: "x\n", ITS[1]: ""}, ["codex", None]),
+        ({CODEX: "x\n", ITS[1]: ""}, ["claude-code", None]),
+        ({CLAUDE: "x\n", CODEX: "y\n", ITS[1]: ""}, [None, None]),
         (IMPORTS, [ANTIGRAVITY]),
         # Claude Code's file is only an import, which Antigravity doesn't follow.
         ({**IMPORTS, ITS[0]: "-> " + CLAUDE}, [ANTIGRAVITY]),
@@ -299,7 +304,7 @@ EACH = "@[c](~/.claude/CLAUDE.md)\n@[r](~/.claude/RTK.md)\n@[m](~/.claude/more.m
 
 
 @pytest.mark.parametrize(
-    "there", [None, "-> " + CLAUDE, "@[c](~/.claude/CLAUDE.md)\n", "mine\n@RTK.md\n"]
+    "there", [None, "", "-> " + CLAUDE, "@[c](~/.claude/CLAUDE.md)\n", "mine\n@RTK.md\n"]
 )
 @pytest.mark.parametrize(
     ("files", "says", "does"),
@@ -353,9 +358,69 @@ def test_text_moves_where_no_link_or_include_works(home: Path, standins: Standin
     lay(home, {CODEX: "@[it](~/x.md)\n", ITS[0]: "-> " + CODEX, "x.md": "x\n"})
     standins.remove("claude")
     (found,) = [f for f in split(home) if f.harness is None]
-    assert "put the text of ~/x.md in ~/.gemini/AGENTS.md itself" in found.message
+    assert "put the text of ~/x.md in ~/.codex/AGENTS.md itself" in found.message
     lay(home, {CODEX: "x\n"})
     assert not [f for f in split(home) if f.harness is None]
+
+
+def test_an_include_that_a_link_would_drop_is_kept(home: Path, standins: Standins) -> None:
+    """Its own file already includes what Claude Code's imports; replaced by a link,
+    it wouldn't, so the message offers only to add an include."""
+    standins.add_agy()
+    its = "its own\n@[r](~/.claude/RTK.md)\n"
+    lay(home, {CLAUDE: "mine\n@RTK.md\n", ".claude/RTK.md": "r\n", ITS[0]: its})
+    no_codex(home, standins)
+    (found,) = split(home)
+    assert found.message.endswith(
+        "; include ~/.claude/CLAUDE.md in ~/.gemini/AGENTS.md as `@[label](path)`"
+    )
+    lay(home, {ITS[0]: its + "@[c](~/.claude/CLAUDE.md)\n"})
+    assert split(home) == []
+
+
+def test_text_moves_to_the_file_the_others_read(home: Path, standins: Standins) -> None:
+    """All three read Antigravity's file, and only it follows the include there."""
+    standins.add_agy()
+    lay(home, {CLAUDE: "@~/.gemini/AGENTS.md\n", CODEX: "-> " + ITS[0]})
+    lay(home, {ITS[0]: "@[m](more.md)\n", ".gemini/more.md": "more\n"})
+    (found,) = split(home)
+    assert "; put the text of ~/.gemini/more.md in ~/.gemini/AGENTS.md itself" in found.message
+    assert "a link to" not in found.message
+    lay(home, {ITS[0]: "more\n"})
+    assert split(home) == []
+
+
+def test_codex_is_never_told_to_import(home: Path, standins: Standins) -> None:
+    standins.add_agy()
+    lay(home, {CODEX: "x\n", ITS[0]: "z\n"})
+    standins.remove("claude")
+    (found,) = [f for f in split(home) if f.harness is None]
+    assert found.message.endswith(
+        "; make one a link to the other, or include ~/.codex/AGENTS.md in ~/.gemini/AGENTS.md "
+        "as `@[label](path)`"
+    )
+
+
+def test_no_layout_stops_the_split(home: Path, standins: Standins) -> None:
+    """Whatever each file is, links in a circle included, every finding has a message
+    that says what to do."""
+    standins.add_agy()
+    files = (CLAUDE, CODEX, ITS[0])
+    choices = [
+        [None, "", f"{file}\n", f"@~/{a}\n", f"@[b](~/{b})\n", f"-> {a}", f"-> {b}"]
+        for file, a, b in (
+            (CLAUDE, CODEX, ITS[0]),
+            (CODEX, CLAUDE, ITS[0]),
+            (ITS[0], CLAUDE, CODEX),
+        )
+    ]
+    cfg = load(home)
+    for texts in itertools.product(*choices):
+        for file in files:
+            (home / file).unlink(missing_ok=True)
+        lay(home, {f: t for f, t in zip(files, texts, strict=True) if t is not None})
+        for found in instructions.check_global(cfg):
+            assert found.message.rpartition("; ")[2], texts
 
 
 def test_two_agents_out_of_step_are_named_together(home: Path, standins: Standins) -> None:

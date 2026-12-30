@@ -64,6 +64,7 @@ def test_reads_is_transitive_and_counts_symlinks(home: Path) -> None:
         ("instructions\n", None, True),
         (None, "instructions\n", True),
         ("", None, False),
+        ("@~/.codex/AGENTS.md\n", "", False),
     ],
 )
 def test_global_instructions_split(
