@@ -324,11 +324,9 @@ def test_plugins_values(harnesses: dict[str, Harness]) -> None:
         (
             [{"name": "a", "harnesses": ["pi"]}],
             None,
-            "plugin 'a' harnesses: only claude-code and codex take plugins, not 'pi'",
+            "plugin 'a' harnesses: only claude-code, codex and antigravity take plugins, not 'pi'",
         ),
         ([{"name": "a", "harnesses": ["codex", "pi"]}], ("pi", "codex"), "not 'pi'"),
-        ([{"name": "a", "harnesses": ["antigravity"]}], None, "not 'antigravity'"),
-        (["a"], ("antigravity",), "selects plugins but targets neither"),
         (
             [{"name": "a", "harnesses": ["claude-code"]}],
             ("codex",),
@@ -348,11 +346,12 @@ def test_a_source_selecting_plugins_targets_a_harness_that_takes_them(
 ) -> None:
     # DEC-10: selecting plugins for `pi` alone is an error ...
     for value in ("*", ["x"]):
-        with pytest.raises(ConfigError, match="selects plugins but targets neither claude-code"):
+        with pytest.raises(ConfigError, match="selects plugins but targets none of claude-code"):
             plugins(harnesses, value, ("pi",))
     # ... selecting none isn't, and a source that also targets a built-in is fine.
     assert plugins(harnesses, [], ("pi",)) == ()
     assert plugins(harnesses, "*", ("pi", "codex")) is None
+    assert plugins(harnesses, "*", ("pi", "antigravity")) is None
     assert plugins(harnesses, ["x"], ("pi", "codex")) == (SkillSpec("x"),)
     # A source with no `harnesses` targets every harness, built-ins included.
     assert plugins(harnesses, ["x"]) == (SkillSpec("x"),)
@@ -396,9 +395,9 @@ def test_the_manifest_accepts_plugins(
     [
         (
             'plugins = [{ name = "a", harnesses = ["pi"] }]',
-            "only claude-code and codex take plugins",
+            "only claude-code, codex and antigravity take plugins",
         ),
-        ('harnesses = ["pi"]\nplugins = "*"', "selects plugins but targets neither"),
+        ('harnesses = ["pi"]\nplugins = "*"', "selects plugins but targets none"),
         ('plugins = ["a", { name = "a" }]', "lists plugin 'a' twice"),
     ],
 )
@@ -410,7 +409,7 @@ def test_manifest_plugin_errors_name_the_manifest(home: Path, fields: str, messa
 
 def test_the_harnesses_that_take_plugins_are_those_with_a_cli() -> None:
     assert set(config.PLUGIN_HARNESSES) == set(agents.CLIS)
-    assert set(config.PLUGIN_HARNESSES) < set(config.BUILTIN_HARNESSES)  # DEC-8
+    assert set(config.PLUGIN_HARNESSES) == set(config.BUILTIN_HARNESSES)  # DEC-8
     assert set(config.HARNESS_CLIS) == set(config.BUILTIN_HARNESSES)
     assert set(config.HARNESS_FOLDERS) == set(config.BUILTIN_HARNESSES)
 

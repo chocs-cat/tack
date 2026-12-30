@@ -124,7 +124,7 @@ def check(
                     )
             if _involved(cfg, h, selected, record):
                 yield from _leftovers(h, inv, plan, record, kept, remedies)
-        yield from _others(cfg.harnesses[h], inv, plan, foreign=foreign)
+        yield from _others(cfg.harnesses[h], inv, plan, record, foreign=foreign)
         yield from twice
 
 
@@ -312,7 +312,7 @@ def _leftovers(
     """tack's plugins there that step 4 would uninstall. Claude Code lists
     every install; Codex hides one whose catalog entry is gone, so there the
     record's count too."""
-    candidates = set(agents.tack_plugins(h, inv))
+    candidates = set(agents.tack_plugins(h, inv, record))
     if h == "codex":
         candidates.update(record.plugins.get(h, {}))
     for name in sorted(candidates - set(plan.plugins[h]) - kept):
@@ -336,7 +336,12 @@ def _leftovers(
 
 
 def _others(
-    harness: Harness, inv: agents.Inventory, plan: Plan, *, foreign: bool
+    harness: Harness,
+    inv: agents.Inventory,
+    plan: Plan,
+    record: deploy.Record,
+    *,
+    foreign: bool,
 ) -> Iterator[Finding]:
     """The plugins a harness has from marketplaces that aren't tack's (a
     foreign `tack` among them), at user scope in Claude Code, as in `sync`:
@@ -345,6 +350,9 @@ def _others(
     name; then `unmanaged-plugin` for each other one whose marketplace isn't
     ignored, by id."""
     h = harness.name
+    if h == config.ANTIGRAVITY:
+        yield from _unmanaged(inv, plan, record)
+        return
     theirs = sorted(
         (
             p
@@ -379,6 +387,33 @@ def _others(
             "info",
             f"{p.id} is installed in {h} outside tack; select it from its source in the "
             f"manifest, or add {p.marketplace!r} to [harness.{h}] ignore_marketplaces",
+            harness=h,
+            area="plugins",
+        )
+
+
+def _unmanaged(inv: agents.Inventory, plan: Plan, record: deploy.Record) -> Iterator[Finding]:
+    """`unmanaged-plugin` in Antigravity: what the record doesn't list and
+    isn't in a selected plugin's way, which is a `conflict`. Selecting one that
+    is still installed would make it one, so it goes first."""
+    h = config.ANTIGRAVITY
+    targeted = [
+        sel.name
+        for state in plan.sources
+        for sel in state.selected
+        if h in sel.harnesses and sel.name not in plan.collisions
+    ]
+    found = (agents.in_the_way(h, inv, record, name) for name in targeted)
+    skip = {*agents.tack_plugins(h, inv, record), *(p.name for p in found if p is not None)}
+    for p in sorted(inv.plugins, key=lambda p: p.name):
+        if p.name in skip:
+            continue
+        yield Finding(
+            "unmanaged-plugin",
+            "info",
+            f"{p.id} is installed in {h} outside tack; to have tack manage it, uninstall it "
+            f"there (`{agents.uninstall(h, p.name)}`), then select it from its source in the "
+            "manifest",
             harness=h,
             area="plugins",
         )

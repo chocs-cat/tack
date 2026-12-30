@@ -33,7 +33,7 @@ from tack.config import Config, Harness, LockEntry
 from tack.deploy import Install, Plan, Record, Selected
 from tack.installed import installed_harnesses, seen_harnesses
 from tack.sources import SourceError
-from tack.text import plural, tilde
+from tack.text import listed, plural, tilde
 
 Action = Literal[
     "pin", "update", "clone", "checkout", "write", "link", "relink", "unlink", "adopt", "delete",
@@ -141,7 +141,7 @@ def _homeless(cfg: Config, plugins_: _Plugins) -> list[Note]:
     here = installed_harnesses(cfg)
     clis = [cli for h, cli in config.PLUGIN_CLIS.items() if h in here]
     clis = clis or list(config.PLUGIN_CLIS.values())
-    lacks = " and ".join(f"`{cli}`" for cli in clis) + (" isn't" if len(clis) == 1 else " aren't")
+    lacks = listed([f"`{cli}`" for cli in clis]) + (" isn't" if len(clis) == 1 else " aren't")
     notes = []
     for state in plugins_.plan.sources:
         names = [
@@ -412,7 +412,9 @@ class _Plugins:
     entry, installs and record (DEC-12): a held source's plugins, a collided
     name, a plugin from another repository whose clone isn't `ok`, one that
     an agent that isn't installed has and no other gets, and a plugin whose
-    copy failed. A dry run runs only the `list` commands, brings
+    copy failed. In Antigravity alone, so is one that no longer fits there,
+    and as only the record tells tack's plugins there from others, it is saved
+    around each command that changes them. A dry run runs only the `list` commands, brings
     no clone, and lists every other step as if it had succeeded."""
 
     def __init__(
@@ -430,11 +432,14 @@ class _Plugins:
     def run(self) -> None:
         self._plan_problems()
         self._clones()
+        self._misfits()
         exists = os.path.lexists(self.paths.marketplace_dir)
         involved = [
             h
             for h in config.PLUGIN_HARNESSES
-            if h in self.targeted or self.record.plugins.get(h) or exists
+            if h in self.targeted
+            or self.record.plugins.get(h)
+            or (exists and h in config.MARKETPLACE_HARNESSES)
         ]
         if not involved:
             return  # no CLI, no marketplace, no record change (DEC-3)
@@ -487,8 +492,12 @@ class _Plugins:
                 message = f"a marketplace named {plugins.NAME!r} there isn't tack's"
                 self.result.problems.append(Problem("conflict", message, harness=h))
                 continue
-            installed = agents.tack_plugins(h, inv)
-            self._deploy(h, {name: sel}, hashes, installed, registered=market is not None)
+            if (theirs := agents.in_the_way(h, inv, self.record, name)) is not None:
+                self._in_the_way(h, sel, theirs)
+                continue
+            registered = market is not None or h not in config.MARKETPLACE_HARNESSES
+            installed = agents.tack_plugins(h, inv, self.record)
+            self._deploy(h, {name: sel}, hashes, installed, registered=registered)
 
     def _plan_problems(self) -> None:
         for name, (harnesses, srcs) in self.plan.collisions.items():
@@ -526,6 +535,18 @@ class _Plugins:
             moved = moved or bool(steps)
         if moved and not self.dry_run:
             self.plan = plugins.plan(self.cfg)
+
+    def _misfits(self) -> None:
+        """The plugins Antigravity can't take, read once their clones are there."""
+        for name, sel in plugins.misfits(self.plan).items():
+            message = f"plugin {name!r} {plugins.misfit(sel)}"
+            self.result.problems.append(
+                Problem("source", message, sel.source.name, config.ANTIGRAVITY, sel.directory)
+            )
+
+    def _in_the_way(self, h: str, sel: plugins.Selected, theirs: agents.Installed) -> None:
+        message = f"{plugins.in_the_way(sel.name, theirs.name)}, then run `tack sync`"
+        self.result.problems.append(Problem("conflict", message, sel.source.name, h, theirs.path))
 
     def _marketplace(self, wanted: dict[str, plugins.Selected], kept: set[str]) -> dict[str, str]:
         """Bring tack's marketplace up to date; each wanted plugin's hash. A
@@ -566,7 +587,10 @@ class _Plugins:
                     self.result.problems.append(Problem("agent", message, harness=h))
                 return True
             self._failed(inv)
-            return False
+            return h not in config.MARKETPLACE_HARNESSES
+        if h == config.ANTIGRAVITY:
+            self._antigravity(inv, wanted, kept, hashes)
+            return True  # nothing is registered there
         market = inv.marketplace(plugins.NAME)
         if market is not None and not agents.is_tack(h, market, self.paths):
             if targeted or recorded:
@@ -581,25 +605,12 @@ class _Plugins:
                 )
             return True
         registered = market is not None
-        installed = agents.tack_plugins(h, inv)  # name -> enabled
+        installed = agents.tack_plugins(h, inv, self.record)  # name -> enabled
 
         if not self._deploy(h, wanted, hashes, installed, registered=registered):
             return False
 
-        # 4. Uninstall the rest of tack's plugins there, but kept ones.
-        for name in sorted((set(installed) | set(recorded)) - set(wanted) - kept):
-            was = recorded.get(name)
-            if h == "claude-code" and name not in installed:
-                del recorded[name]  # its list shows every install: this one is gone
-                continue
-            # Codex's list hides a plugin whose catalog entry is gone, so every
-            # recorded one is uninstalled; `codex plugin remove` of one that
-            # isn't installed succeeds.
-            if self._run(agents.uninstall(h, name), name, was.source if was else None):
-                recorded.pop(name, None)
-                installed.pop(name, None)
-            else:
-                self.failed_uninstalls.add(name)
+        self._uninstall(h, set(wanted) | kept, installed)
 
         # 5. Unregister. Claude Code's `marketplace remove` uninstalls the
         # marketplace's plugins, so not while a kept one is installed there (DEC-13).
@@ -610,6 +621,53 @@ class _Plugins:
         if h == "claude-code" and set(installed) & kept:
             return False
         return self._run(agents.unregister(h))
+
+    def _antigravity(
+        self,
+        inv: agents.Inventory,
+        wanted: dict[str, plugins.Selected],
+        kept: set[str],
+        hashes: dict[str, str],
+    ) -> None:
+        """Make Antigravity match (design.md *Plugins in Antigravity*): no
+        marketplace, and only the record says which plugins are tack's."""
+        h = config.ANTIGRAVITY
+        recorded = self.record.plugins[h]
+        there = {p.name for p in inv.plugins}
+        for name in [n for n in recorded if n not in there]:
+            del recorded[name]  # uninstalled: the next one of that name isn't tack's
+        free = dict(wanted)
+        for name, sel in sorted(self.plan.plugins[h].items()):
+            theirs = agents.in_the_way(h, inv, self.record, name)
+            if theirs is None:
+                continue
+            free.pop(name, None)
+            # One of a kept plugin stands until there is something to install.
+            if name in wanted or (name in kept and sel.directory is None):
+                self._in_the_way(h, sel, theirs)
+        installed = agents.tack_plugins(h, inv, self.record)
+        # First, as a plugin may come back under a name the file system takes for the old one.
+        self._uninstall(h, {*wanted, *kept, *plugins.misfits(self.plan)}, installed)
+        self._deploy(h, free, hashes, installed, registered=True)
+
+    def _uninstall(self, h: str, keep: set[str], installed: dict[str, bool]) -> None:
+        """4. Uninstall the rest of tack's plugins in a harness, updating
+        `installed`."""
+        recorded = self.record.plugins[h]
+        for name in sorted((set(installed) | set(recorded)) - keep):
+            was = recorded.get(name)
+            if h == "claude-code" and name not in installed:
+                del recorded[name]  # its list shows every install: this one is gone
+                continue
+            # Codex's list hides a plugin whose catalog entry is gone, so every
+            # recorded one is uninstalled; `codex plugin remove` of one that
+            # isn't installed succeeds.
+            if self._run(agents.uninstall(h, name), name, was.source if was else None):
+                recorded.pop(name, None)
+                installed.pop(name, None)
+                self._checkpoint(h)
+            else:
+                self.failed_uninstalls.add(name)
 
     def _deploy(
         self,
@@ -624,7 +682,7 @@ class _Plugins:
         list after registering failed, which stops the harness's steps."""
         targeted = h in self.targeted
         recorded = self.record.plugins.setdefault(h, {})
-        # 1. Register; 2. install; 3. reinstall in Codex.
+        # 1. Register; 2. install; 3. reinstall in Codex and Antigravity.
         if not targeted or registered or self._run(agents.register(h, self.paths.marketplace_dir)):
             if h == "codex" and targeted and not registered and recorded:
                 # The first list hid these installs while unregistered (DEC-14).
@@ -635,29 +693,55 @@ class _Plugins:
                     if isinstance(refreshed, agents.Outcome):
                         self._failed(refreshed)
                         return False
-                    installed.update(agents.tack_plugins(h, refreshed))
+                    installed.update(agents.tack_plugins(h, refreshed, self.record))
             for name, sel in wanted.items():
                 now = Install(sel.source.name, hashes[name])
                 if name not in installed:
-                    if self._run(agents.install(h, name), name, sel.source.name):
-                        recorded[name] = now
+                    self._install(h, name, now)
                 elif h == "claude-code":
                     # It loads from tack's copy in place: nothing to run. The
                     # hash is the copy's when tack first recorded it.
                     was = recorded.get(name)
                     recorded[name] = now if was is None else Install(now.source, was.hash)
                 elif name not in recorded or recorded[name].hash != now.hash:
-                    # Codex's copy is stale, or of an age the record doesn't know.
-                    # Reinstalling a plugin turned off there would turn it on
+                    # The agent's copy is stale, or of an age the record doesn't know.
+                    # Reinstalling a plugin turned off in Codex would turn it on
                     # (DEC-5): it waits, the record keeping the hash that says so.
-                    if not installed[name]:
+                    if h == "codex" and not installed[name]:
                         was = recorded.get(name)
                         recorded[name] = Install(now.source, was.hash if was else "")
-                    elif self._run(agents.install(h, name), name, sel.source.name, "reinstall"):
-                        recorded[name] = now
+                    else:
+                        self._install(h, name, now, "reinstall")
                 else:
                     recorded[name] = now
         return True
+
+    def _install(self, h: str, name: str, now: Install, action: Action = "install") -> None:
+        """Install or reinstall a plugin, and record it. In Antigravity it is
+        recorded first, with no hash, so that one cut short, however tack ends,
+        is still tack's, and out of date."""
+        recorded = self.record.plugins[h]
+        was = recorded.get(name)
+        if h == config.ANTIGRAVITY:
+            recorded[name] = Install(now.source, "")
+            self._checkpoint(h)
+        if self._run(agents.install(h, name, self.paths), name, now.source, action):
+            recorded[name] = now
+        elif h == config.ANTIGRAVITY and not self._left(h, name, was is not None):
+            del recorded[name]  # else one installed there by hand would pass for tack's
+        self._checkpoint(h)
+
+    def _left(self, h: str, name: str, was_there: bool) -> bool:
+        """Whether a failed install left a plugin: the old one, or its own."""
+        inv = agents.inventory(h, self.paths)
+        if isinstance(inv, agents.Outcome):
+            return was_there
+        return any(p.name == name for p in inv.plugins)
+
+    def _checkpoint(self, h: str) -> None:
+        """Save the record now where nothing else says what is tack's."""
+        if h == config.ANTIGRAVITY and not self.dry_run:
+            deploy.save_record(self.paths, self.record)
 
     def _copies(self, wanted: dict[str, plugins.Selected], kept: set[str], *, clear: bool) -> None:
         """Delete the copies no plugin needs, or tack's marketplace directory
