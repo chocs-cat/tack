@@ -35,6 +35,11 @@ class Selected:
     harnesses: tuple[str, ...]
     passed_over: tuple[str, ...] = ()  # those it would go to if they were installed
 
+    def could_meet(self, other: Selected) -> bool:
+        """Whether some machine's agents would get both, though none here may."""
+        mine = {*self.harnesses, *self.passed_over}
+        return not mine.isdisjoint((*other.harnesses, *other.passed_over))
+
 
 @dataclass
 class SourceState:

@@ -3,13 +3,13 @@ instructions, globally and in each project."""
 
 from __future__ import annotations
 
-import itertools
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from tack import git
-from tack.config import Config
+from tack.config import ANTIGRAVITY, Config, Harness
 from tack.doctor.commands import command
 from tack.doctor.findings import Finding, Severity
 from tack.installed import installed_harnesses
@@ -22,6 +22,7 @@ _FENCE = re.compile(r"\s*(```|~~~)")
 _CODE_SPAN = re.compile(r"(`+).*?\1")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _IMPORT = re.compile(r"(?:^|(?<=\s))@(\S+)")
+_INCLUDE = re.compile(r"@\[[^\]]*\]\(([^()\s]+)\)")  # Antigravity's
 
 
 def imports(file: Path) -> list[Path]:
@@ -37,12 +38,24 @@ def imports(file: Path) -> list[Path]:
     return [_resolve(token, file.parent) for _, token in import_tokens(text)]
 
 
+def includes(file: Path) -> list[Path]:
+    """The files `file` includes as Antigravity does, with `@[label](path)`,
+    resolved as `imports` resolves them."""
+    text = _text(file) or ""
+    return [_resolve(token, file.parent) for _, token in _tokens(text, _INCLUDE)]
+
+
 def import_tokens(text: str) -> list[tuple[int, str]]:
     """Each `@path` import in `text`, with its line number (from 1).
 
     Claude Code's rules: a token at the start of a line or after whitespace,
     outside code blocks, code spans and HTML comments.
     """
+    return _tokens(text, _IMPORT)
+
+
+def _tokens(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:
+    """What `pattern` captures in `text` outside code and comments, by line."""
     # Blank out comments rather than removing them, so line numbers hold.
     text = _COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
     out: list[tuple[int, str]] = []
@@ -53,7 +66,7 @@ def import_tokens(text: str) -> list[tuple[int, str]]:
             continue
         if in_fence:
             continue
-        out.extend((n, m.group(1)) for m in _IMPORT.finditer(_CODE_SPAN.sub("", line)))
+        out.extend((n, m.group(1)) for m in pattern.finditer(_CODE_SPAN.sub("", line)))
     return out
 
 
@@ -69,9 +82,10 @@ def _resolve(token: str, base: Path) -> Path:
     return trimmed if not p.exists() and trimmed.exists() else p
 
 
-def reads(src: Path, dst: Path) -> bool:
+def reads(src: Path, dst: Path, follow: Callable[[Path], list[Path]] = imports) -> bool:
     """Whether reading `src` also reads `dst`: they are the same file (one is a
-    symlink to the other) or `src` imports `dst`, directly or transitively."""
+    symlink to the other) or `src` imports `dst`, directly or transitively.
+    `follow` gives the files one brings in, Claude Code's imports by default."""
     if not src.is_file() or not dst.is_file():
         return False
     target = dst.resolve()
@@ -82,7 +96,7 @@ def reads(src: Path, dst: Path) -> bool:
     for _ in range(MAX_DEPTH):
         nxt: list[Path] = []
         for f in frontier:
-            for imp in imports(f):
+            for imp in follow(f):
                 r = imp.resolve()
                 if r == target:
                     return True
@@ -100,41 +114,113 @@ def _text(file: Path) -> str | None:
         return None
 
 
-def check_global(cfg: Config) -> Iterator[Finding]:
-    for a, b in itertools.combinations([cfg.harnesses[h] for h in installed_harnesses(cfg)], 2):
-        fa, fb = a.instructions, b.instructions
-        ta, tb = _text(fa), _text(fb)
-        if not (ta or "").strip() and not (tb or "").strip():
-            continue
-        if ta is None or tb is None:
-            have, lack = (a, b) if ta is not None else (b, a)
-            yield Finding(
-                "instructions-split",
-                "warn",
-                f"{lack.name} gets none of the instructions in {tilde(have.instructions)}: "
-                f"{tilde(lack.instructions)} doesn't exist; make it a link to that file, or "
-                "import it",
-                path=lack.instructions,
-                harness=lack.name,
-                area="instructions",
-            )
-            continue
-        same = (
-            fa.resolve() == fb.resolve()
-            or (a.imports and reads(fa, fb))
-            or (b.imports and reads(fb, fa))
-            or ta.strip() == tb.strip()
+@dataclass(frozen=True)
+class _Reader:
+    """An installed harness, and which of its instructions files say something."""
+
+    h: Harness
+    files: tuple[Path, ...]
+
+    def follows(self, file: Path) -> list[Path]:
+        """The files `file` brings in where this harness reads it."""
+        found = imports(file) if self.h.imports else []
+        return found + (includes(file) if self.h.name == ANTIGRAVITY else [])
+
+    def agrees(self, other: _Reader) -> bool:
+        """Whether a file of one is, brings in, or says the same as one of the
+        other's; two that both read nothing agree as well."""
+        if not self.files or not other.files:
+            return not self.files and not other.files
+        return any(
+            reads(a, b, self.follows)
+            or reads(b, a, other.follows)
+            or (_text(a) or "").strip() == (_text(b) or "").strip()
+            for a in self.files
+            for b in other.files
         )
-        if not same:
-            yield Finding(
-                "instructions-split",
-                "warn",
-                f"{a.name} and {b.name} get different instructions: {tilde(fa)} and "
-                f"{tilde(fb)} differ, and neither imports the other; make one import or link "
-                "to the other",
-                path=fa,
-                area="instructions",
-            )
+
+
+def check_global(cfg: Config) -> Iterator[Finding]:
+    """`instructions-split`, once per harness out of step with the others.
+
+    Being in step is transitive: Claude Code's file can import Codex's, and
+    Antigravity's be a copy of it, though those two never match each other.
+    The harnesses fall into groups that agree, and the largest that reads
+    anything (the first, of equals) is what the others are held against.
+    """
+    readers = [
+        _Reader(h, tuple(f for f in h.instructions if (_text(f) or "").strip()))
+        for h in (cfg.harnesses[name] for name in installed_harnesses(cfg))
+    ]
+    groups: list[list[_Reader]] = []
+    for r in readers:
+        met = [g for g in groups if any(r.agrees(o) for o in g)]
+        groups = [g for g in groups if g not in met]
+        groups.append([*(o for g in met for o in g), r])
+    order = {r.h.name: n for n, r in enumerate(readers)}
+    groups = [sorted(g, key=lambda r: order[r.h.name]) for g in groups]
+    spoken = [g for g in groups if g[0].files]
+    if not spoken:
+        return
+    main = min(spoken, key=lambda g: (-len(g), order[g[0].h.name]))
+    for r in readers:
+        if r not in main:
+            yield _split(r, main, order)
+
+
+def _split(r: _Reader, main: list[_Reader], order: dict[str, int]) -> Finding:
+    """`r` is out of step with the harnesses in `main`."""
+    theirs = main[0]
+    if not any(_text(f) is not None for f in r.h.instructions):
+        first = r.h.instructions[0]
+        how = "include it as `@[label](path)`" if r.h.name == ANTIGRAVITY else "import it"
+        return Finding(
+            "instructions-split",
+            "warn",
+            f"{r.h.name} gets none of the instructions in {_named(theirs)}: "
+            f"{tilde(first)} doesn't exist; make it a link to that file, or {how}",
+            path=first,
+            harness=r.h.name,
+            area="instructions",
+        )
+    if len(main) > 1:  # the others agree, so this is the one to change
+        names = " and ".join(o.h.name for o in main)
+        return Finding(
+            "instructions-split",
+            "warn",
+            f"{r.h.name} gets different instructions from {names}: {_named(r)} and "
+            f"{_named(theirs)} differ, and neither imports the other; make one import or link "
+            f"to the other{_how(r)}",
+            path=_first(r),
+            harness=r.h.name,
+            area="instructions",
+        )
+    a, b = sorted((r, theirs), key=lambda x: order[x.h.name])
+    return Finding(
+        "instructions-split",
+        "warn",
+        f"{a.h.name} and {b.h.name} get different instructions: {_named(a)} and "
+        f"{_named(b)} differ, and neither imports the other; make one import or link "
+        f"to the other{_how(a, b)}",
+        path=_first(a),
+        area="instructions",
+    )
+
+
+def _how(*readers: _Reader) -> str:
+    if not any(r.h.name == ANTIGRAVITY for r in readers):
+        return ""
+    return f" ({ANTIGRAVITY} includes a file with `@[label](path)`, not `@path`)"
+
+
+def _first(r: _Reader) -> Path:
+    """The file to name: one that says something, else one that is there."""
+    there = (f for f in r.h.instructions if _text(f) is not None)
+    return r.files[0] if r.files else next(there)
+
+
+def _named(r: _Reader) -> str:
+    return ", ".join(map(tilde, r.files or (_first(r),)))
 
 
 def check_project(cfg: Config, project: Path) -> Iterator[Finding]:

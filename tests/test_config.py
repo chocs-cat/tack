@@ -18,7 +18,7 @@ def test_no_manifest_means_builtin_harnesses_and_nothing_else(home: Path) -> Non
     assert cfg.sources == ()
     assert cfg.roots == ()
     assert cfg.tui.group_by_source
-    assert list(cfg.harnesses) == ["claude-code", "codex"]
+    assert list(cfg.harnesses) == ["claude-code", "codex", "antigravity"]
     claude, codex = cfg.harnesses["claude-code"], cfg.harnesses["codex"]
     assert claude.skills_dir == home / ".claude" / "skills"
     assert claude.hooks == (home / ".claude" / "settings.json",)
@@ -27,7 +27,7 @@ def test_no_manifest_means_builtin_harnesses_and_nothing_else(home: Path) -> Non
     assert claude.ignores(".DS_Store")
     assert not claude.ignores("interview")
     assert codex.skills_dir == home / ".agents" / "skills"
-    assert codex.instructions == home / ".codex" / "AGENTS.md"
+    assert codex.instructions == (home / ".codex" / "AGENTS.md",)
     assert codex.hooks == (home / ".codex" / "hooks.json", home / ".codex" / "config.toml")
     assert codex.project_hooks == (".codex/hooks.json", ".codex/config.toml")
     assert not codex.imports
@@ -124,7 +124,7 @@ project_hooks = [".pi/hooks.json"]
 """
     cfg = load(home, table)
     pi = cfg.harnesses["pi"]
-    assert list(cfg.harnesses) == ["claude-code", "codex", "pi"]
+    assert list(cfg.harnesses) == ["claude-code", "codex", "antigravity", "pi"]
     assert pi.hooks == (home / ".pi" / "hooks.json",)
     assert not pi.imports
     assert pi.ignore == frozenset()
@@ -169,12 +169,14 @@ project_hooks = [".pi/hooks.json"]
 """
 
 
-def test_a_manifest_defined_harness_takes_no_ignore_marketplaces(home: Path) -> None:
-    assert load(home, NEW_HARNESS).harnesses["pi"].ignore_marketplaces == frozenset()
-    with pytest.raises(
-        ConfigError, match=r"\[harness.pi\] ignore_marketplaces: only the built-in harnesses"
-    ):
-        load(home, NEW_HARNESS + 'ignore_marketplaces = ["x"]\n')
+@pytest.mark.parametrize(("name", "table"), [("pi", NEW_HARNESS), ("antigravity", "")])
+def test_only_claude_code_and_codex_take_ignore_marketplaces(
+    home: Path, name: str, table: str
+) -> None:
+    assert load(home, table).harnesses[name].ignore_marketplaces == frozenset()
+    table = table or "[harness.antigravity]\n"
+    with pytest.raises(ConfigError, match=rf"\[harness.{name}\] ignore_marketplaces applies only"):
+        load(home, table + 'ignore_marketplaces = ["x"]\n')
 
 
 def test_builtin_harness_override(home: Path) -> None:
@@ -182,7 +184,7 @@ def test_builtin_harness_override(home: Path) -> None:
     codex = cfg.harnesses["codex"]
     assert codex.skills_dir == home / "elsewhere"
     assert codex.hooks == (home / "h.json",)
-    assert codex.instructions == home / ".codex" / "AGENTS.md"
+    assert codex.instructions == (home / ".codex" / "AGENTS.md",)
 
 
 @pytest.mark.parametrize(
@@ -227,6 +229,9 @@ def test_builtin_harness_override(home: Path) -> None:
             "[[source]]\nname = 'x'\npath = '/a'\n[[source]]\nname = 'x'\npath = '/b'",
             "two sources are named 'x'",
         ),
+        ("[harness.codex]\ninstructions = []", "instructions must name at least one file"),
+        ("[harness.codex]\ninstructions = ''", "instructions must name at least one file"),
+        ("[harness.codex]\ninstructions = 1", "instructions must be a list of strings"),
         ("[harness.codex]\nimports = 'no'", "imports must be true or false"),
         ("[harness.codex]\nproject_skills_dir = '/abs'", "relative to a project"),
         ("[harness.codex]\nskill_dir = '~/x'", "unknown key 'skill_dir'"),
@@ -322,6 +327,8 @@ def test_plugins_values(harnesses: dict[str, Harness]) -> None:
             "plugin 'a' harnesses: only claude-code and codex take plugins, not 'pi'",
         ),
         ([{"name": "a", "harnesses": ["codex", "pi"]}], ("pi", "codex"), "not 'pi'"),
+        ([{"name": "a", "harnesses": ["antigravity"]}], None, "not 'antigravity'"),
+        (["a"], ("antigravity",), "selects plugins but targets neither"),
         (
             [{"name": "a", "harnesses": ["claude-code"]}],
             ("codex",),
@@ -403,7 +410,9 @@ def test_manifest_plugin_errors_name_the_manifest(home: Path, fields: str, messa
 
 def test_the_harnesses_that_take_plugins_are_those_with_a_cli() -> None:
     assert set(config.PLUGIN_HARNESSES) == set(agents.CLIS)
-    assert set(config.PLUGIN_HARNESSES) == set(config.BUILTIN_HARNESSES)  # DEC-8
+    assert set(config.PLUGIN_HARNESSES) < set(config.BUILTIN_HARNESSES)  # DEC-8
+    assert set(config.HARNESS_CLIS) == set(config.BUILTIN_HARNESSES)
+    assert set(config.HARNESS_FOLDERS) == set(config.BUILTIN_HARNESSES)
 
 
 @pytest.mark.parametrize(

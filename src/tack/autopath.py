@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from tack import agents, config, deploy, edit, plugins, sources, sync
 from tack.config import Config, Source
+from tack.installed import installed_harnesses
 from tack.sync import Problem, Result
 from tack.text import tilde
 
@@ -137,6 +138,12 @@ def _targets(cfg: Config, src: Source) -> tuple[str, ...]:
     return src.harnesses or tuple(cfg.harnesses)
 
 
+def _reaches(cfg: Config, src: Source) -> set[str]:
+    """The agents the source deploys to here, and those it names."""
+    named = (h for e in (*(src.skills or ()), *(src.plugins or ())) for h in e.harnesses or ())
+    return {*(src.harnesses or installed_harnesses(cfg)), *named}
+
+
 def _installed(cfg: Config, src: Source) -> list[str]:
     """The agents the source targets that take plugins and are on PATH."""
     return [h for h in config.PLUGIN_HARNESSES if h in _targets(cfg, src) and agents.available(h)]
@@ -152,7 +159,7 @@ def _switchable(cfg: Config) -> Source | None:
             if s.git is not None
             and _REPOSITORY.fullmatch(s.git)
             # A harness that takes no plugins would lose the skills.
-            and set(_targets(cfg, s)) <= set(config.PLUGIN_HARNESSES)
+            and _reaches(cfg, s) <= set(config.PLUGIN_HARNESSES)
         ),
         None,
     )
@@ -226,7 +233,7 @@ def _deploy(cfg: Config, name: str) -> None:
     src = next(s for s in cfg.sources if s.name == name)
     harnesses = _installed(cfg, src)
     if not harnesses:
-        raise _Failed("neither agent it targets is installed")
+        raise _Failed("none of the agents it targets is installed")
     _raise(sync.own_plugin(cfg, name, harnesses))
 
 

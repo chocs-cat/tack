@@ -163,6 +163,12 @@ class TackApp(LookApp[None]):
     .detail { width: 1fr; height: 1fr; }
     .stacked { layout: vertical; }
     .stacked DataTable { height: auto; max-height: 50%; }
+    /* A column each for three agents needs more than half a screen that isn't wide. */
+    .-narrow .many, .-medium .many {
+        layout: vertical;
+        DataTable { height: auto; max-height: 50%; }
+        .detail { border-left: none; border-top: solid $panel; }
+    }
     .dialog .strong { text-style: bold; }
     #invitation { display: none; color: $text-accent; }
     """
@@ -746,6 +752,9 @@ class TackApp(LookApp[None]):
                 if name in keys
                 else next((key for key in keys if key.startswith(f"{name}/")), None)
             )
+        table = self._table("skills")
+        assert table.parent is not None
+        table.parent.set_class(len(self.harnesses) > 2, "many")
         columns = self._columns()
         labels = list(columns)
         if view.sort is not None and view.sort[0] in columns:
@@ -1122,7 +1131,7 @@ class TackApp(LookApp[None]):
                 fixed(source)
 
         question = f"A hook differs between the agents in {where}. Whose version should tack keep?"
-        self.push_screen(ChooseScreen(question, list(cfg.harnesses)), chosen)
+        self.push_screen(ChooseScreen(question, list(cfg.hook_harnesses)), chosen)
 
     def action_settings(self) -> None:
         if self._busy():

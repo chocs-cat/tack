@@ -31,6 +31,7 @@ MANIFEST = "tack.toml"
 LOCKFILE = "tack.lock"
 LOCK_VERSION = 1
 
+ANTIGRAVITY = "antigravity"
 BUILTIN_HARNESSES: dict[str, dict[str, Any]] = {
     "claude-code": {
         "skills_dir": "~/.claude/skills",
@@ -59,14 +60,34 @@ BUILTIN_HARNESSES: dict[str, dict[str, Any]] = {
             "openai-primary-runtime",
         ],
     },
+    ANTIGRAVITY: {
+        "skills_dir": "~/.gemini/config/skills",
+        "project_skills_dir": ".agents/skills",
+        "instructions": [
+            "~/.gemini/AGENTS.md",
+            "~/.gemini/GEMINI.md",
+            "~/.gemini/config/AGENTS.md",
+            "~/.gemini/config/GEMINI.md",
+        ],
+        "project_instructions": "AGENTS.md",
+        "hooks": ["~/.gemini/config/hooks.json"],
+        "project_hooks": [".agents/hooks.json"],
+        "imports": False,
+        "ignore": [],
+        "ignore_marketplaces": [],
+    },
 }
-# The harnesses that take plugins: the built-in ones, whose CLIs tack drives
-# (DEC-8). `agents.CLIS` names the CLI of each.
-PLUGIN_HARNESSES = tuple(BUILTIN_HARNESSES)
-PLUGIN_CLIS = {"claude-code": "claude", "codex": "codex"}
-# Each built-in harness's own folder, which counts as its being installed
-# (design.md *Installed agents*).
-HARNESS_FOLDERS = {"claude-code": "~/.claude", "codex": "~/.codex"}
+# Each built-in harness's CLI, and its own folder: either one counts as its
+# being installed (design.md *Installed agents*).
+HARNESS_CLIS = {"claude-code": "claude", "codex": "codex", ANTIGRAVITY: "agy"}
+HARNESS_FOLDERS = {
+    "claude-code": "~/.claude",
+    "codex": "~/.codex",
+    ANTIGRAVITY: "~/.gemini/config",
+}
+# The harnesses that take plugins, whose CLIs tack drives (DEC-8), with those CLIs.
+PLUGIN_HARNESSES = ("claude-code", "codex")
+PLUGIN_CLIS = {h: HARNESS_CLIS[h] for h in PLUGIN_HARNESSES}
 # The plugin tack's package carries (design.md *tack's own plugin*, DEC-34).
 SHIPPED_PLUGIN = "tack"
 THEMES = ("dark", "light")  # the TUI's (DEC-45)
@@ -165,7 +186,7 @@ class Harness:
     name: str
     skills_dir: Path
     project_skills_dir: str
-    instructions: Path
+    instructions: tuple[Path, ...]  # every file it reads
     project_instructions: str
     hooks: tuple[Path, ...]
     project_hooks: tuple[str, ...]
@@ -231,6 +252,12 @@ class Config:
     plugin_offer: bool = True  # `[plugin] offer`
     upgrade_check: bool = True  # `[upgrade] check`
     explicit: bool = False  # its directory was given (`--config`), not the environment's
+
+    @property
+    def hook_harnesses(self) -> dict[str, Harness]:
+        """The harnesses whose hook files tack reads, checks and copies between:
+        every one but Antigravity, whose `hooks.json` has a shape of its own."""
+        return {name: h for name, h in self.harnesses.items() if name != ANTIGRAVITY}
 
 
 def load(config_dir: Path | None = None) -> Config:
@@ -331,15 +358,15 @@ def _harnesses(tables: dict[str, Any], file: Path) -> dict[str, Harness]:
         if not isinstance(table, dict):
             raise ConfigError(f"{file}: {where} must be a table")
         _no_unknown(table, _HARNESS_KEYS, file, where)
+        if "ignore_marketplaces" in table and name not in PLUGIN_HARNESSES:
+            raise ConfigError(
+                f"{file}: {where} ignore_marketplaces applies only to "
+                f"{' and '.join(PLUGIN_HARNESSES)} (DEC-8)"
+            )
         builtin = BUILTIN_HARNESSES.get(name)
         if builtin is None:
             if not _NAME.fullmatch(name):
                 raise ConfigError(f"{file}: {name!r} isn't a valid harness name")
-            if "ignore_marketplaces" in table:
-                raise ConfigError(
-                    f"{file}: {where} ignore_marketplaces: only the built-in harnesses "
-                    f"({' and '.join(PLUGIN_HARNESSES)}) take plugins (DEC-8)"
-                )
             missing = [k for k in _HARNESS_REQUIRED if k not in table]
             if missing:
                 raise ConfigError(
@@ -376,13 +403,16 @@ def _harness(name: str, f: dict[str, Any], file: Path, where: str) -> Harness:
             raise ConfigError(f"{file}: {where} {key} is relative to a project: {value!r}")
         return value
 
+    instructions = strings("instructions")
+    if not instructions or not all(instructions):
+        raise ConfigError(f"{file}: {where} instructions must name at least one file")
     if not isinstance(f["imports"], bool):
         raise ConfigError(f"{file}: {where} imports must be true or false")
     return Harness(
         name=name,
         skills_dir=path("skills_dir", string("skills_dir")),
         project_skills_dir=relative("project_skills_dir", string("project_skills_dir")),
-        instructions=path("instructions", string("instructions")),
+        instructions=tuple(path("instructions", i) for i in instructions),
         project_instructions=relative("project_instructions", string("project_instructions")),
         hooks=tuple(path("hooks", h) for h in strings("hooks")),
         project_hooks=tuple(relative("project_hooks", h) for h in strings("project_hooks")),

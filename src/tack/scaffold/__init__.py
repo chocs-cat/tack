@@ -83,6 +83,8 @@ def _check(cfg: Config, project: Path, fixes: Collection[str], source: str | Non
         raise UsageError("--from applies to the hooks fix")
     if source is not None and source not in cfg.harnesses:
         raise UsageError(f"no harness named {source!r}")
+    if source is not None and source not in cfg.hook_harnesses:
+        raise UsageError(f"tack doesn't copy {source}'s hooks, so --from can't name it (DEC-49)")
     if not project.is_dir():
         raise UsageError(f"there is no directory at {tilde(project)}")
 

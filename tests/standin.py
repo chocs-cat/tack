@@ -45,6 +45,7 @@ from typing import Any
 
 ENV = "STANDIN_AGENTS_DIR"
 CLIS = ("claude", "codex")
+HIDDEN = (*CLIS, "agy")  # the real agents no test may find on PATH
 STATE = "state.json"
 CALLS = "calls.jsonl"
 VERSIONS = {"claude": "2.1.289 (Claude Code; stand-in)", "codex": "codex-cli 0.157.1 (stand-in)"}
@@ -70,7 +71,7 @@ def write_bin(bin_dir: Path) -> None:
 
 
 def isolate(path: str, root: Path) -> str:
-    """`path` with every directory holding a `claude` or a `codex` replaced by
+    """`path` with every directory holding one of `HIDDEN` replaced by
     a mirror of it under `root` without them: a link to each of its other
     entries. No real agent can be found, and everything else resolves as it
     did, in the same order: `git`, and what a version manager's shim looks
@@ -79,7 +80,7 @@ def isolate(path: str, root: Path) -> str:
     mirrors: dict[str, Path] = {}
     for d in path.split(os.pathsep) if path else []:
         where = Path(d or ".").absolute()
-        if not any(os.path.lexists(where / c) for c in CLIS):
+        if not any(os.path.lexists(where / c) for c in HIDDEN):
             out.append(d)
             continue
         mirror = mirrors.get(str(where))
@@ -88,7 +89,7 @@ def isolate(path: str, root: Path) -> str:
             mirror.mkdir(parents=True)
             with os.scandir(where) as it:
                 for e in it:
-                    if e.name not in CLIS:
+                    if e.name not in HIDDEN:
                         (mirror / e.name).symlink_to(where / e.name)
         out.append(str(mirror))
     return os.pathsep.join(out)
@@ -173,6 +174,17 @@ class Standins:
     def remove(self, cli: str) -> None:
         """Take a stand-in away: it is no longer on PATH."""
         (self.bin_dir / cli).unlink()
+
+    def add_agy(self) -> None:
+        """Put an `agy` on PATH, which makes Antigravity installed. tack has no
+        reason to run it yet, so it answers nothing and logs that it ran."""
+        exe, ran = self.bin_dir / "agy", self.directory / "agy-ran"
+        exe.write_text(f"#!/bin/sh\nmkdir -p {self.directory} && echo ran >> {ran}\nexit 1\n")
+        exe.chmod(0o755)
+
+    @property
+    def agy_ran(self) -> bool:
+        return (self.directory / "agy-ran").exists()
 
     def calls(self, cli: str | None = None) -> list[Call]:
         try:
